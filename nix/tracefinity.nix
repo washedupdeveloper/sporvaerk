@@ -1,5 +1,6 @@
 {
   pkgs,
+  config,
   ...
 }:
 # Tracefinity 0.12.0 (MIT) packaged from source: a Next.js standalone frontend, a Python 3.13
@@ -271,6 +272,8 @@ in
         }
         ''
           export HOME=$TMPDIR
+          # lets the e2e compare the bin Tracefinity auto-sizes with layout's bin_cells prediction
+          export PYTHONPATH="${config.packages.toolgrid-py-src}"
           bash ${./../tests/e2e.sh} ${launcher}/bin/tracefinity ${pythonEnv}/bin/python ${./../tests/e2e-tracefinity.py} ${fixture} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';

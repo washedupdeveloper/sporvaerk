@@ -111,6 +111,12 @@ watertight and matches the requested grid units within 0.5 mm.
 `[42·w, 42·d, height]` ± tolerance. **Falsifier:** if the M4 layout never needs it, close
 this milestone unbuilt and say so in a decision row.
 
+**Status: closed unbuilt.** Measured after M4: the planner's `bin_cells` matches Tracefinity's
+own auto-sizing (`_build_bin_from_tools`) and `e2e-tracefinity` asserts the live API returns
+the same grid the planner predicts for the traced fixture; Tracefinity bins accept several
+tool ids, so per-tool and multi-tool bins are covered upstream. Decision row O6 in
+`DECISIONS.md`.
+
 **Size:** M. **Depends:** M0. **Not before:** M2.
 
 ## M4 — Drawer layout planner

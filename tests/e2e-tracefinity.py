@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import subprocess
 import sys
@@ -183,6 +184,8 @@ def main() -> int:
     def generate_bin(name: str) -> tuple[str, dict, bytes]:
         code, binm = api.json("POST", "/api/bins", {"name": name, "tool_ids": tool_ids[:1]})
         check(f"bin '{name}' created from the saved tool", code == 200 and "id" in binm, str(binm)[:200])
+        if code == 200:
+            bin_model[name] = binm
         code, gen = api.json("POST", f"/api/bins/{binm.get('id', '')}/generate", {})
         check(f"bin '{name}' generate answers a stl url", code == 200 and gen.get("stl_url"), f"{code} {str(gen)[:200]}")
         if not gen.get("stl_url"):
@@ -190,7 +193,38 @@ def main() -> int:
         code, stl, _ = api.raw("GET", gen["stl_url"])
         return name, gen, stl
 
+    bin_model: dict[str, dict] = {}
     name, gen, stl = generate_bin("check-bin")
+
+    # --- the layout planner must predict the bin Tracefinity actually auto-sizes (M3 falsifier):
+    # layout.bin_cells reproduces _build_bin_from_tools without a server; the live API is the
+    # authority here. The saved tool's bbox and the bin's own bin_config drive the comparison.
+    code, detail0 = api.json("GET", f"/api/tools/{tool_ids[0]}")
+    tp = detail0.get("points") or []
+    if tp:
+        tool_w = max(p["x"] for p in tp) - min(p["x"] for p in tp)
+        tool_h = max(p["y"] for p in tp) - min(p["y"] for p in tp)
+        cfg = (bin_model.get("check-bin") or {}).get("bin_config") or {}
+        try:
+            from layout.planner import bin_cells
+
+            cols, rows = bin_cells(
+                tool_w, tool_h,
+                float(cfg.get("cutout_clearance", 1.0)),
+                stacking_lip=bool(cfg.get("stacking_lip", True)),
+                wall_thickness=float(cfg.get("wall_thickness", 1.6)),
+            )
+            actual = (math.ceil(cfg.get("grid_x", 0)), math.ceil(cfg.get("grid_y", 0)))
+            check(
+                "layout bin_cells predicts Tracefinity's auto-sized bin",
+                (cols, rows) == actual,
+                f"layout {(cols, rows)} vs tracefinity {actual} for tool {tool_w:.1f} x {tool_h:.1f} mm, cfg {cfg}",
+            )
+            print(f"  bin sizing: tool {tool_w:.1f} x {tool_h:.1f} mm -> Tracefinity grid {actual}, layout predicts {(cols, rows)}")
+        except ImportError as e:
+            check("layout planner is importable in the e2e env", False, str(e))
+    else:
+        check("tool detail carries points for bin sizing", False, str(detail0)[:200])
     n, watertight, base_volume = (0, False, 0.0)
     try:
         n, watertight, base_volume = stl_stats(stl)

@@ -44,6 +44,6 @@ the old one struck through, so the rejected reason stays on the record.
 | O3 | Tracefinity pin | Tag `0.12.0` | M1 (bump = `nix flake update`) |
 | O4 | Where app data lives | `${XDG_DATA_HOME:-~/.local/share}/toolgrid`, overridable with `--data-dir` | M1 |
 | O5 | First custom artifact | `outline2foam`: SVG outlines + drawer W×H×thickness → 1:1 SVG + DXF (M2) | M2 |
-| O6 | Whether `outline2bin` is needed at all | Conditional: build only if Tracefinity's bin export cannot place bins in a measured drawer layout | M3 |
+| O6 | Whether `outline2bin` is needed at all | **Resolved — not needed.** Tracefinity auto-sizes a bin from the tool as `ceil((dim + 2·cutout_clearance + 2·max(wall, 2.6 lip) + 0.5)/42)`; `layout.bin_cells` now reproduces that without a server, and `e2e-tracefinity` asserts the live API's `bin_config.grid_x/grid_y` equals the planner's prediction for the traced fixture. Tracefinity also takes several `tool_ids` per bin, so multi-tool bins exist upstream. M3 closed unbuilt. | M3 (closed) |
 | O7 | Local LLM serving host | Decide in M6 between `librocdxg` in WSL and a Windows-side llama.cpp Vulkan server | M6 |
 | O8 | Model for the SolidCraft assistant | Run `solidcraft-cli bench-assistant` on the pinned version with the candidates (Surplus deepseek-v4.1-flash; local Muse Glimmer 30B Q3 / Qwen3.8 27B Q3) | M5 |

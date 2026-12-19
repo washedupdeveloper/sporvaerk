@@ -17,8 +17,20 @@ from outline2foam.sheet import plan as plan_foam
 from .storage import ToolEntry
 
 GRID_MM = 42.0
-BIN_MARGIN_MM = 4.0  # 2 mm wall each side around the tool + clearance
 SCHEMA = "toolgrid-layout/1"
+
+# Tracefinity 0.12.0's own bin auto-sizing (backend/app/api/routes.py _build_bin_from_tools,
+# stl_generator_manifold.py bin_interior_inset): the pocket reserve is wall/lip space on both
+# sides (max(wall_thickness, LIP_D0 + LIP_D2 = 2.6 mm) with the stacking lip), plus 2 * cutout
+# clearance, plus a 0.5 mm frame, snapped up to whole 42 mm units. Matching it exactly is what
+# lets the planner say "this tool's Tracefinity bin is a 5x1" without a running server.
+WALL_THICKNESS_MM = 1.6
+LIP_INSET_MM = 2.6  # LIP_D0 1.9 + LIP_D2 0.7
+AUTOSIZE_MARGIN_MM = 0.5
+DEFAULT_HEIGHT_UNITS = 4
+HEIGHT_UNIT_MM = 7.0
+DEFAULT_CUTOUT_DEPTH_MM = 20.0
+BIN_BASE_ALLOWANCE_MM = 10.0  # foam/floor left under a bin pocket (Shadow Foam's base)
 
 
 class LayoutError(ValueError):
@@ -34,10 +46,15 @@ class BinPlacement:
     rows: int
 
 
-def bin_cells(width: float, height: float, clearance: float) -> tuple[int, int]:
-    """Grid cells (cols, rows) a bin holding a tool of this bounding box needs."""
-    need_w = width + 2.0 * clearance + BIN_MARGIN_MM
-    need_h = height + 2.0 * clearance + BIN_MARGIN_MM
+def bin_cells(width: float, height: float, clearance: float, stacking_lip: bool = True, wall_thickness: float = WALL_THICKNESS_MM) -> tuple[int, int]:
+    """Grid cells (cols, rows) Tracefinity's own auto-sizing gives a tool of this bounding box.
+
+    cols = ceil((width + 2*clearance + 2*inset + 0.5) / 42), where inset is the wall/lip
+    reserve (2.6 mm with the stacking lip, wall_thickness without).
+    """
+    inset = max(wall_thickness, LIP_INSET_MM if stacking_lip else 0.0)
+    need_w = width + 2.0 * clearance + 2.0 * inset + AUTOSIZE_MARGIN_MM
+    need_h = height + 2.0 * clearance + 2.0 * inset + AUTOSIZE_MARGIN_MM
     return max(1, math.ceil(need_w / GRID_MM - 1e-9)), max(1, math.ceil(need_h / GRID_MM - 1e-9))
 
 
@@ -70,8 +87,13 @@ def build_layout(
     clearance: float,
     web: float,
     sheet_max: tuple[float, float] | None,
+    bin_clearance: float = 1.0,
 ) -> tuple[dict, Sheet | None]:
-    """Return (layout document, foam Sheet or None). Raises Refusal / LayoutError."""
+    """Return (layout document, foam Sheet or None). Raises Refusal / LayoutError.
+
+    `clearance` is the foam pocket fit allowance; `bin_clearance` is Tracefinity's bin
+    cutout_clearance (default 1.0) used to size Gridfinity footprints.
+    """
     drawer_w, drawer_h, drawer_depth = drawer
     if drawer_w <= 0 or drawer_h <= 0 or drawer_depth <= 0:
         raise LayoutError(f"--drawer must have positive width, height and depth, got {drawer_w:g}x{drawer_h:g}x{drawer_depth:g}")
@@ -79,8 +101,8 @@ def build_layout(
         raise LayoutError("no tools selected for bins or foam")
     if foam_mm <= 0:
         raise LayoutError(f"--foam must be positive, got {foam_mm:g}")
-    if clearance < 0 or web < 0:
-        raise LayoutError("--clearance and --web must not be negative")
+    if clearance < 0 or web < 0 or bin_clearance < 0:
+        raise LayoutError("--clearance, --bin-clearance and --web must not be negative")
 
     grid_cols = int(math.floor(drawer_w / GRID_MM + 1e-9))
     grid_rows_avail = int(math.floor(drawer_h / GRID_MM + 1e-9))
@@ -89,7 +111,7 @@ def build_layout(
     placed: list[BinPlacement] = []
     col = row = row_h = 0
     for tool in bin_tools:
-        cols, rows = _orientation(tool, clearance)
+        cols, rows = _orientation(tool, bin_clearance)
         if cols > grid_cols:
             raise Refusal(
                 f"drawer {drawer_w:g}x{drawer_h:g} mm is too small for the assigned bins: "
@@ -132,7 +154,12 @@ def build_layout(
         "schema": SCHEMA,
         "units": "mm",
         "drawer": {"width": round(drawer_w, 4), "height": round(drawer_h, 4), "depth": round(drawer_depth, 4)},
-        "gridfinity": {"unit_mm": GRID_MM},
+        "gridfinity": {
+            "unit_mm": GRID_MM,
+            "bin_clearance_mm": bin_clearance,
+            "wall_thickness_mm": WALL_THICKNESS_MM,
+            "stacking_lip": True,
+        },
         "bin_zone": {"rows": bin_rows, "height_mm": round(bin_rows * GRID_MM, 4)} if placed else None,
         "bins": [
             {
@@ -198,6 +225,13 @@ def validate(doc: object) -> list[str]:
     grid = doc.get("gridfinity")
     if not isinstance(grid, dict) or grid.get("unit_mm") != GRID_MM:
         errors.append(f"gridfinity: needs unit_mm {GRID_MM:g}")
+    else:
+        if "bin_clearance_mm" in grid and not (num(grid["bin_clearance_mm"]) and grid["bin_clearance_mm"] >= 0):
+            errors.append("gridfinity.bin_clearance_mm: expected a non-negative number")
+        if "wall_thickness_mm" in grid and not (num(grid["wall_thickness_mm"]) and grid["wall_thickness_mm"] > 0):
+            errors.append("gridfinity.wall_thickness_mm: expected a positive number")
+        if "stacking_lip" in grid and not isinstance(grid["stacking_lip"], bool):
+            errors.append("gridfinity.stacking_lip: expected a boolean")
 
     bins = doc.get("bins")
     if not isinstance(bins, list):

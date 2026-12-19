@@ -108,7 +108,12 @@ def test_layout_for_a_500x400x60_drawer(tmp_path: Path, storage: Path) -> None:
     assert doc["schema"] == "toolgrid-layout/1"
     assert doc["units"] == "mm"
     assert doc["drawer"] == {"width": 500.0, "height": 400.0, "depth": 60.0}
-    assert doc["gridfinity"] == {"unit_mm": 42.0}
+    assert doc["gridfinity"] == {
+        "unit_mm": 42.0,
+        "bin_clearance_mm": 1.0,
+        "wall_thickness_mm": 1.6,
+        "stacking_lip": True,
+    }
 
     # the bin from the 180 x 30 mm screwdriver: ceil((180+0.8+4)/42)=5 cols, 1 row at the top
     assert len(doc["bins"]) == 1
@@ -164,6 +169,35 @@ def test_foam_part_feeds_outline2foam(tmp_path: Path, storage: Path) -> None:
     assert r.returncode == 0, r.stderr
     m2 = json.loads((sheet / "manifest.json").read_text())
     assert len(m2["pockets"]) == foam["pocket_count"]
+
+
+def test_bin_cells_follow_tracefinity_autosize_formula(tmp_path: Path) -> None:
+    # Tracefinity _build_bin_from_tools: ceil((dim + 2*clearance + 2*max(wall, 2.6) + 0.5) / 42).
+    from layout.planner import bin_cells
+
+    assert bin_cells(180.0, 30.0, 1.0) == (5, 1)
+    assert bin_cells(161.0, 30.0, 1.0) == (5, 1)  # 161 + 2 + 5.2 + 0.5 = 168.7 -> 5
+    assert bin_cells(160.0, 30.0, 1.0) == (4, 1)  # 167.7 -> 4
+    assert bin_cells(44.0, 30.0, 1.0) == (2, 1)  # 51.7 -> 2
+    assert bin_cells(30.0, 44.0, 1.0) == (1, 2)
+    assert bin_cells(180.0, 180.0, 1.0) == (5, 5)
+    # without the stacking lip only the wall is reserved: 180 + 2 + 3.2 + 0.5 = 185.7 -> 5 (same),
+    # but 120 + 5.7 = 125.7 -> 3 against 120 + 8.2 = 128.2 -> 4 with the lip
+    assert bin_cells(120.0, 30.0, 1.0, stacking_lip=False) == (3, 1)
+    assert bin_cells(120.0, 30.0, 1.0, stacking_lip=True) == (4, 1)
+
+
+def test_bin_clearance_sizes_the_bin_footprint(tmp_path: Path) -> None:
+    storage = write_storage(tmp_path / "tf-bc", {"t-bar": ("bar", 161.0, 30.0)})
+    cols = {}
+    for flag, clearance in (("default", None), ("zero", "0")):
+        args = ["--drawer", "500x400x60", "--tools", str(storage), "--bin", "bar", "--out", str(tmp_path / f"{flag}.json")]
+        if clearance is not None:
+            args += ["--bin-clearance", clearance]
+        r = run("layout", *args, cwd=tmp_path)
+        assert r.returncode == 0, r.stderr
+        cols[flag] = json.loads((tmp_path / f"{flag}.json").read_text())["bins"][0]["cols"]
+    assert cols == {"default": 5, "zero": 4}
 
 
 def test_layout_is_deterministic(tmp_path: Path, storage: Path) -> None:

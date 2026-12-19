@@ -55,7 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--bin", action="append", metavar="NAME", default=[], help="tool name or id for a Gridfinity bin (repeatable); the rest go to foam")
     p.add_argument("--sheet-max", metavar="WxH", type=parse_pair, help="largest foam sheet available; the foam panel must fit it")
     p.add_argument("--foam", metavar="MM", type=float, default=30.0, help="foam sheet thickness in mm (default 30)")
-    p.add_argument("--clearance", metavar="MM", type=float, default=0.4, help="fit clearance around pockets and bins (default 0.4)")
+    p.add_argument("--clearance", metavar="MM", type=float, default=0.4, help="foam pocket fit clearance in mm (default 0.4)")
+    p.add_argument("--bin-clearance", metavar="MM", type=float, default=1.0, help="bin cutout clearance Tracefinity uses to auto-size bins (default 1.0)")
     p.add_argument("--web", metavar="MM", type=float, default=5.0, help="minimum web between pockets and to the panel edge (default 5)")
     p.add_argument("--out", metavar="layout.json", help="write the layout JSON here")
     p.add_argument("--sheet-out", metavar="DIR", help="also write the foam sheet (sheet.dxf, sheet.svg, manifest.json) here")
@@ -114,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             clearance=args.clearance,
             web=args.web,
             sheet_max=args.sheet_max,
+            bin_clearance=args.bin_clearance,
         )
     except Refusal as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
