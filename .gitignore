@@ -1,0 +1,12 @@
+result
+result-*
+.direnv/
+*.pyc
+__pycache__/
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+.mypy_cache/
+.nis/
+toolgrid-data/
+.scratch/

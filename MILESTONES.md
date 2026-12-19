@@ -1,0 +1,234 @@
+# Milestones
+
+One at a time, in dependency order. A milestone is reached when every acceptance command
+passes on the delivering commit and the change is archived; a claim without a command is unproven.
+Proving commands that name attributes not yet in the flake (`packages.tracefinity`, `checks.e2e-tracefinity`)
+are expected to fail with `attribute missing` until the task that creates them lands.
+
+## M0 — Plan (this commit)
+
+**Goal:** a committed plan grounded in research, with decisions and proof commands.
+**Deliverables:** `README.md`, `DECISIONS.md`, `ARCHITECTURE.md`, `MILESTONES.md`,
+`RESEARCH.md`, `docs/workflow.md`, `docs/research/*` (five reports), dotfiles; `git init` and
+one commit.
+**Acceptance:** `git log --oneline` shows the plan commit; `ls docs/research` lists the five
+reports; every milestone below names at least one command.
+**Size:** S. **Depends:** nothing.
+
+## M1 — Toolgrid runs Tracefinity (CPU, offline after build)
+
+**Goal:** the new flake exists with its gate, and `nix run .#tracefinity` serves the tracing
+UI from the WSL guest, tracing a real photo with a local ONNX model without touching the
+network.
+
+**Research inputs:** `docs/research/tracefinity-packaging.md` (build steps, model URLs/md5,
+storage layout, three-process topology, gotchas §8), `docs/research/amd-rocm-wsl.md` §5.
+
+**Deliverables:**
+- Flake skeleton: `flake-parts`, nixpkgs pinned, `systems = [ "x86_64-linux" ]`, `nix/`
+  modules for packages, apps, checks, devshell, hooks, treefmt, shape; `git-hooks.nix`
+  pre-commit (line endings `--fix=lf`, whitespace, large files); `apps.openspec` from
+  `pkgs.openspec`; `openspec/` bootstrapped with `project.md` carrying the standing decisions.
+- `packages.tracefinity`: Tracefinity 0.12.0 source (`fetchFromGitHub`, tag `0.12.0`),
+  python312 environment (nixpkgs packages; `manifold3d` pinned `<4`; no torch, no
+  transparent-background, no inspyrenet), Next standalone build from `frontend/pnpm-lock.yaml`
+  with `pnpm_10` and node 24 (`NEXT_PUBLIC_API_URL=""`, `NEXT_TELEMETRY_DISABLED=1`), nginx
+  config carrying `client_max_body_size 25m` and the 120 s `/api/` timeout, launcher script
+  (`writeShellApplication`) that seeds the model FODs into the state dir, starts uvicorn on
+  127.0.0.1:8000, node on 127.0.0.1:3001 and nginx on a choosable port, traps exit to kill
+  all three, and answers `--help` without starting anything.
+- `packages.tracefinity-models`: `u2netp.onnx`, `isnet-general-use.onnx`,
+  `birefnet-general-lite.onnx` as fixed-output derivations, sha256 computed once at pin time
+  and cross-checked against the upstream md5s.
+- State layout: `--data-dir` (default `${XDG_DATA_HOME:-~/.local/share}/toolgrid`) with
+  `storage/` (`STORAGE_PATH`), `.u2net/` (`U2NET_HOME`), `numba/` (`NUMBA_CACHE_DIR`), `home/`
+  (`HOME`); `AUTH_MODE=native`, `TRACEFINITY_ONNX_PROVIDER=cpu`, `TRACERS=isnet,birefnet-lite`,
+  `STL_GENERATION_CONCURRENCY=1`.
+- Fixtures: one calibration photo (A4 sheet, tool on it, known caliper length) and its
+  expected outline checks; a short `docs/usage-tracefinity.md`.
+- OpenSpec change `m1-tracefinity-package` with a spec delta for the `tracefinity` capability
+  (service surface, state contract, offline boot, model seeding, health) and `tasks.md` with
+  an evidence row per task.
+
+**Acceptance:**
+1. `nix flake check --keep-going` exits 0 and prints a check count ≥ 6 on `x86_64-linux`;
+   `nix eval --json .#checks.x86_64-linux --apply 'cs: builtins.length (builtins.attrNames cs)'`
+   agrees with the printed count.
+2. `nix build .#packages.x86_64-linux.tracefinity` builds with the network off after the
+   FODs are in the store; `nix path-info` shows the three model hashes.
+3. `nix run .#tracefinity -- --help` prints usage and exits 0, and `pgrep -f` finds no
+   `uvicorn|server.js|nginx` started by it.
+4. `checks.e2e-tracefinity` (Nix sandbox, no network) boots the stack on loopback against a
+   fresh state dir, creates an admin through `python -m app.cli create-admin`, uploads the
+   fixture photo, requests a trace with `isnet`, and asserts a saved tool with a closed polygon
+   of ≥ 3 vertices; requests a bin and asserts a non-empty STL that passes a manifold check.
+5. `curl -s http://127.0.0.1:<port>/api/auth/status` answers `setup_required: true` on a fresh
+   dir and the UI page returns HTML.
+6. Leak check: after the e2e run, the state dir holds no files outside the documented layout.
+
+**Size:** L. **Depends:** M0.
+
+## M2 — Outlines → drawer-fit foam cut sheet (`outline2foam`)
+
+**Goal:** given one or more closed outline SVGs and a measured drawer, produce a 1:1 cut
+sheet to lay on shadowfoam and cut, on a grid or free-placed, with fit clearance and optional
+second contour for a router bevel.
+
+**Research inputs:** `docs/research/gridfinity-foam.md` §0 (what Tracefinity lacks), §4
+(Shadow Foam method: 90° scalpel, ≥ 5 mm spacing, ~10 mm base), §5.
+
+**Deliverables:** `packages.outline2foam` + `apps.outline2foam` (`--drawer WxH`, `--thickness`,
+`--clearance 0.4`, `--spacing >=5`, `--bevel none|45`, `--out sheet.dxf sheet.svg`, outline
+files or a Tracefinity storage dir); shapely offset/cleanup, ezdxf layers `panel`, `pocket`,
+`label`; JSON manifest of placed polygons in mm; tests: round-trip read-back asserting pocket
+area and bounding box within 0.01 mm, a packing test that two tools of known size fit a known
+drawer, and a refusal test for a tool larger than the drawer.
+
+**Acceptance:**
+1. `nix build .#checks.x86_64-linux.unit-outline2foam` passes.
+2. Fixture run emits DXF + SVG; re-reading with ezdxf gives one `panel` rectangle of exactly
+   the drawer size and one closed `pocket` per input outline, at 1:1 mm.
+3. The manifest's per-pocket area equals the shapely-buffered polygon area within 0.01 mm².
+4. An oversized tool exits non-zero naming the tool and the drawer.
+
+**Size:** M. **Depends:** M0 (fixture outlines from M1 make it real).
+
+## M3 — Outline → Gridfinity bin (`outline2bin`, conditional)
+
+**Goal:** a bin with a traced pocket, generated headlessly from our own outline library, if
+M2 shows Tracefinity's bin export cannot meet the drawer layout (size, placement, pocket
+direction).
+
+**Research inputs:** `docs/research/gridfinity-foam.md` §1 (wromijn block Apache-2.0;
+kennetek `cut_move` MIT), §2 (`openscad-unstable` headless-proven).
+
+**Deliverables:** `packages.outline2bin`; upstream `.scad` as a flake input (not vendored);
+`openscad-unstable -D … -o bin.stl`; tests with manifold3d/trimesh asserting the mesh is
+watertight and matches the requested grid units within 0.5 mm.
+
+**Acceptance:** `nix build .#checks.x86_64-linux.unit-outline2bin`; fixture outline →
+`bin.stl`, `trimesh.load(..., force='mesh').is_watertight is True`; bounding box matches
+`[42·w, 42·d, height]` ± tolerance. **Falsifier:** if the M4 layout never needs it, close
+this milestone unbuilt and say so in a decision row.
+
+**Size:** M. **Depends:** M0. **Not before:** M2.
+
+## M4 — Drawer layout planner
+
+**Goal:** drawer dimensions + chosen tools → a layout: gridfinity cells to fill with bins and
+the remaining area as a foam panel, exported as JSON and as the M2 sheet.
+
+**Research inputs:** `docs/research/gridfinity-foam.md` §3 (andymai layout tool schema, AGPL —
+read the schema, do not copy code), §5.
+
+**Deliverables:** `apps.layout` (`--drawer WxHxD`, `--tools <tracefinity storage>`,
+`--sheet-max WxH`, `--out layout.json`); JSON schema documented in `docs/usage-layout.md`;
+optional import of a layout JSON compatible with the existing web tool where the schema allows.
+
+**Acceptance:** unit check for a 500×400×60 mm drawer with three fixture tools; JSON validates
+against the documented schema; the foam part fed to `outline2foam` reproduces the same pocket
+count; a drawer too small for the assigned bins is refused by name.
+
+**Size:** M. **Depends:** M2 (and M3 if bins are generated).
+
+## M5 — SolidCraft and the assistant model
+
+**Goal:** SolidCraft packaged from its upstream flake, driven headlessly, and a measured
+choice of the model that drives its MCP server.
+
+**Research inputs:** `docs/research/solidcraft.md` (TL;DR, §4 MCP transports/tools, §6
+benchmark #4851, §8 Nix specifics), `docs/research/amd-rocm-wsl.md` §6.
+
+**Deliverables:**
+- `inputs.solidcraft` pinned to tag `v0.68.0` (`inputs.nixpkgs.follows = "nixpkgs"`);
+  `packages.solidcraft-cli`, `apps.solidcraft-cli`; `DO_NOT_TRACK=1`,
+  `SOLIDCRAFT_UPDATE_CHECK=0` in the wrapper.
+- Hermes MCP client entry for `solidcraft-cli mcp --headless` (stdio), recorded in
+  `docs/usage-solidcraft.md` with the `--allow-path` scope.
+- A scripted proof: headless command script builds a parametric shadowbox enclosure from a
+  drawer size (W, D, H, wall thickness, foam depth) and exports STL; STL checked by trimesh
+  (watertight, bounding box = parameters).
+- A model comparison recorded in the change's `design.md`: `solidcraft-cli bench-assistant`
+  on the pinned version with (a) Surplus `deepseek-v4.1-flash` via an OpenAI-compatible
+  endpoint and (b) the best local GGUF that fits 16 GB (Muse Glimmer 30B Q3-class or
+  Qwen3.8 27B Q3-class); pass rate, wall time, cost.
+
+**Acceptance:** `nix build .#packages.x86_64-linux.solidcraft-cli`; `solidcraft-cli --version`
+prints `0.68.0`; MCP smoke test lists the default tool set (`find_commands`, `call_command`,
+`batch`, `measure`, `inspect_design`, …) on stdio; the shadowbox export check passes; the
+benchmark table is in `design.md` with a chosen model row.
+
+**Size:** L (first Rust build is long). **Depends:** M0; the benchmark row is independent of
+M1–M4.
+
+## M6 — Local LLM on the RX 9070 XT (decide host, then wire)
+
+**Goal:** one local OpenAI-compatible endpoint on the 9070 XT, used by Tracefinity tool naming
+and available to SolidCraft.
+
+**Research inputs:** `docs/research/amd-rocm-wsl.md` §2 (ROCDXG/`librocdxg`, dzn failure),
+§3 (`llama-cpp-vulkan` vs `llama-cpp-rocm`), §6 (what fits 16 GB).
+
+**Deliverables (either route, chosen by measurement):**
+- Route A — WSL: a `librocdxg` derivation spike (`rocdxg-roct` .deb or source) + `llama-cpp-rocm`
+  (or Vulkan via dzn if it starts working); check that `HIP_VISIBLE_DEVICES`/device listing
+  shows the GPU and a 7B Q4 run reports GPU layers offloaded.
+- Route B — Windows: llama.cpp Vulkan release on the host, bound to loopback (or the WSL host
+  address), reachable from the guest; no Nix packaging for the server, only the client config.
+- Wrapper/app `toolgrid.llm` documenting the endpoint; `services.ollama` module text for
+  phoenix if Route A works.
+- Wire `TOOL_LABEL_PROVIDER=ollama` into the Tracefinity launcher once the endpoint answers.
+
+**Acceptance:** a recorded `llama-bench` (or equivalent) table showing prompt/decode tok/s on
+GPU vs CPU baseline for the same 7B Q4 GGUF in this guest; `curl /v1/models` from WSL answers;
+one Tracefinity trace produces a model-suggested tool name. **Falsifier:** if neither route
+gives a GPU-backed endpoint, record "local LLM unavailable in this guest; CPU baseline only"
+as a decision and close.
+
+**Size:** M–L (spike). **Depends:** M1 (client), M5 (SolidCraft consumer).
+
+## M7 — RealityScan handoff (Windows) and phoenix integration
+
+Two independent closing pieces.
+
+**M7a — scan handoff.** Folder contract (`scans/<name>/photos/` in, `scans/<name>/mesh/` out),
+a Windows-side `.cmd` using `RealityScan.exe -headless` with `-exportModel` params, and a
+`toolgrid mesh-check` command (trimesh: watertight?, bounding box in mm, triangle count) run
+in the guest on the exported mesh. Acceptance: one real scan exported and `mesh-check` prints
+its measurements; a scale bar or typed distance is recorded in the folder's `meta.json`.
+**Research inputs:** `docs/research/realityscan.md` §4–6.
+
+**M7b — phoenix.** `inputs.toolgrid.url = "github:<owner>/toolgrid?ref=main"` in phoenix;
+a NixOS module in `toolgrid` (`nixosModules.tracefinity`) with `StateDirectory=tracefinity`,
+model seeding, `After=network.target`, readiness on `/health`; installed through phoenix's
+existing module axis (read phoenix `AGENTS.md` first). Acceptance: `nixos-rebuild build` on
+`workstation` shows the unit; after switch `systemctl is-active toolgrid-tracefinity` is
+`active` and `curl http://127.0.0.1:3000/api/auth/status` answers.
+
+**Size:** S + M. **Depends:** M1 (M7b), hardware (M7a).
+
+## Dependency graph
+
+```
+M0 ──▶ M1 ──▶ M2 ──▶ M4
+ │      │       └──▶ M3 (conditional; falsifier: M4 never needs it)
+ │      ├──▶ M6 (endpoint; wired to M1)
+ │      ├──▶ M7b (phoenix module)
+ │      └──▶ M7a (scan handoff, needs hardware)
+ └──▶ M5 (SolidCraft + assistant benchmark) ──▶ M6 (assistant consumer)
+```
+
+## Research → decision traceability
+
+| Milestone feature | Decision | Source |
+| --- | --- | --- |
+| Source package, CPU-only, `isnet,birefnet-lite` | D3, D4 | `tracefinity-packaging.md` §1–2, §8; `amd-rocm-wsl.md` §5 |
+| Model FODs and seeding | D5 | `tracefinity-packaging.md` §3 |
+| Three-process launcher, state layout | — | `tracefinity-packaging.md` §4–5, §8 |
+| Windows-only RealityScan, folder handoff | D7 | `realityscan.md` §2, §5 |
+| SolidCraft flake input, CLI MCP | D8 | `solidcraft.md` §8, §4 |
+| Assistant model benchmark | O8 | `solidcraft.md` §6 |
+| Local LLM deferred; vulkan default | D6, O7 | `amd-rocm-wsl.md` §2–3, §6 |
+| Foam sheet artifact, clearance, bevel option | D2, O5 | `gridfinity-foam.md` §0, §4, §5 |
+| No STEP from own code | D10 | `gridfinity-foam.md` §1–2 |
+| OpenSpec + gate | D9 | `README.md`, phoenix `AGENTS.md` |
