@@ -47,8 +47,10 @@
           ./nix/hooks.nix
           ./nix/devshell.nix
           ./nix/devtools.nix
+          ./nix/src.nix
           ./nix/tracefinity.nix
           ./nix/outline2foam.nix
+          ./nix/layout.nix
           ./nix/checks.nix
         ];
       };

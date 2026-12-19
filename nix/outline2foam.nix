@@ -7,12 +7,7 @@
 # `outline2foam` — traced outline SVGs to a 1:1 foam cut sheet. Pure function of its arguments:
 # no network, no state; the dependencies are the dev python env from the flake's pin.
 let
-  # Only `src/` ships in the runtime closure (not the tests, docs or flake files).
-  src = pkgs.runCommandLocal "outline2foam-src" { } ''
-    mkdir -p $out
-    cp -r ${root}/src/. $out/
-    chmod -R u+w $out
-  '';
+  src = config.packages.toolgrid-py-src;
 
   outline2foam = pkgs.writeShellApplication {
     name = "outline2foam";
