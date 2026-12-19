@@ -46,6 +46,7 @@
           ./nix/treefmt.nix
           ./nix/hooks.nix
           ./nix/devshell.nix
+          ./nix/tracefinity.nix
           ./nix/checks.nix
         ];
       };

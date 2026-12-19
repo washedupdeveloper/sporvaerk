@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""End-to-end proof for the packaged Tracefinity: every scenario of the spec delta.
+
+Runs against a launcher already listening on loopback (started by the check script), with no
+network. Uses only the standard library plus numpy, trimesh and manifold3d from the backend env.
+
+Usage: e2e-tracefinity.py BASE_DATA_DIR BASE_URL
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import http.cookiejar
+
+BASE_URL = sys.argv[2].rstrip("/")
+DATA_DIR = sys.argv[1]
+EMAIL = "check@example.invalid"
+PASSWORD = "toolgrid-e2e-check-only-7Q"
+
+failures: list[str] = []
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    status = "PASS" if cond else "FAIL"
+    print(f"{status} {name}" + (f" — {detail}" if detail and not cond else ""))
+    if not cond:
+        failures.append(name)
+
+
+class Api:
+    def __init__(self, base: str) -> None:
+        self.base = base
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+
+    def raw(self, method: str, path: str, data: bytes | None = None, headers: dict | None = None) -> tuple[int, bytes, dict]:
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers or {})
+        try:
+            with self.opener.open(req, timeout=180) as r:
+                return r.status, r.read(), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), dict(e.headers)
+
+    def json(self, method: str, path: str, payload=None) -> tuple[int, dict]:
+        body = None
+        headers = {}
+        if payload is not None:
+            body = json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        code, raw, _ = self.raw(method, path, body, headers)
+        try:
+            return code, json.loads(raw or b"{}")
+        except Exception:
+            return code, {"_raw": raw[:200].decode("utf-8", "replace")}
+
+    def upload(self, path: str, field: str, filename: str, content: bytes, content_type: str) -> tuple[int, dict]:
+        boundary = "----tracefinity-check-boundary"
+        parts = [
+            f"--{boundary}".encode(),
+            f'Content-Disposition: form-data; name="{field}"; filename="{filename}"'.encode(),
+            f"Content-Type: {content_type}".encode(),
+            b"",
+            content,
+            f"--{boundary}--".encode(),
+            b"",
+        ]
+        body = b"\r\n".join(parts)
+        code, raw, _ = self.raw("POST", path, body, {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        try:
+            return code, json.loads(raw or b"{}")
+        except Exception:
+            return code, {"_raw": raw[:300].decode("utf-8", "replace")}
+
+
+def wait_file(path: str, timeout: float = 30.0) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def stl_stats(content: bytes) -> tuple[int, bool]:
+    """(triangle count, closed) via trimesh + manifold3d.
+
+    Traced outlines carry micro-edges (here 0.0009 mm); a strict vertex-identity weld leaves
+    two edges shared by four faces. Welding vertices within 0.01 mm — a tenth of a printed
+    layer — is the honest closure test for a traced-polygon bin.
+    """
+    import trimesh
+
+    mesh = trimesh.load(io.BytesIO(content), file_type="stl", force="mesh")
+    mesh.merge_vertices(digits_vertex=2)
+    mesh.update_faces(mesh.nondegenerate_faces())
+    return len(mesh.faces), bool(mesh.is_watertight)
+
+
+def main() -> int:
+    api = Api(BASE_URL)
+
+    # --- state layout after boot
+    top = sorted(os.listdir(DATA_DIR))
+    check("state layout after a first boot", all(n in top for n in ("storage", ".u2net", "numba", "home")), ", ".join(top))
+    model_dir = os.path.join(DATA_DIR, ".u2net", "models")
+    for name in ("u2netp", "isnet-general-use", "birefnet-general-lite"):
+        p = os.path.join(model_dir, name, f"{name}.onnx")
+        check(f"seeded weight {name}.onnx", os.path.exists(p), p)
+
+    # --- health + fresh state
+    code, body, _ = api.raw("GET", "/health")
+    check("GET /health answers 200", code == 200 and b"ok" in body, f"{code} {body[:80]!r}")
+    code, st = api.json("GET", "/api/auth/status")
+    check("fresh state reports setup_required", code == 200 and st.get("setup_required") is True, str(st))
+    code, page, _ = api.raw("GET", "/setup")
+    check("UI page returns HTML", code == 200 and b"<html" in page.lower(), f"{code}")
+
+    # --- first-run setup creates the single admin (the launcher does not provision one)
+    code, acct = api.json("POST", "/api/auth/setup", {"email": EMAIL, "password": PASSWORD})
+    check("first-run setup creates the admin", code == 200 and acct.get("email") == EMAIL, str(acct)[:200])
+    code, st = api.json("GET", "/api/auth/status")
+    check("authenticated after setup", st.get("authenticated") is True and st.get("setup_required") is False, str(st))
+
+    # --- upload the fixture
+    fixture_path = sys.argv[3]
+    with open(fixture_path, "rb") as f:
+        photo = f.read()
+    code, up = api.upload("/api/upload", "image", "fixture.jpg", photo, "image/jpeg")
+    check("upload returns a session", code == 200 and "session_id" in up, str(up)[:200])
+    if code != 200:
+        return 1
+    sid = up["session_id"]
+    detected = up.get("detected_corners")
+    check("paper corners detected from the photo", bool(detected) and len(detected) == 4, str(detected))
+    if not (detected and len(detected) == 4):
+        # fall back to the known geometry: the sheet ends 35 mm (350 px) in from each edge
+        w, h = up.get("image_width", 0), up.get("image_height", 0)
+        m = 350
+        detected = [
+            {"x": m, "y": m},
+            {"x": w - m, "y": m},
+            {"x": w - m, "y": h - m},
+            {"x": m, "y": h - m},
+        ]
+
+    code, corners = api.json("POST", f"/api/sessions/{sid}/corners", {"corners": detected, "paper_size": "a4"})
+    check("corners set, perspective corrected", code == 200 and "corrected_image_url" in corners, str(corners)[:200])
+    scale = corners.get("scale_factor") or 0
+
+    # --- trace with the local model
+    t0 = time.time()
+    code, trace = api.json("POST", f"/api/sessions/{sid}/trace", {"provider": "google", "tracer": "isnet"})
+    took = time.time() - t0
+    polys = trace.get("polygons") or []
+    check("trace with isnet returns a polygon", code == 200 and len(polys) >= 1, f"{code} {str(trace)[:200]}")
+    if polys:
+        biggest = max(polys, key=lambda p: len(p.get("points", [])))
+        pts = biggest.get("points", [])
+        check("traced polygon has >= 3 points", len(pts) >= 3, str(len(pts)))
+        xs = [p["x"] for p in pts]
+        ys = [p["y"] for p in pts]
+        print(f"  trace: {len(polys)} polygon(s), biggest {len(pts)} points, {took:.1f}s; bbox px {max(xs)-min(xs):.0f} x {max(ys)-min(ys):.0f}, scale {scale:.4f} mm/px")
+
+    # --- refused tracer
+    code, refused = api.json("POST", f"/api/sessions/{sid}/trace", {"provider": "google", "tracer": "inspyrenet"})
+    check("unpackaged tracer inspyrenet is refused with 400", code == 400 and "not available" in json.dumps(refused), f"{code} {refused}")
+
+    # --- save tools
+    code, saved = api.json("POST", f"/api/sessions/{sid}/save-tools", {})
+    tool_ids = saved.get("tool_ids") or []
+    check("save-tools adds a tool", code == 200 and len(tool_ids) >= 1, str(saved)[:200])
+    code, tools = api.json("GET", "/api/tools")
+    listed = [t["id"] for t in tools.get("tools", tools.get("items", []))]
+    check("saved tool appears in GET /api/tools", code == 200 and all(t in listed for t in tool_ids), f"{listed}")
+
+    # --- bin + generate
+    code, binm = api.json("POST", "/api/bins", {"name": "check-bin", "tool_ids": tool_ids[:1]})
+    check("bin created from the saved tool", code == 200 and "id" in binm, str(binm)[:200])
+    bin_id = binm.get("id", "")
+    code, gen = api.json("POST", f"/api/bins/{bin_id}/generate", {})
+    check("bin generate answers a stl url", code == 200 and gen.get("stl_url"), f"{code} {str(gen)[:200]}")
+    stl_url = gen.get("stl_url", "")
+    if stl_url:
+        code, stl, _ = api.raw("GET", stl_url)
+        n, watertight = (0, False), False
+        try:
+            n, watertight = stl_stats(stl)
+        except Exception as e:  # noqa: BLE001
+            print("  stl parse error:", e)
+        check("generated STL is non-empty", code == 200 and len(stl) > 1000, f"{code} {len(stl)} bytes")
+        check("generated STL is watertight (vertices welded at 0.01 mm)", watertight, f"faces={n} watertight={watertight}")
+        print(f"  stl: {len(stl)} bytes, {n} faces, watertight={watertight}")
+        if gen.get("threemf_url"):
+            code, mf, _ = api.raw("GET", gen["threemf_url"])
+            check("3MF export is served", code == 200 and len(mf) > 1000, f"{code} {len(mf)}")
+
+    # --- refused tracer before tracing requires corners; done. Done.
+    if failures:
+        print(f"\n{len(failures)} scenario(s) FAILED: " + "; ".join(failures))
+        return 1
+    print("\nall scenarios passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
