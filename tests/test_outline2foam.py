@@ -10,6 +10,7 @@ from pathlib import Path
 
 import ezdxf
 import pytest
+import xml.etree.ElementTree as ET
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src"
@@ -170,6 +171,70 @@ def test_units_not_mm_are_refused(tmp_path: Path) -> None:
     r = run("--drawer", "500x400", "--out", str(tmp_path / "s"), str(bad), cwd=tmp_path)
     assert r.returncode == 2
     assert "mm" in r.stderr
+
+
+def test_print_check_rulers_are_exact(tmp_path: Path) -> None:
+    outline = rect_svg(tmp_path / "bar.svg", 100, 40)
+    out = tmp_path / "sheet"
+    r = run("--drawer", "500x400", "--out", str(out), str(outline), cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    root = ET.parse(out / "sheet.svg").getroot()  # our own output from the run above, not external input
+    assert root.get("width") == "500mm"
+    assert root.get("height") == "422mm"  # drawer 400 + the 22 mm check strip
+    assert root.get("viewBox") == "0 0 500 422"
+    lines = {el.get("id"): el for el in root.iter() if el.tag.endswith("line") and el.get("id")}
+    for line_id, length in (("ruler-100mm", 100.0), ("ruler-3in", 76.2)):
+        el = lines[line_id]
+        assert float(el.get("x2")) - float(el.get("x1")) == pytest.approx(length, abs=1e-4)
+        assert el.get("y1") == el.get("y2")
+    text = " ".join((el.text or "") for el in root.iter() if el.tag.endswith("text"))
+    assert "PRINT AT 100%" in text
+    assert "100 mm" in text and "3 in" in text
+
+
+def test_print_check_ruler_ticks_are_millimetre_spaced(tmp_path: Path) -> None:
+    outline = rect_svg(tmp_path / "bar.svg", 100, 40)
+    out = tmp_path / "sheet"
+    r = run("--drawer", "500x400", "--out", str(out), str(outline), cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    root = ET.parse(out / "sheet.svg").getroot()
+    lines = {el.get("id"): el for el in root.iter() if el.tag.endswith("line") and el.get("id")}
+    bar_y = lines["ruler-100mm"].get("y1")
+    ticks = [
+        el
+        for el in root.iter()
+        if el.tag.endswith("line") and not el.get("id") and el.get("x1") == el.get("x2") and el.get("y1") == bar_y
+    ]
+    major = sorted(float(el.get("x1")) for el in ticks if abs(abs(float(el.get("y1")) - float(el.get("y2"))) - 3.6) < 1e-3)
+    minor = [el for el in ticks if abs(abs(float(el.get("y1")) - float(el.get("y2"))) - 1.8) < 1e-3]
+    # the 100 mm bar: a major tick every 10 mm from 5 to 105 (11 of them), 90 one-millimetre minors
+    assert major[:11] == pytest.approx([5.0 + 10.0 * k for k in range(11)], abs=1e-4)
+    assert len(minor) == 90
+
+
+def test_manifest_reports_page_and_rulers(tmp_path: Path) -> None:
+    outline = rect_svg(tmp_path / "bar.svg", 100, 40)
+    out = tmp_path / "sheet"
+    r = run("--drawer", "500x400", "--out", str(out), str(outline), cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    m = json.loads((out / "manifest.json").read_text())
+    assert m["page"] == {"width": 500.0, "height": 422.0, "panel_y": 22.0, "check_strip_mm": 22.0}
+    assert m["panel"] == {"width": 500.0, "height": 400.0}
+    assert [r["name"] for r in m["rulers"]] == ["100 mm", "3 in"]
+    assert [r["length_mm"] for r in m["rulers"]] == [100.0, 76.2]
+
+
+def test_dxf_has_no_check_strip(tmp_path: Path) -> None:
+    outline = rect_svg(tmp_path / "bar.svg", 100, 40)
+    out = tmp_path / "sheet"
+    r = run("--drawer", "500x400", "--out", str(out), str(outline), cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    doc = ezdxf.readfile(out / "sheet.dxf")
+    names = {layer.dxf.name for layer in doc.layers}
+    assert {"panel", "pocket", "label"} <= names
+    assert not any("check" in n or "ruler" in n for n in names)
+    # rulers would be cut by a machine: the cut file carries no LINE entities
+    assert {e.dxftype() for e in doc.modelspace()} == {"LWPOLYLINE", "TEXT"}
 
 
 def test_doctype_is_refused(tmp_path: Path) -> None:

@@ -12,6 +12,30 @@ from .outline import Outline
 
 EPS = 1e-6
 
+# The printed sheet carries a check strip below the drawer panel: two rulers and an
+# instruction. It lives only on sheet.svg (the page you print); sheet.dxf is the cut file.
+CHECK_STRIP_MM = 22.0
+RULER_X0 = 5.0
+CHECK_INSTRUCTION = "PRINT AT 100% (no fit-to-page). Measure both bars: 100 mm and 3 in (76.2 mm)."
+
+
+@dataclass(frozen=True)
+class Ruler:
+    """A calibration bar: overall length in mm, tick spacings in mm, page y (y-up)."""
+
+    name: str
+    length_mm: float
+    minor_mm: float
+    major_mm: float
+    y_mm: float
+    line_id: str
+
+
+RULERS = (
+    Ruler("100 mm", 100.0, 1.0, 10.0, 12.6, "ruler-100mm"),
+    Ruler("3 in", 76.2, 6.35, 25.4, 4.4, "ruler-3in"),
+)
+
 
 class Refusal(Exception):
     """A tool cannot be placed on the sheet; the message names the tool and both sizes."""
@@ -49,6 +73,22 @@ class Sheet:
             "clearance_mm": self.clearance,
             "web_mm": self.web,
             "panel": {"width": self.drawer_w, "height": self.drawer_h},
+            "page": {
+                "width": self.drawer_w,
+                "height": self.drawer_h + CHECK_STRIP_MM,
+                "panel_y": CHECK_STRIP_MM,
+                "check_strip_mm": CHECK_STRIP_MM,
+            },
+            "rulers": [
+                {
+                    "name": r.name,
+                    "length_mm": round(r.length_mm, 4),
+                    "major_mm": round(r.major_mm, 4),
+                    "x": RULER_X0,
+                    "y": r.y_mm,
+                }
+                for r in RULERS
+            ],
             "layers": ["panel", "pocket", "label"],
             "units": "mm",
             "pockets": [
@@ -258,17 +298,31 @@ def write_dxf(sheet: Sheet, path: Path) -> None:
 
 
 def write_svg(sheet: Sheet, path: Path) -> None:
-    w, h = sheet.drawer_w, sheet.drawer_h
+    """Write the printable page: the panel on top, the check strip below it.
+
+    Page coordinates are y-up millimetres with the panel's bottom-left at
+    (0, CHECK_STRIP_MM); the SVG flips y about the page height. The panel occupies the top
+    `drawer_h` mm and the strip the bottom CHECK_STRIP_MM, so a pocket drawn at panel (x, y)
+    lands at page (x, y + CHECK_STRIP_MM).
+    """
+    w = sheet.drawer_w
+    panel_h = sheet.drawer_h
+    page_h = panel_h + CHECK_STRIP_MM
+
+    def sy(y_page: float) -> float:
+        return page_h - y_page
 
     def pts(points: list[tuple[float, float]]) -> str:
-        # SVG y grows downward: flip about the panel height so the sheet reads like the DXF.
-        return " ".join(f"{x:.4f},{h - y:.4f}" for x, y in points)
+        return " ".join(f"{x:.4f},{sy(CHECK_STRIP_MM + y):.4f}" for x, y in points)
+
+    def fmt(v: float) -> str:
+        return f"{v:.4f}"
 
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}mm" height="{h:g}mm" viewBox="0 0 {w:g} {h:g}">',
-        f'  <title>toolgrid foam cut sheet {w:g} x {h:g} mm, foam {sheet.foam:g} mm</title>',
-        f'  <rect x="0" y="0" width="{w:g}" height="{h:g}" fill="none" stroke="black" stroke-width="0.4"/>',
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}mm" height="{page_h:g}mm" viewBox="0 0 {w:g} {page_h:g}">',
+        f'  <title>toolgrid foam cut sheet {w:g} x {panel_h:g} mm, foam {sheet.foam:g} mm, print at 100%</title>',
+        f'  <rect x="0" y="0" width="{w:g}" height="{panel_h:g}" fill="none" stroke="black" stroke-width="0.4"/>',
     ]
     for p in sheet.pockets:
         lines.append(
@@ -279,8 +333,48 @@ def write_svg(sheet: Sheet, path: Path) -> None:
                 f'  <polygon points="{pts(ring)}" fill="none" stroke="black" stroke-width="0.4"/>'
             )
         lines.append(
-            f'  <text x="{p.x + 1:.4f}" y="{h - (p.y + 1):.4f}" font-size="4" fill="black">{Path(p.source).stem}</text>'
+            f'  <text x="{p.x + 1:.4f}" y="{sy(CHECK_STRIP_MM + p.y + 1):.4f}" font-size="4" fill="black">{Path(p.source).stem}</text>'
         )
+
+    # --- check strip: instruction + calibration rulers (page y 0..CHECK_STRIP_MM)
+    lines.append('  <g id="check-strip">')
+    lines.append(
+        f'    <text x="{RULER_X0:g}" y="{fmt(sy(20.6))}" font-size="2.6" fill="black">{CHECK_INSTRUCTION}</text>'
+    )
+    for r in RULERS:
+        x1 = RULER_X0
+        x2 = RULER_X0 + r.length_mm
+        y = r.y_mm
+        lines.append(
+            f'    <line id="{r.line_id}" x1="{fmt(x1)}" y1="{fmt(sy(y))}" x2="{fmt(x2)}" y2="{fmt(sy(y))}" '
+            'stroke="black" stroke-width="0.3"/>'
+        )
+        n_major = int(round(r.length_mm / r.major_mm))
+        n_minor = int(round(r.major_mm / r.minor_mm))
+        for j in range(n_major + 1):
+            xj = x1 + j * r.major_mm
+            lines.append(
+                f'    <line x1="{fmt(xj)}" y1="{fmt(sy(y))}" x2="{fmt(xj)}" y2="{fmt(sy(y + 3.6))}" '
+                'stroke="black" stroke-width="0.3"/>'
+            )
+            label = f"{j * r.major_mm:g}" if r.major_mm != 25.4 else f"{j}"
+            lines.append(
+                f'    <text x="{fmt(xj)}" y="{fmt(sy(y - 2.0))}" font-size="2.4" text-anchor="middle" fill="black">{label}</text>'
+            )
+            if j == n_major:
+                continue
+            for k in range(1, n_minor):
+                xk = xj + k * r.minor_mm
+                if xk > x2 + 1e-6:
+                    break
+                lines.append(
+                    f'    <line x1="{fmt(xk)}" y1="{fmt(sy(y))}" x2="{fmt(xk)}" y2="{fmt(sy(y + 1.8))}" '
+                    'stroke="black" stroke-width="0.3"/>'
+                )
+        lines.append(
+            f'    <text x="{fmt(x2 + 4)}" y="{fmt(sy(y - 0.8))}" font-size="2.6" fill="black">{r.name}</text>'
+        )
+    lines.append("  </g>")
     lines.append("</svg>")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

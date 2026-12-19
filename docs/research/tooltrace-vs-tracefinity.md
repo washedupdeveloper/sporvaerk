@@ -22,7 +22,7 @@ labelled `scope:in-scope` and no open PR).
 | 5 | Per-tool: duplicate, delete, enforce symmetry, angle, depth | Rotate, delete, mirror/symmetric editing (PR #75 merged), `depth_override` | `#275` mirror bug, `scope:in-scope` | Already covered; fix in upstream |
 | 6 | **Finger pockets: capsule ("tube with rounded ends")** | Finger holes: circle, cylinder, square, rectangle, filleted rectangle — **no capsule** | No issue exists | **DEVELOPED** — patch in `patches/tracefinity-stadium-finger-slot.patch` (this change) |
 | 7 | Exact finger-hole diameter number | Drag to size only | `#288` exact finger-hole size, `enhancement,ux` (unscoped, no PR) | **Not developed now** — separate UX request, not the capsule shape; one change at a time |
-| 8 | **Size-check PDF (1:1 print, per tool, rulers, project link)** | None | Closest: `#261` thin fit-test plate of a bin, `enhancement` (unscoped, no PR) | **Do later, in `outline2foam`** — the M2 sheet is already mm-exact; adding 100 mm / 3 in rulers to `sheet.svg` (and a print check page) covers the real failure (printer scaling). Not a Tracefinity patch |
+| 8 | **Size-check PDF (1:1 print, per tool, rulers, project link)** | None | Closest: `#261` thin fit-test plate of a bin, `enhancement` (unscoped, no PR) | **DEVELOPED** in `outline2foam` (change `foam-print-check`) — `sheet.svg` is now a print page `drawer_h + 22` mm tall with a 100 mm bar (1 mm ticks), a 3 in bar (76.2 mm, ¼ in ticks) and a "PRINT AT 100%" instruction; `sheet.dxf` has no rulers. Not a Tracefinity patch |
 | 9 | Foam (Kaizen) mode with DXF / SVG / STEP | Gridfinity only | No foam issue (drawer plans exist but are bin layouts) | **Not in Tracefinity** — `outline2foam` (M2) is our foam path; don't duplicate |
 | 10 | Exports STL / 3MF / STEP / DXF / SVG / PDF | STL, 3MF, SVG (per tool) | STEP: PR `#249` open; DXF: no issue | Leave STEP to the PR; DXF comes from `outline2foam` |
 | 11 | Pro: Detail mode (slow, finer trace) | Three local tracers incl. `birefnet-general` (GPU) | — | Covered on this host by `birefnet-lite` / `isnet`; GPU tracers not in nixpkgs closure |
@@ -43,8 +43,9 @@ labelled `scope:in-scope` and no open PR).
    profile `_stadium_profile_pts`, a full-depth extruded cutter, chamfer support, and the
    editor mode "Stadium slot (finger)" (default 40 × 20 mm, corner-resize, rotation).
    Upstream PR candidate.
-2. **Print-scale check** (row 8) — not in Tracefinity; add rulers to the `outline2foam` sheet
-   as a follow-up of M2. Tracked, not started.
+2. **Print-scale check** (row 8) — implemented in `outline2foam` (change `foam-print-check`):
+   the SVG page carries 100 mm and 3 in rulers below the panel with a print-at-100%
+   instruction; the DXF cut file stays free of them.
 3. Everything else is either already in 0.12.0, actively in upstream's `scope:in-scope`
    queue or open PRs, or deliberately outside a local tool-storage flake.
 
