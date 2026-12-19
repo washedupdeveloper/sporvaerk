@@ -15,6 +15,8 @@
       pkgs.statix
     ];
     shellHook = ''
+      # The generator package lives in src/: make `nix develop -c pytest tests/` find it.
+      export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"
       # To stderr: `nix develop -c tool --json > out.json` must write JSON and nothing else.
       {
         echo "toolgrid devshell — python $(python --version 2>&1 | cut -d' ' -f2), openscad $(openscad --version 2>&1 | sed 's/OpenSCAD version //')"
