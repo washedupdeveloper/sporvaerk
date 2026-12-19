@@ -11,11 +11,17 @@
 let
   version = "0.12.0";
 
-  src = pkgs.fetchFromGitHub {
-    owner = "tracefinity";
-    repo = "tracefinity";
-    tag = version;
-    hash = "sha256-ssmeycED1xsOBiuoFhIYO+AAcGqK8620BlagB5X9ZUE=";
+  # The upstream tag plus our local patch: a stadium (capsule) finger slot -- the finger
+  # pocket tooltrace draws, a tube with rounded ends (tooltrace-vs-tracefinity.md).
+  src = pkgs.applyPatches {
+    name = "tracefinity-${version}-src";
+    src = pkgs.fetchFromGitHub {
+      owner = "tracefinity";
+      repo = "tracefinity";
+      tag = version;
+      hash = "sha256-ssmeycED1xsOBiuoFhIYO+AAcGqK8620BlagB5X9ZUE=";
+    };
+    patches = [ ./../patches/tracefinity-stadium-finger-slot.patch ];
   };
 
   # fetchPnpmDeps wants the package's own root: the lockfile lives under frontend/.
@@ -79,7 +85,7 @@ let
   # onnxruntime, trimesh and manifold3d. Absent on purpose: torch/transparent-background
   # (they belong to `inspyrenet`, not in the packaged tracer set) and google-genai (the
   # Gemini path, lazily imported; it drags grpcio and proto-plus into the closure).
-  pythonEnv = pkgs.python313.withPackages (
+  backendDeps =
     ps: with ps; [
       aiofiles
       bcrypt
@@ -99,8 +105,10 @@ let
       shapely
       trimesh
       uvicorn
-    ]
-  );
+    ];
+  pythonEnv = pkgs.python313.withPackages backendDeps;
+  # Same closure plus pytest, for checks that exercise the backend modules directly.
+  testEnv = pkgs.python313.withPackages (ps: backendDeps ps ++ [ ps.pytest ]);
 
   # Fixed-output derivations: the exact files rembg would download at first use, pinned by
   # sha256 and cross-checked against upstream's md5 table below.
@@ -228,7 +236,24 @@ in
             echo "unknown argument accepted" >&2; exit 1
           fi
           grep -q 'unknown argument' err.txt
-          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused" > $out
+          # the patched editor ships the stadium finger slot (the build compiled the patched TS)
+          grep -rq 'Stadium slot' ${frontend}
+          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped" > $out
+        '';
+
+    # The stadium finger slot patch: schema, capsule profile, cutter, chamfer, bin volume.
+    unit-tracefinity-stadium =
+      pkgs.runCommand "unit-tracefinity-stadium"
+        {
+          nativeBuildInputs = [ testEnv ];
+        }
+        ''
+          cp -r ${src}/backend backend
+          chmod -R u+w backend
+          export HOME=$TMPDIR
+          export PYTHONPATH=$TMPDIR/backend
+          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_stadium.py} | tee $out
+          test ''${PIPESTATUS[0]} -eq 0
         '';
 
     # End to end: boot on loopback with no network, trace the fixture photo with the local

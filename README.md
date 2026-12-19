@@ -31,7 +31,7 @@ that already do them.
 | `MILESTONES.md` | M0–M7, each with deliverables and the command that proves it |
 | `RESEARCH.md` | The research reports in `docs/research/` and what changed the design |
 | `docs/workflow.md` | The physical and digital procedure: capture, measure, trace, verify, cut |
-| `docs/research/` | Five research reports, kept as the evidence base |
+| `docs/research/` | Six research reports, kept as the evidence base |
 
 ## Target layout
 

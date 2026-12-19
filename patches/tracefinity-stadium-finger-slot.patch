@@ -1,0 +1,246 @@
+diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
+index 7686d3e..5d1d2f6 100644
+--- a/backend/app/models/schemas.py
++++ b/backend/app/models/schemas.py
+@@ -68,7 +68,7 @@ class FingerHole(BaseModel):
+     width: float | None = None  # for rectangles
+     height: float | None = None  # for rectangles
+     rotation: float = 0.0  # degrees
+-    shape: Literal["circle", "cylinder", "square", "rectangle", "filleted_rectangle"] = "circle"
++    shape: Literal["circle", "cylinder", "square", "rectangle", "filleted_rectangle", "stadium"] = "circle"
+     depth_override: float | None = None  # mm; None = use bin_config.cutout_depth
+ 
+ 
+diff --git a/backend/app/services/stl_generator_manifold.py b/backend/app/services/stl_generator_manifold.py
+index cfdd406..bc3bd90 100644
+--- a/backend/app/services/stl_generator_manifold.py
++++ b/backend/app/services/stl_generator_manifold.py
+@@ -597,6 +597,41 @@ def _rounded_bottom_rect_profile_pts(
+     return _ensure_ccw(np.array(pts, dtype=np.float64))
+ 
+ 
++def _stadium_profile_pts(
++    width: float,
++    height: float,
++    segs: int = CIRCLE_SEGS,
++) -> np.ndarray:
++    """CCW x/y outline of a stadium (capsule) of overall width x height, centred at origin.
++
++    Two semicircles of diameter min(width, height) joined by the straight section along the
++    longer axis: a finger slot with rounded ends (a tube cut through the pocket depth).
++    """
++    w = max(width, 0.01)
++    h = max(height, 0.01)
++    n = max(4, segs // 4)
++    pts: list[tuple[float, float]] = []
++    if w >= h:
++        r = h / 2.0
++        half = (w - h) / 2.0
++        for j in range(n + 1):
++            a = -math.pi / 2.0 + j * math.pi / n
++            pts.append((half + r * math.cos(a), r * math.sin(a)))
++        for j in range(n + 1):
++            a = math.pi / 2.0 + j * math.pi / n
++            pts.append((-half + r * math.cos(a), r * math.sin(a)))
++    else:
++        r = w / 2.0
++        half = (h - w) / 2.0
++        for j in range(n + 1):
++            a = j * math.pi / n
++            pts.append((r * math.cos(a), half + r * math.sin(a)))
++        for j in range(n + 1):
++            a = math.pi + j * math.pi / n
++            pts.append((r * math.cos(a), -half + r * math.sin(a)))
++    return _ensure_ccw(np.array(pts, dtype=np.float64))
++
++
+ def _make_filleted_rectangle_cutter(
+     width: float,
+     height: float,
+@@ -1028,6 +1063,16 @@ def _make_finger_holes(
+                     cutter = _make_filleted_rectangle_cutter(
+                         w, h, pocket_depth, wall_top_z, rotation, fh_x, fh_y
+                     )
++                elif shape == 'stadium':
++                    w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
++                    h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
++                    cs = _cs(_stadium_profile_pts(w, h))
++                    if rotation:
++                        cs = cs.rotate(rotation)
++                    cutter = (
++                        mf.Manifold.extrude(cs, pocket_depth + 0.01)
++                        .translate((fh_x, fh_y, wall_top_z - pocket_depth))
++                    )
+                 else:
+                     continue
+                 cutters.append(cutter)
+@@ -1077,10 +1122,13 @@ def _make_finger_hole_chamfers(
+                     if rotation:
+                         cs = cs.rotate(rotation)
+                     cs_outer = cs.offset(eff_chamfer, mf.JoinType.Round)
+-                elif shape == 'rectangle' or shape == 'filleted_rectangle':
++                elif shape == 'rectangle' or shape == 'filleted_rectangle' or shape == 'stadium':
+                     w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
+                     h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
+-                    cs = mf.CrossSection.square((w, h), center=True)
++                    if shape == 'stadium':
++                        cs = _cs(_stadium_profile_pts(w, h))
++                    else:
++                        cs = mf.CrossSection.square((w, h), center=True)
+                     if rotation:
+                         cs = cs.rotate(rotation)
+                     cs_outer = cs.offset(eff_chamfer, mf.JoinType.Round)
+diff --git a/frontend/src/components/CutoutOverlay.tsx b/frontend/src/components/CutoutOverlay.tsx
+index 191f7d9..3adf76d 100644
+--- a/frontend/src/components/CutoutOverlay.tsx
++++ b/frontend/src/components/CutoutOverlay.tsx
+@@ -1,6 +1,6 @@
+ import type { FingerHole } from '@/types'
+ import { DEFAULT_CUTOUT_DEPTH, DISPLAY_SCALE } from '@/lib/constants'
+-import { filletedRectangleRadius, isFilletedRectangleCutout, isRectangularCutout } from '@/lib/cutouts'
++import { filletedRectangleRadius, isFilletedRectangleCutout, isRectangularCutout, isStadiumCutout } from '@/lib/cutouts'
+ 
+ interface Props {
+   holes: FingerHole[]
+@@ -25,6 +25,7 @@ export function CutoutOverlay({ holes, zoom = 1, interactive, selectedId, editMo
+         const isSelected = interactive && selectedId === fh.id
+         const isRectangular = isRectangularCutout(shape)
+         const isFilleted = isFilletedRectangleCutout(shape)
++        const isStadium = isStadiumCutout(shape)
+         const w = isRectangular && fh.width ? fh.width * DISPLAY_SCALE : r * 2
+         const h = isRectangular && fh.height ? fh.height * DISPLAY_SCALE : r * 2
+ 
+@@ -57,7 +58,7 @@ export function CutoutOverlay({ holes, zoom = 1, interactive, selectedId, editMo
+                 className="pointer-events-none"
+               />
+             )}
+-            {(shape === 'square' || (isRectangular && !isFilleted)) && (
++            {(shape === 'square' || (isRectangular && !isFilleted && !isStadium)) && (
+               <rect
+                 x={left} y={top} width={w} height={h}
+                 fill={fill} stroke={stroke} strokeWidth={strokeWidth}
+@@ -66,6 +67,16 @@ export function CutoutOverlay({ holes, zoom = 1, interactive, selectedId, editMo
+                 onClick={interactive && onClick ? onClick : undefined}
+               />
+             )}
++            {isStadium && (
++              <rect
++                x={left} y={top} width={w} height={h}
++                rx={Math.min(w, h) / 2} ry={Math.min(w, h) / 2}
++                fill={fill} stroke={stroke} strokeWidth={strokeWidth}
++                className={cursor}
++                onMouseDown={interactive && onMouseDown ? (e) => onMouseDown(fh.id, e) : undefined}
++                onClick={interactive && onClick ? onClick : undefined}
++              />
++            )}
+             {isFilleted && (
+               <path
+                 d={`M ${left} ${top} H ${right} V ${bottom - filletR} Q ${right} ${bottom} ${right - filletR} ${bottom} H ${left + filletR} Q ${left} ${bottom} ${left} ${bottom - filletR} V ${top} Z`}
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index dda6d03..ff954d0 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -505,6 +505,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       case 'square': return { ...base, radius: 10, shape: 'square' as const }
+       case 'rectangle': return { ...base, radius: 15, width: 30, height: 20, shape: 'rectangle' as const }
+       case 'filleted_rectangle': return { ...base, radius: 15, width: 30, height: 20, shape: 'filleted_rectangle' as const }
++      case 'stadium': return { ...base, radius: 10, width: 40, height: 20, shape: 'stadium' as const }
+       default: return null
+     }
+   }
+@@ -624,7 +625,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       didPanRef.current = false
+       return
+     }
+-    if (editMode === 'finger-hole' || editMode === 'circle' || editMode === 'cylinder' || editMode === 'square' || editMode === 'rectangle' || editMode === 'filleted_rectangle') {
++    if (editMode === 'finger-hole' || editMode === 'circle' || editMode === 'cylinder' || editMode === 'square' || editMode === 'rectangle' || editMode === 'filleted_rectangle' || editMode === 'stadium') {
+       const pos = screenToMm(e.clientX, e.clientY)
+       commitCutout(snapToGrid(pos.x), snapToGrid(pos.y))
+       return
+@@ -830,7 +831,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     onInteriorRingsChange(updated)
+   }, [currentRings, points, fingerHoles, pushHistory, onInteriorRingsChange])
+ 
+-  const isCutoutMode = editMode === 'finger-hole' || editMode === 'circle' || editMode === 'cylinder' || editMode === 'square' || editMode === 'rectangle' || editMode === 'filleted_rectangle'
++  const isCutoutMode = editMode === 'finger-hole' || editMode === 'circle' || editMode === 'cylinder' || editMode === 'square' || editMode === 'rectangle' || editMode === 'filleted_rectangle' || editMode === 'stadium'
+ 
+   const cutoutModeIcon = editMode === 'finger-hole' ? <Fingerprint className="w-4.5 h-4.5" />
+     : editMode === 'circle' ? <Circle className="w-4.5 h-4.5" />
+@@ -838,6 +839,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     : editMode === 'square' ? <Square className="w-4.5 h-4.5" />
+     : editMode === 'rectangle' ? <RectangleHorizontal className="w-4.5 h-4.5" />
+     : editMode === 'filleted_rectangle' ? <RectangleHorizontal className="w-4.5 h-4.5" />
++    : editMode === 'stadium' ? <RectangleHorizontal className="w-4.5 h-4.5" />
+     : <Plus className="w-4.5 h-4.5" />
+ 
+   const cutoutModeLabel = editMode === 'finger-hole' ? 'Finger hole'
+@@ -846,6 +848,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     : editMode === 'square' ? 'Square'
+     : editMode === 'rectangle' ? 'Rectangle'
+     : editMode === 'filleted_rectangle' ? 'Filleted'
++    : editMode === 'stadium' ? 'Stadium'
+     : 'Cutout'
+ 
+   return (
+diff --git a/frontend/src/components/ToolEditorToolbar.tsx b/frontend/src/components/ToolEditorToolbar.tsx
+index 883c9d8..743f784 100644
+--- a/frontend/src/components/ToolEditorToolbar.tsx
++++ b/frontend/src/components/ToolEditorToolbar.tsx
+@@ -7,7 +7,7 @@ import type { FingerHole } from '@/types'
+ import { SNAP_GRID_MIN, SNAP_GRID_MAX, OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX, OUTLINE_SCALE_MIN, OUTLINE_SCALE_MAX } from '@/lib/constants'
+ import { NumericInput } from '@/components/NumericInput'
+ 
+-export type EditMode = 'select' | 'add-vertex' | 'delete-vertex' | 'finger-hole' | 'circle' | 'cylinder' | 'square' | 'rectangle' | 'filleted_rectangle' | 'fill-ring'
++export type EditMode = 'select' | 'add-vertex' | 'delete-vertex' | 'finger-hole' | 'circle' | 'cylinder' | 'square' | 'rectangle' | 'filleted_rectangle' | 'stadium' | 'fill-ring'
+ 
+ export type Selection =
+   | { type: 'vertex'; pointIdx: number }
+@@ -202,6 +202,7 @@ export function ToolEditorToolbar({
+                     { mode: 'square' as EditMode, icon: <Square className="w-4 h-4" />, label: 'Square', size: '20mm' },
+                     { mode: 'rectangle' as EditMode, icon: <RectangleHorizontal className="w-4 h-4" />, label: 'Rectangle', size: '30x20mm' },
+                     { mode: 'filleted_rectangle' as EditMode, icon: <RectangleHorizontal className="w-4 h-4" />, label: 'Filleted rectangle', size: '30x20mm' },
++                    { mode: 'stadium' as EditMode, icon: <RectangleHorizontal className="w-4 h-4" />, label: 'Stadium slot (finger)', size: '40x20mm' },
+                   ]).map(item => (
+                     <button
+                       key={item.mode}
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index b5d2c80..3337ca3 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -10,16 +10,22 @@ const CUTOUT_SHAPE_LABELS: Record<CutoutShape, string> = {
+   square: 'square',
+   rectangle: 'rectangle',
+   filleted_rectangle: 'filleted rectangle',
++  stadium: 'stadium slot',
+ }
+ 
+ export function isRectangularCutout(shape?: CutoutShape): boolean {
+-  return shape === 'rectangle' || shape === 'filleted_rectangle'
++  // stadium is sized and dragged like a rectangle (width x height, corner resize)
++  return shape === 'rectangle' || shape === 'filleted_rectangle' || shape === 'stadium'
+ }
+ 
+ export function isFilletedRectangleCutout(shape?: CutoutShape): boolean {
+   return shape === 'filleted_rectangle'
+ }
+ 
++export function isStadiumCutout(shape?: CutoutShape): boolean {
++  return shape === 'stadium'
++}
++
+ export function filletedRectangleRadius(width: number, cutoutDepth: number): number {
+   return Math.max(0, Math.min(width / 3, cutoutDepth / 2))
+ }
+diff --git a/frontend/src/types/index.ts b/frontend/src/types/index.ts
+index f65a8ff..5a2a6ab 100644
+--- a/frontend/src/types/index.ts
++++ b/frontend/src/types/index.ts
+@@ -24,7 +24,7 @@ export interface FingerHole {
+   depth_override?: number | null
+ }
+ 
+-export type CutoutShape = 'circle' | 'cylinder' | 'square' | 'rectangle' | 'filleted_rectangle'
++export type CutoutShape = 'circle' | 'cylinder' | 'square' | 'rectangle' | 'filleted_rectangle' | 'stadium'
+ 
+ export interface Polygon {
+   id: string

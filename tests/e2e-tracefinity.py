@@ -87,8 +87,8 @@ def wait_file(path: str, timeout: float = 30.0) -> bool:
     return False
 
 
-def stl_stats(content: bytes) -> tuple[int, bool]:
-    """(triangle count, closed) via trimesh + manifold3d.
+def stl_stats(content: bytes) -> tuple[int, bool, float]:
+    """(triangle count, closed, volume mm^3) via trimesh.
 
     Traced outlines carry micro-edges (here 0.0009 mm); a strict vertex-identity weld leaves
     two edges shared by four faces. Welding vertices within 0.01 mm — a tenth of a printed
@@ -99,7 +99,7 @@ def stl_stats(content: bytes) -> tuple[int, bool]:
     mesh = trimesh.load(io.BytesIO(content), file_type="stl", force="mesh")
     mesh.merge_vertices(digits_vertex=2)
     mesh.update_faces(mesh.nondegenerate_faces())
-    return len(mesh.faces), bool(mesh.is_watertight)
+    return len(mesh.faces), bool(mesh.is_watertight), float(mesh.volume)
 
 
 def main() -> int:
@@ -179,28 +179,67 @@ def main() -> int:
     listed = [t["id"] for t in tools.get("tools", tools.get("items", []))]
     check("saved tool appears in GET /api/tools", code == 200 and all(t in listed for t in tool_ids), f"{listed}")
 
-    # --- bin + generate
-    code, binm = api.json("POST", "/api/bins", {"name": "check-bin", "tool_ids": tool_ids[:1]})
-    check("bin created from the saved tool", code == 200 and "id" in binm, str(binm)[:200])
-    bin_id = binm.get("id", "")
-    code, gen = api.json("POST", f"/api/bins/{bin_id}/generate", {})
-    check("bin generate answers a stl url", code == 200 and gen.get("stl_url"), f"{code} {str(gen)[:200]}")
-    stl_url = gen.get("stl_url", "")
-    if stl_url:
-        code, stl, _ = api.raw("GET", stl_url)
-        n, watertight = (0, False), False
-        try:
-            n, watertight = stl_stats(stl)
-        except Exception as e:  # noqa: BLE001
-            print("  stl parse error:", e)
-        check("generated STL is non-empty", code == 200 and len(stl) > 1000, f"{code} {len(stl)} bytes")
-        check("generated STL is watertight (vertices welded at 0.01 mm)", watertight, f"faces={n} watertight={watertight}")
-        print(f"  stl: {len(stl)} bytes, {n} faces, watertight={watertight}")
-        if gen.get("threemf_url"):
-            code, mf, _ = api.raw("GET", gen["threemf_url"])
-            check("3MF export is served", code == 200 and len(mf) > 1000, f"{code} {len(mf)}")
+    # --- baseline bin without a finger slot
+    def generate_bin(name: str) -> tuple[str, dict, bytes]:
+        code, binm = api.json("POST", "/api/bins", {"name": name, "tool_ids": tool_ids[:1]})
+        check(f"bin '{name}' created from the saved tool", code == 200 and "id" in binm, str(binm)[:200])
+        code, gen = api.json("POST", f"/api/bins/{binm.get('id', '')}/generate", {})
+        check(f"bin '{name}' generate answers a stl url", code == 200 and gen.get("stl_url"), f"{code} {str(gen)[:200]}")
+        if not gen.get("stl_url"):
+            return name, gen, b""
+        code, stl, _ = api.raw("GET", gen["stl_url"])
+        return name, gen, stl
 
-    # --- refused tracer before tracing requires corners; done. Done.
+    name, gen, stl = generate_bin("check-bin")
+    n, watertight, base_volume = (0, False, 0.0)
+    try:
+        n, watertight, base_volume = stl_stats(stl)
+    except Exception as e:  # noqa: BLE001
+        print("  stl parse error:", e)
+    check("generated STL is non-empty", len(stl) > 1000, f"{len(stl)} bytes")
+    check("generated STL is watertight (vertices welded at 0.01 mm)", watertight, f"faces={n} watertight={watertight}")
+    print(f"  stl: {len(stl)} bytes, {n} faces, watertight={watertight}, volume {base_volume:.1f} mm3")
+    if gen.get("threemf_url"):
+        code, mf, _ = api.raw("GET", gen["threemf_url"])
+        check("3MF export is served", code == 200 and len(mf) > 1000, f"{code} {len(mf)}")
+
+    # --- the patched stadium finger slot: schema, API round trip, and the generator
+    code, listing = api.json("GET", "/api/tools")
+    tools_list = listing.get("tools", listing.get("items", []))
+    tool0 = next((t for t in tools_list if t["id"] == tool_ids[0]), {})
+    pts0 = tool0.get("points") or []
+    if pts0:
+        slot_x = (min(p["x"] for p in pts0) + max(p["x"] for p in pts0)) / 2.0
+        slot_y = min(p["y"] for p in pts0)
+    else:
+        slot_x, slot_y = 0.0, -50.0
+    slot = {"id": "slot-1", "x": slot_x, "y": slot_y, "radius": 10.0, "width": 40.0, "height": 20.0, "shape": "stadium", "rotation": 0.0}
+    code, upd = api.json("PUT", f"/api/tools/{tool_ids[0]}", {"finger_holes": [slot]})
+    check("tool accepts a stadium finger slot", code == 200, f"{code} {str(upd)[:200]}")
+    code, listing = api.json("GET", "/api/tools")
+    check("tool detail is served", code == 200)
+    code, detail = api.json("GET", f"/api/tools/{tool_ids[0]}")
+    holes1 = detail.get("finger_holes") or []
+    check(
+        "stadium slot round-trips with its dimensions",
+        len(holes1) == 1 and holes1[0].get("shape") == "stadium"
+        and abs(holes1[0].get("width", 0) - 40.0) < 1e-6 and abs(holes1[0].get("height", 0) - 20.0) < 1e-6,
+        str(holes1)[:200],
+    )
+
+    name, gen, stl = generate_bin("check-bin-slot")
+    n, watertight, slot_volume = (0, False, 0.0)
+    try:
+        n, watertight, slot_volume = stl_stats(stl)
+    except Exception as e:  # noqa: BLE001
+        print("  slot stl parse error:", e)
+    check("bin with a stadium slot is watertight", watertight, f"faces={n} watertight={watertight}")
+    check(
+        "stadium slot removes material from the bin",
+        slot_volume > 0 and slot_volume < base_volume,
+        f"with slot {slot_volume:.1f} vs without {base_volume:.1f} mm3",
+    )
+    print(f"  stl with slot: {n} faces, watertight={watertight}, volume {slot_volume:.1f} mm3 (baseline {base_volume:.1f})")
     if failures:
         print(f"\n{len(failures)} scenario(s) FAILED: " + "; ".join(failures))
         return 1

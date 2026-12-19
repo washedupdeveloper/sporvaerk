@@ -28,7 +28,12 @@
           enable = true;
           args = [ "--fix=lf" ];
         };
-        trim-trailing-whitespace.enable = true;
+        # A unified diff legitimately contains lines that are a single space (empty context);
+        # trimming them would make the patch wrong, so patches/ is exempt from this hook.
+        trim-trailing-whitespace = {
+          enable = true;
+          excludes = [ "^patches/" ];
+        };
         end-of-file-fixer.enable = true;
         check-merge-conflicts.enable = true;
         check-case-conflicts.enable = true;

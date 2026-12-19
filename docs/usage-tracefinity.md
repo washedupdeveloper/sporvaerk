@@ -37,6 +37,16 @@ Replicate) are not configured; no API keys are read.
 Model weights are fixed-output derivations, so the first trace needs no network. The pin is
 checked against upstream's md5 table in `nix/tracefinity.nix`.
 
+## Finger slots (stadium)
+
+The tool editor's cutout menu has **Stadium slot (finger)** — the capsule finger pocket
+tooltrace draws (a tube with rounded ends), added as a local patch on the 0.12.0 tag
+(`patches/tracefinity-stadium-finger-slot.patch`, see
+`docs/research/tooltrace-vs-tracefinity.md`). It creates a 40 x 20 mm capsule by default;
+drag a corner to change its length and diameter, use the rotation handle, and it is cut
+through the pocket depth like the rectangle finger holes (chamfer respected). `width` is the
+overall length, `height` the diameter of the rounded ends.
+
 ## Verify it yourself
 
 ```bash
