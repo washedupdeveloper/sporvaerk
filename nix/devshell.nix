@@ -1,20 +1,27 @@
-{ pkgs, ... }:
+{ pkgs, config, ... }:
 {
   devShells.default = pkgs.mkShell {
-    packages = with pkgs; [
-      git
-      jq
-      openspec
-      statix
-      deadnix
+    # Every tool is the flake's pin: `nix develop` is the environment for local work, `nix run`
+    # for one command. Nothing is installed into a profile, and a tool a task needs is added
+    # here (or in its own check's inputs) and proven by a check.
+    packages = [
+      config.packages.toolgrid-dev-python
+      pkgs.coreutils
+      pkgs.deadnix
+      pkgs.git
+      pkgs.jq
+      pkgs.openscad-unstable
+      pkgs.openspec
+      pkgs.statix
     ];
     shellHook = ''
       # To stderr: `nix develop -c tool --json > out.json` must write JSON and nothing else.
       {
-        echo "toolgrid devshell"
-        echo "  nix fmt                format (nixfmt)"
-        echo "  nix flake check        the gate"
-        echo "  nix run .#openspec --  the spec CLI"
+        echo "toolgrid devshell — python $(python --version 2>&1 | cut -d' ' -f2), openscad $(openscad --version 2>&1 | sed 's/OpenSCAD version //')"
+        echo "  nix develop -c pytest tests/   the generator suite"
+        echo "  nix fmt                        format (nixfmt)"
+        echo "  nix flake check                the gate"
+        echo "  nix run .#openspec --          the spec CLI"
       } >&2
     '';
   };

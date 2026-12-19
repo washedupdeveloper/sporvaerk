@@ -8,8 +8,16 @@ the alternatives rejected. This is the part needed *before* editing.
 ```bash
 nix flake check --keep-going   # the gate: every check, and the printed count
 nix fmt                        # formatting (nixfmt)
-nix develop                    # git, jq, openspec, statix, deadnix; hooks installed
+nix develop                    # the pinned toolchain: python 3.13 (ezdxf, shapely, svgpathtools,
+                               # trimesh, pytest), openscad-unstable, openspec, statix, deadnix
 ```
+
+**The devshell or a flake app is the only environment for local work.** `nix develop -c <cmd>`
+for tests and one-off commands (`nix develop -c pytest tests/`), `nix run .#<app>` for the
+tools this flake ships, `nix shell .#<package> -c <cmd>` for nothing else. Nothing is installed
+into a profile and no `pip`/`npx`/`uv` runs outside `flake.lock`. Every version resolves from
+the one nixpkgs pin, and `checks.pins` fails the gate when `nix flake update` moves one of them
+without the literal in `nix/checks.nix` being edited in the same commit.
 
 `nix flake check` prints "running N flake checks"; read `N`, not just the verdict. A run that
 reports 0 executed proves nothing about a changed tree. `statix`, `deadnix` and `treefmt` are
