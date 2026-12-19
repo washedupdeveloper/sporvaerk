@@ -1,0 +1,67 @@
+# AGENTS.md
+
+How to work in this repository. `README.md` maps the docs; `DECISIONS.md` records choices and
+the alternatives rejected. This is the part needed *before* editing.
+
+## Verify
+
+```bash
+nix flake check --keep-going   # the gate: every check, and the printed count
+nix fmt                        # formatting (nixfmt)
+nix develop                    # git, jq, openspec, statix, deadnix; hooks installed
+```
+
+`nix flake check` prints "running N flake checks"; read `N`, not just the verdict. A run that
+reports 0 executed proves nothing about a changed tree. `statix`, `deadnix` and `treefmt` are
+pre-commit hooks, not part of `nix fmt`'s verdict — the hooks run on commit and again as
+`checks.pre-commit`.
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `flake.nix` | inputs, `systems`, the `perSystem` block |
+| `nix/` | per-system modules: `perSystem.*` outputs, one file per output family |
+| `openspec/` | changes (`changes/<name>/`) and live specs (`specs/<capability>/`) |
+| `tests/` | fixtures and check scripts that need a tree copy |
+| `docs/` | workflow, research reports, usage pages |
+| `*.md` at root | plan: README, DECISIONS, ARCHITECTURE, MILESTONES, RESEARCH |
+
+A per-system file in `nix/` is imported inside `perSystem`, so it sets `packages`, `apps`,
+`checks`, `treefmt`, `pre-commit` directly — not `perSystem.*`. `./.` is lexical only in
+`flake.nix`; elsewhere take `root` from `_module.args` (a path that crosses an `import` turns
+into a store path, which `fileset.toSource` refuses).
+
+## Conventions
+
+- **No package manager at run time.** No `pip install`, `npx`, `npm install -g`, `uv` or
+  `curl | sh`. A tool is a nixpkgs package or a flake output; a downloaded input is a
+  fixed-output derivation with a hash.
+- **Everything is tracked before Nix sees it.** `nix build`, `nix run` and `nix flake check`
+  read the git-tracked tree; `git add` first or you test the previous revision.
+- **LF only.** `.gitattributes` and `.editorconfig` enforce it; the hook repairs it on commit.
+- **Commit text is short.** Subject <= 72 chars, imperative, no period; a body is at most
+  What / Why / Proof.
+- **The WSL/Windows boundary is deliberate.** Tracefinity, the generators and `solidcraft-cli`
+  run in the WSL2 NixOS guest; RealityScan and the SolidCraft GUI run on Windows and exchange
+  files through a folder. See `ARCHITECTURE.md`.
+- **No dead code.** A commented-out block says why it is kept, or it is deleted.
+
+## Specs (OpenSpec)
+
+A behavior change starts in `openspec/changes/<name>/` (proposal, spec delta, tasks), not in
+code. `openspec list --specs` before proposing; `openspec validate <name> --strict` before
+applying and before archive; `openspec archive <name> --yes` when the work lands.
+Procedure: the `openspec` skill. Pure refactors and dependency bumps set `skip_specs: true`.
+
+The CLI comes from the flake — `nix run .#openspec -- <command>` — so the version is the one
+in `flake.lock` and nothing is installed into a profile.
+
+**Spec first, test second, both before the code.** A change states what the system must do as
+requirements with scenarios; each scenario becomes a check whose name states it; each task
+names the command that proves it. A requirement without a check is a wish, and a task without
+an evidence command is unproven.
+
+**Done means archived.** A change with every task ticked is finished; archive it in the same
+commit as the last task. A decision is a row in the change's `design.md` (option taken,
+rejected, falsifier); a verdict is a row in `tasks.md` `## Evidence` (claim, command, result).
