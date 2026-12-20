@@ -1,0 +1,9 @@
+# Design — m7a-scan-handoff
+
+| # | Decision | Options rejected | Falsifier / measurement |
+| --- | --- | --- | --- |
+| D1 | The boundary is the folder `~/tools-data/scans/<name>/`: `photos/` in, `mesh/` out, `meta.json` with the scale record; shared with Windows as `\\wsl.localhost\NixOS\...\scans\<name>`. | Putting scans in the repository; importing meshes via a CLI command in the guest. | `addFolder` on the UNC photos path returned 0 in RealityScan 2.2.0.119430; `mesh-check` reads the folder. |
+| D2 | `mesh-check` takes a mesh file or a scan directory; `--unit m` is the default because RealityScan exports metres after a typed distance entered in metres; `--json` for machines. | Guessing units from the file; a `--scale` multiplier; requiring a scan directory. | `tests/test_meshcheck.py`: 120 x 30 x 12.5 mm box in metres prints `bbox_mm: 120.00 x 30.00 x 12.50`. |
+| D3 | A scan directory without `meta.json` or with a missing/invalid `scale` is refused (exit 2). | Warning only; silent default scale. | tests `test_scan_directory_without_scale_is_refused`, `..._without_meta_is_refused`, `..._invalid_scale...`. |
+| D4 | The batch resolves `RealityScan.exe` from `REALITYSCAN_EXE` or standard Epic install folders; passes the params XML beside it when present; passes `-set appQuitOnError=true`; omits `-silent` and `-stdConsole`. | Hard-coded exe path; GUI-only instructions; keeping `-silent -stdConsole` as in older RC docs. | measured: `-silent -stdConsole -newScene -quit` exits `-2147024809` (0x80070057) without executing; without them the command chain runs. `checks.unit-realityscan-cmd` greps the flags. |
+| D5 | Accept that the one real scan is blocked on photo quality, not code: five catalogue shots do not align. | Presenting a synthetic or failed run as the scan. | `RealityScan.log`: features detected, `Reconstruction completed in 0.29 seconds`, then `calculateNormalModel` fails `0x5051` ("You need to select a component"). |

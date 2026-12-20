@@ -233,6 +233,17 @@ in the guest on the exported mesh. Acceptance: one real scan exported and `mesh-
 its measurements; a scale bar or typed distance is recorded in the folder's `meta.json`.
 **Research inputs:** `docs/research/realityscan.md` §4–6.
 
+**Status (M7a, software done 2026-12-20; acceptance blocked on photos):**
+`packages.mesh-check` / `apps.mesh-check` (`checks.unit-meshcheck`),
+`scripts/realityscan-export.cmd` + `scripts/realityscan-export.obj.xml`
+(`checks.unit-realityscan-cmd`), `docs/usage-realityscan.md`. The scan folder
+`~/tools-data/scans/bahco-4130` holds the five catalogue photos and `meta.json` with
+`typed_distance` 120 mm. Measured on RealityScan 2.2.0.119430: the console-suppression
+flags abort with 0x80070057; `-headless -newScene -addFolder … -align` runs, but
+the five studio product shots reconstruct in 0.29 s to no component, so
+`calculateNormalModel` fails 0x5051 — the "one real scan exported" acceptance needs
+~30–60 overlapping photos around the tool.
+
 **M7b — phoenix.** `inputs.sporvaerk.url = "github:washedupdeveloper/sporvaerk?ref=main"` in phoenix;
 a NixOS module in `sporvaerk` (`nixosModules.tracefinity`) with `StateDirectory=tracefinity`,
 model seeding, `After=network.target`, readiness on `/health`; installed through phoenix's

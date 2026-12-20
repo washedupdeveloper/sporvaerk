@@ -70,6 +70,7 @@
           ./nix/layout.nix
           ./nix/solidcraft.nix
           ./nix/llm.nix
+          ./nix/meshcheck.nix
           ./nix/checks.nix
         ];
       };
