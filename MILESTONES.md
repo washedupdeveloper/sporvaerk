@@ -171,10 +171,15 @@ M1–M4.
 v0.68.0 release CLI tarball (source build OOMs this host — see `DECISIONS.md`),
 `checks.solidcraft-mcp` proves the stdio MCP handshake and ten-tool list, and
 `checks.unit-solidcraft-shadowbox` proves the parametric shadowbox export
-(`examples/shadowbox.json`). The assistant model is chosen without another bench run: the
-orchestrator stays `deepseek-v4.1-flash-1214` and the SolidCraft assistant is
-`deepseek-v4.1-flash-1017` (12/12 on SolidCraft's v2 bench, native tool calls, $0.0345 /
-$0.161 realised per M) — see O8 in `DECISIONS.md` and `docs/usage-solidcraft.md`.
+(`examples/shadowbox.json`). The assistant model is chosen: the orchestrator stays
+`deepseek-v4.1-flash-1214` and the SolidCraft assistant is `deepseek-v4.1-flash-1017` (12/12
+on SolidCraft's v2 bench, native tool calls, $0.0345 / $0.161 realised per M) — see O8 in
+`DECISIONS.md` and `docs/usage-solidcraft.md`. **Measured on our pin (0.68.0, `bench-assistant`
+v1, 2026-12-20): 1017 scored 11/11 in 304 s on the CAD-only key via `scripts/auth-proxy.py`
+(bench-assistant creates a keyless agent, and the keyed endpoint needs the proxy); 1214 was
+refused on that key by its 70 % minimum-discount floor (503
+`minimum_discount_supply_cooldown`), so its row rests on #4851's runs until the floor is
+lowered.**
 
 ## M6 — Local LLM on the RX 9070 XT (decide host, then wire)
 

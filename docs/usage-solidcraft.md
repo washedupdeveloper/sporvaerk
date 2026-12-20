@@ -122,11 +122,54 @@ native tool calling. Sampling from the model card: `temperature 1.0`, `top_p 0.9
 `top_k 64`; keep reasoning effort at `high`/`xhigh` for modelling tasks and raise
 `max_tokens` — a small cap is spent on reasoning first (`finish: length`, empty content).
 
+## Assistant benchmark (`bench-assistant`, v1) — measured on 0.68.0
+
+`bench-assistant` drives a **running desktop app** over its control channel; it cannot run
+against the headless CLI. Each task replaces the open design, so save work first.
+
+```bash
+solidcraft.exe --control 9271     # the flag opens the channel; files in %LOCALAPPDATA%\SolidCraft\control\
+```
+
+The benchmark's agent is created **keyless**: the control method `ui.agent_chat` with
+`add_agent` forces `key = false`, and the API client reads a key only from the OS keychain
+by agent id (an endpoint added in the UI is `api-1`; the bench agent is `bench`). A hosted
+endpoint therefore needs the loopback proxy in `scripts/auth-proxy.py`, which forwards to
+the upstream and injects `Authorization: Bearer <key>` (it streams SSE and logs no secret):
+
+```bash
+nix shell nixpkgs#python3 -c python3 scripts/auth-proxy.py \
+  --upstream https://api.surplusintelligence.ai \
+  --key-env SURPLUS_CAD_API_KEY --env-file <dotenv file> --port 8787 &
+
+solidcraft-cli bench-assistant --connect 127.0.0.1:9271 \
+  --token "$(tr -d '\r\n' < .../control/9271.token)" \
+  --base-url http://127.0.0.1:8787/v1 --model deepseek-v4.1-flash-1017 \
+  --timeout-s 600 --json results.json --markdown results.md
+```
+
+The Windows app reaches WSL loopback because `.wslconfig` sets `networkingMode=mirrored`.
+`checks.unit-auth-proxy` proves the proxy against a stub upstream (header replaced, path and
+body forwarded, SSE intact, no key in the log, refuses to start without a key).
+
+Measured 2026-12-20 on SolidCraft 0.68.0, 11 tasks v1, one run each, CAD-only Surplus key:
+
+| model | pass | total task time | notes |
+| --- | --- | --- | --- |
+| `deepseek-v4.1-flash-1017` | **11/11** | 304 s (9–44 s per task) | no failures |
+| `deepseek-v4.1-flash-1214` | 0/11 | 15 s | not a model result: every task `HTTP 503 minimum_discount_supply_cooldown` |
+
+The 1214 row is the CAD key's **70 % minimum-discount floor**: Surplus answered "N seller(s)
+meeting your minimum 70% estimated discount for 'deepseek-v4.1-flash-1214' are temporarily
+unavailable … the floor was not lowered", while the Hermes key (no such floor) got 200 on
+the same model and a single CAD-key probe got 200 in a quiet moment. To measure 1214 on a
+tracked key, lower that key's floor at or below the model's best live offer (market page at
+the time: top offer 92 % off, median live 44 %, 7-day realised 65.3 %).
+
 ## Notes
 
 - `bench-assistant` needs the running desktop app's control channel
-  (`--connect 127.0.0.1:PORT`), a `--base-url` and a `--model`; it was not run for this
-  decision (O8 was settled on #4851's recorded runs).
+  (`--connect 127.0.0.1:PORT`), a `--base-url` and a `--model`.
 - `--param NAME=EXPR` on a script replays every step with the new value, so a pick written as
   plain coordinates (e.g. a fillet edge pick) no longer lies on its edge and the step fails;
   use the `--param` values to keep picks plain numbers or edit the script.

@@ -81,38 +81,57 @@ in
 
   # The CLI reports its version, and its MCP server completes the stdio handshake and lists
   # its default tool set. Run in the sandbox: no network, no display.
-  checks.solidcraft-mcp =
-    pkgs.runCommand "solidcraft-mcp"
-      {
-        nativeBuildInputs = [ config.packages.toolgrid-dev-python ];
-      }
-      ''
-        export HOME=$TMPDIR
-        test "$(${solidcraft-cli}/bin/solidcraft-cli --version)" = "solidcraft-cli ${version}"
-        grep -q "SOLIDCRAFT_NO_TELEMETRY" ${solidcraft-cli}/bin/solidcraft-cli
-        grep -q "SOLIDCRAFT_UPDATE_CHECK" ${solidcraft-cli}/bin/solidcraft-cli
-        python3 ${./../tests/solidcraft_probe.py} ${solidcraft-cli}/bin/solidcraft-cli | tee $out
-        test ''${PIPESTATUS[0]} -eq 0
-      '';
+  checks = {
+    solidcraft-mcp =
+      pkgs.runCommand "solidcraft-mcp"
+        {
+          nativeBuildInputs = [ config.packages.toolgrid-dev-python ];
+        }
+        ''
+          export HOME=$TMPDIR
+          test "$(${solidcraft-cli}/bin/solidcraft-cli --version)" = "solidcraft-cli ${version}"
+          grep -q "SOLIDCRAFT_NO_TELEMETRY" ${solidcraft-cli}/bin/solidcraft-cli
+          grep -q "SOLIDCRAFT_UPDATE_CHECK" ${solidcraft-cli}/bin/solidcraft-cli
+          python3 ${./../tests/solidcraft_probe.py} ${solidcraft-cli}/bin/solidcraft-cli | tee $out
+          test ''${PIPESTATUS[0]} -eq 0
+        '';
 
-  # The headless proof: examples/shadowbox.json builds a parametric shadowbox from drawer
-  # parameters, exports STL, and trimesh checks the mesh (watertight, bbox = parameters,
-  # analytic volume; a second --param run).
-  checks.unit-solidcraft-shadowbox =
-    pkgs.runCommand "unit-solidcraft-shadowbox"
-      {
-        nativeBuildInputs = [
-          config.packages.toolgrid-dev-python
-          solidcraft-cli
-        ];
-        SOLIDCRAFT_CLI = "${solidcraft-cli}/bin/solidcraft-cli";
-      }
-      ''
-        cp -r ${root}/tests tests
-        cp -r ${root}/examples examples
-        chmod -R u+w tests examples
-        export HOME=$TMPDIR
-        pytest -q -p no:cacheprovider tests/test_solidcraft_shadowbox.py | tee $out
-        test ''${PIPESTATUS[0]} -eq 0
-      '';
+    # The headless proof: examples/shadowbox.json builds a parametric shadowbox from drawer
+    # parameters, exports STL, and trimesh checks the mesh (watertight, bbox = parameters,
+    # analytic volume; a second --param run).
+    unit-solidcraft-shadowbox =
+      pkgs.runCommand "unit-solidcraft-shadowbox"
+        {
+          nativeBuildInputs = [
+            config.packages.toolgrid-dev-python
+            solidcraft-cli
+          ];
+          SOLIDCRAFT_CLI = "${solidcraft-cli}/bin/solidcraft-cli";
+        }
+        ''
+          cp -r ${root}/tests tests
+          cp -r ${root}/examples examples
+          chmod -R u+w tests examples
+          export HOME=$TMPDIR
+          pytest -q -p no:cacheprovider tests/test_solidcraft_shadowbox.py | tee $out
+          test ''${PIPESTATUS[0]} -eq 0
+        '';
+
+    # The keyed-endpoint workaround for bench-assistant: scripts/auth-proxy.py adds the bearer
+    # key to loopback-forwarded OpenAI-compatible requests and streams SSE. A stub upstream on
+    # 127.0.0.1 checks the injected header; no real key is involved.
+    unit-auth-proxy =
+      pkgs.runCommand "unit-auth-proxy"
+        {
+          nativeBuildInputs = [ config.packages.toolgrid-dev-python ];
+        }
+        ''
+          cp -r ${root}/scripts scripts
+          cp -r ${root}/tests tests
+          chmod -R u+w scripts tests
+          export HOME=$TMPDIR
+          pytest -q -p no:cacheprovider tests/test_auth_proxy.py | tee $out
+          test ''${PIPESTATUS[0]} -eq 0
+        '';
+  };
 }
