@@ -177,9 +177,9 @@ on SolidCraft's v2 bench, native tool calls, $0.0345 / $0.161 realised per M) �
 `DECISIONS.md` and `docs/usage-solidcraft.md`. **Measured on our pin (0.68.0, `bench-assistant`
 v1, 2026-12-20): 1017 scored 11/11 in 304 s on the CAD-only key via `scripts/auth-proxy.py`
 (bench-assistant creates a keyless agent, and the keyed endpoint needs the proxy); 1214 was
-refused on that key by its 70 % minimum-discount floor (503
-`minimum_discount_supply_cooldown`), so its row rests on #4851's runs until the floor is
-lowered.**
+refused at the key's original 70 % discount floor (503 `minimum_discount_supply_cooldown`).
+After the owner lowered the floor to 65 %: 1214 11/11 in 117 s and 1017 11/11 in 284 s —
+tied on v1, 1214 2.4× faster; assistant stays 1017 for #4851's 12/12 v2 result.**
 
 ## M6 — Local LLM on the RX 9070 XT (decide host, then wire)
 

@@ -152,19 +152,27 @@ The Windows app reaches WSL loopback because `.wslconfig` sets `networkingMode=m
 `checks.unit-auth-proxy` proves the proxy against a stub upstream (header replaced, path and
 body forwarded, SSE intact, no key in the log, refuses to start without a key).
 
-Measured 2026-12-20 on SolidCraft 0.68.0, 11 tasks v1, one run each, CAD-only Surplus key:
+Measured 2026-12-20 on SolidCraft 0.68.0, 11 tasks v1, one run each, CAD-only Surplus key
+at its **65 % minimum-discount floor** (the key started at 70 %, which refused 1214 — see
+below):
 
-| model | pass | total task time | notes |
-| --- | --- | --- | --- |
-| `deepseek-v4.1-flash-1017` | **11/11** | 304 s (9–44 s per task) | no failures |
-| `deepseek-v4.1-flash-1214` | 0/11 | 15 s | not a model result: every task `HTTP 503 minimum_discount_supply_cooldown` |
+| model | pass | total task time | per task | notes |
+| --- | --- | --- | --- | --- |
+| `deepseek-v4.1-flash-1017` | **11/11** | 284 s | 9–48 s | an earlier run at the 70 % floor also scored 11/11 in 304 s |
+| `deepseek-v4.1-flash-1214` | **11/11** | 117 s | 2–22 s | 2.4× faster than 1017 on the same floor |
 
-The 1214 row is the CAD key's **70 % minimum-discount floor**: Surplus answered "N seller(s)
-meeting your minimum 70% estimated discount for 'deepseek-v4.1-flash-1214' are temporarily
-unavailable … the floor was not lowered", while the Hermes key (no such floor) got 200 on
-the same model and a single CAD-key probe got 200 in a quiet moment. To measure 1214 on a
-tracked key, lower that key's floor at or below the model's best live offer (market page at
-the time: top offer 92 % off, median live 44 %, 7-day realised 65.3 %).
+At the original **70 % minimum-discount floor** the 1214 run failed every task in 1–2 s with
+`HTTP 503 minimum_discount_supply_cooldown`: "N seller(s) meeting your minimum 70% estimated
+discount for 'deepseek-v4.1-flash-1214' are temporarily unavailable … the floor was not
+lowered". That is the key's floor, not the model: the Hermes key (no such floor) got 200 on
+1214, and after lowering the CAD key's limit to 65 % both models pass. A discount-floor
+refusal is deterministic while it lasts — lower the key's floor at or below the model's best
+live offer (market page at the time: top offer 92 % off, median live 44 %, 7-day realised
+65.3 %) rather than retrying.
+
+On v1 the two snapshots tie at 11/11 and 1214 is the faster one. The assistant stays on
+1017 per O8 because #4851 recorded 1017 at **12/12 on the v2 test** (the v1 bench here
+cannot run v2); switching to 1214 would need 1214's v2 score.
 
 ## Notes
 
