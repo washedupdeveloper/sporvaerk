@@ -51,6 +51,9 @@ in
       description = "Tracefinity — photos to traced tool outlines and Gridfinity bins";
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" ];
+      # DynamicUser sets no HOME, and the launcher's default state-dir expression expands
+      # $HOME before --data-dir is parsed (`set -u` would stop it at "HOME: unbound variable").
+      environment.HOME = "/var/lib/tracefinity";
       serviceConfig = {
         Type = "exec";
         ExecStart = "${launcher}/bin/tracefinity --data-dir /var/lib/tracefinity --port ${toString cfg.port}";
