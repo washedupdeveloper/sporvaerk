@@ -51,6 +51,7 @@
           ./nix/tracefinity.nix
           ./nix/outline2foam.nix
           ./nix/layout.nix
+          ./nix/solidcraft.nix
           ./nix/checks.nix
         ];
       };

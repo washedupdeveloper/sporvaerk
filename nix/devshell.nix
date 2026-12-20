@@ -6,6 +6,7 @@
     # here (or in its own check's inputs) and proven by a check.
     packages = [
       config.packages.toolgrid-dev-python
+      config.packages.solidcraft-cli
       pkgs.coreutils
       pkgs.deadnix
       pkgs.git
@@ -19,8 +20,8 @@
       export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"
       # To stderr: `nix develop -c tool --json > out.json` must write JSON and nothing else.
       {
-        echo "toolgrid devshell — python $(python --version 2>&1 | cut -d' ' -f2), openscad $(openscad --version 2>&1 | sed 's/OpenSCAD version //')"
-        echo "  nix develop -c pytest tests/   the generator suite"
+        echo "toolgrid devshell — python $(python --version 2>&1 | cut -d' ' -f2), openscad $(openscad --version 2>&1 | sed 's/OpenSCAD version //'), solidcraft-cli $(solidcraft-cli --version 2>&1 | cut -d' ' -f2)"
+        echo "  nix develop -c pytest tests/   the generator and SolidCraft suites"
         echo "  nix fmt                        format (nixfmt)"
         echo "  nix flake check                the gate"
         echo "  nix run .#openspec --          the spec CLI"

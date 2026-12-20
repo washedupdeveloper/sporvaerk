@@ -6,6 +6,7 @@ let
   python = pkgs.python313.withPackages (
     ps: with ps; [
       ezdxf
+      networkx
       numpy
       pillow
       pytest
@@ -26,8 +27,8 @@ in
       ''
         python - <<'PY' > $out
         import importlib.metadata as md
-        import ezdxf, shapely, svgpathtools, trimesh  # noqa: F401
-        for name in ["ezdxf", "shapely", "svgpathtools", "trimesh", "numpy", "pillow", "pytest"]:
+        import ezdxf, networkx, shapely, svgpathtools, trimesh  # noqa: F401
+        for name in ["ezdxf", "networkx", "shapely", "svgpathtools", "trimesh", "numpy", "pillow", "pytest"]:
             print(f"{name} {md.version(name)}")
         print("PASS dev python imports the generator dependencies")
         PY

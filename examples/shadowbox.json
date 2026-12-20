@@ -1,0 +1,19 @@
+{
+  "commands": [
+    {"command": "parameters.add", "params": {"name": "W", "expression": "300 mm"}},
+    {"command": "parameters.add", "params": {"name": "D", "expression": "220 mm"}},
+    {"command": "parameters.add", "params": {"name": "H", "expression": "60 mm"}},
+    {"command": "parameters.add", "params": {"name": "wall", "expression": "3 mm"}},
+    {"command": "parameters.add", "params": {"name": "foam_depth", "expression": "30 mm"}},
+
+    {"command": "sketch.create", "params": {"plane": "XY", "name": "OuterSketch"}},
+    {"command": "sketch.draw.dimensioned", "params": {"command": "sketch.rectangle.center", "params": {"center": [0, 0], "corner": [150, 110]}, "dimensions": {"width": "W", "height": "D"}}},
+    {"command": "sketch.finish", "params": {}},
+    {"command": "solid.extrude", "params": {"distance": "H", "name": "Shadowbox"}},
+
+    {"command": "sketch.create", "params": {"plane": "XY", "name": "PocketSketch", "offset": "H"}},
+    {"command": "sketch.draw.dimensioned", "params": {"command": "sketch.rectangle.center", "params": {"center": [0, 0], "corner": [147, 107]}, "dimensions": {"width": "W - 2*wall", "height": "D - 2*wall"}}},
+    {"command": "sketch.finish", "params": {}},
+    {"command": "solid.extrude", "params": {"distance": "foam_depth", "direction": "negative", "operation": "cut", "name": "FoamPocket"}}
+  ]
+}
