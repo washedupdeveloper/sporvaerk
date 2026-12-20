@@ -1,10 +1,16 @@
-# Local LLM endpoint (RX 9070 XT, Windows host — Route B)
+# Local LLM endpoint (RX 9070 XT, Windows host — Route B, optional spare)
 
-M6 gives the pipeline one local endpoint: **llama.cpp's `llama-server` for Windows with the
-Vulkan backend**, running on the host GPU and reached from WSL over loopback (`.wslconfig`
-sets `networkingMode=mirrored`, so `127.0.0.1` is shared both ways). The model is
-`Qwen3-VL-4B-Instruct` (Q4_K_M + mmproj Q8_0) — the vision model Tracefinity's tool naming
-expects (`qwen3-vl:4b`'s family).
+**Status: not used by the pipeline (owner decision 2026-12-20).** Tracefinity's bundled
+models trace masks but cannot name tools; upstream's optional naming wants an external
+vision LLM. Running a 3.4 GB vision-LLM server just to label polygons is not wanted: tool
+names are set by hand in Tracefinity's Tool editor (the default `tool N` labels) or by
+Hermes looking at the photo. SolidCraft's assistant runs on hosted
+`deepseek-v4.1-flash-1017`. This page and `llm-check` stay as the record of a measured
+spare: start the server only when a local model is wanted for experiments.
+
+The spare is **llama.cpp's `llama-server` for Windows with the Vulkan backend**, on the host
+GPU, reached from WSL over loopback (`.wslconfig` sets `networkingMode=mirrored`, so
+`127.0.0.1` is shared both ways). The model is `Qwen3-VL-4B-Instruct` (Q4_K_M + mmproj Q8_0).
 
 ## Why the host, not the guest (measured 2026-12-20)
 
@@ -63,36 +69,25 @@ env lines. From WSL `curl http://127.0.0.1:8090/v1/models` answers 200 with the 
 GPU vs CPU: 17.4× prompt, 8.2× decode. (Small 4B model: above the 9B/14B community numbers;
 a bigger model will be slower per token.)
 
-## Consumers
+## If a consumer is wanted later
 
-- **Tracefinity tool naming** — its `ollama` provider posts to Ollama's `/api/chat`, which
-  `llama-server` does not implement (404 measured). Use the `openrouter` provider pointed at
-  the local endpoint instead; it is any OpenAI-compatible chat-completions URL that accepts
-  `image_url` parts, and it requires a non-empty key (any string). The wrapper does all four
-  variables (defaults, overridable from the environment) and forwards the launcher's args:
-
-  ```bash
-  nix run .#tracefinity-local -- --data-dir DIR --port 3905
-  # equal to:
-  # TOOL_LABEL_PROVIDER=openrouter OPENROUTER_API_KEY=local-key-not-needed \
-  # OPENROUTER_URL=http://127.0.0.1:8090/v1/chat/completions \
-  # OPENROUTER_LABEL_MODEL=models/Qwen3VL-4B-Instruct-Q4_K_M.gguf \
-  # nix run .#tracefinity -- --data-dir DIR --port 3905
-  ```
-
-  `tracefinity-local --print-naming-env` prints the four lines without booting anything
-  (`checks.tracefinity-local-surface`). One trace of the fixture photo through it gave the
-  saved tool name **`t-shaped tool`** (the model answered `{"name":"t-shaped tool"}` for the
-  crop; the direct vision probe on the whole photo said `{"name":"hammer"}`). Without the
-  endpoint the provider falls back to the generic `tool N` label.
-
-- **SolidCraft assistant** — add an OpenAI-compatible endpoint in Preferences › Assistant
-  with base URL `http://127.0.0.1:8090/v1` and model id
-  `models/Qwen3VL-4B-Instruct-Q4_K_M.gguf` (the app keys go to the OS keychain; a loopback
-  endpoint needs none). SolidCraft needs native tool calling: the 4B vision model is the
-  *naming* choice; the hosted `deepseek-v4.1-flash-1017` stays the assistant model per O8
-  until a local model passes `bench-assistant` — the harness is `scripts/auth-proxy.py`-free
-  for loopback endpoints (it accepts a keyless local URL directly).
+- Tracefinity's `ollama` provider posts to Ollama's `/api/chat`, which `llama-server` does
+  not implement (404 measured); the `openrouter` provider pointed at
+  `http://127.0.0.1:8090/v1/chat/completions` does work with it — one measured trace named a
+  tool `t-shaped tool` (and the direct vision probe of the photo said `{"name":"hammer"}`).
+  That wiring (`tracefinity-local`) was deliberately removed; export the four variables by
+  hand only for an experiment:
+  `TOOL_LABEL_PROVIDER=openrouter OPENROUTER_API_KEY=local-key-not-needed
+  OPENROUTER_URL=http://127.0.0.1:8090/v1/chat/completions
+  OPENROUTER_LABEL_MODEL=models/Qwen3VL-4B-Instruct-Q4_K_M.gguf`.
+- Tracefinity's default `TOOL_LABEL_PROVIDER=none` keeps the generic `tool N` labels; rename
+  in the Tool editor before saving, or ask Hermes to name the traced tools from the photo.
+- SolidCraft: an OpenAI-compatible endpoint `http://127.0.0.1:8090/v1` with model id
+  `models/Qwen3VL-4B-Instruct-Q4_K_M.gguf` can be added in Preferences › Assistant, but the
+  4B vision model is the naming model, not a `bench-assistant` candidate — the hosted
+  `deepseek-v4.1-flash-1017` stays the assistant model (O8).
+- The files at `C:\Users\Storm\llm cpp tracefinity\` may be deleted if the spare is not
+  wanted; `llm-check` only needs a URL.
 
 ## Not taken
 

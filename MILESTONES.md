@@ -215,6 +215,12 @@ tg128 194.26 ± 0.29 t/s vs CPU 426.69 ± 5.34 / 23.69 ± 0.07 (17.4× / 8.2×).
 `t-shaped tool` for the fixture photo; `packages.llm-check` + `docs/usage-llm.md` added.
 SolidCraft assistant stays hosted (O8) until a local model passes `bench-assistant`.
 
+**Owner decision (2026-12-20): the endpoint is not kept for tool naming.** Tracefinity's
+bundled models only trace masks; names are set manually in the Tool editor or by Hermes from
+the photo. `tracefinity-local` and its check were removed, `llama-server` is stopped, and the
+endpoint stays an unused, measured spare (`packages.llm-check`, `docs/usage-llm.md`, files at
+`C:\Users\Storm\llm cpp tracefinity\` until the owner removes them).
+
 ## M7 — RealityScan handoff (Windows) and phoenix integration
 
 Two independent closing pieces.

@@ -67,6 +67,13 @@ the JSON files while the service runs is overwritten by the in-memory stores.
 
 ## Notes
 
+- **Tool names are manual (owner decision 2026-12-20).** `TOOL_LABEL_PROVIDER` stays `none`:
+  traced polygons keep the generic `tool 1`, `tool 2` labels; rename them in the Tool editor
+  before saving, or ask Hermes to name them from the photo. Upstream's optional automatic
+  naming needs an external vision-LLM endpoint (Ollama `qwen3-vl:4b` or an OpenRouter-style
+  API); it is not wired here — see `docs/usage-llm.md` for the measured spare.
+- The bundled ONNX models (`isnet-general-use`, `birefnet-general-lite`, `u2netp` for paper
+  corners) only draw masks; they cannot name anything.
 - Upstream's UI pulls a Google Fonts stylesheet at page load; it falls back offline and no
   other non-model network request exists.
 - Exports (STL/3MF) are pruned after 24 h by default (`STL_RETENTION_HOURS=0` keeps them).
