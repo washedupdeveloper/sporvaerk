@@ -165,9 +165,32 @@ let
   };
 
   fixture = ./../tests/fixtures/a4-tool.jpg;
+
+  # `tracefinity-local`: the launcher with tool naming pointed at the local llama.cpp
+  # endpoint (docs/usage-llm.md). llama-server serves no Ollama `/api/chat`, so the
+  # `openrouter` provider (any OpenAI-compatible chat-completions URL that accepts image
+  # parts) is used; every variable can still be overridden from the environment.
+  tracefinity-local = pkgs.writeShellApplication {
+    name = "tracefinity-local";
+    text = ''
+      export TOOL_LABEL_PROVIDER="''${TOOL_LABEL_PROVIDER:-openrouter}"
+      export OPENROUTER_API_KEY="''${OPENROUTER_API_KEY:-local-key-not-needed}"
+      export OPENROUTER_URL="''${OPENROUTER_URL:-http://127.0.0.1:8090/v1/chat/completions}"
+      export OPENROUTER_LABEL_MODEL="''${OPENROUTER_LABEL_MODEL:-models/Qwen3VL-4B-Instruct-Q4_K_M.gguf}"
+      if [ "''${1:-}" = "--print-naming-env" ]; then
+        echo "TOOL_LABEL_PROVIDER=$TOOL_LABEL_PROVIDER"
+        echo "OPENROUTER_URL=$OPENROUTER_URL"
+        echo "OPENROUTER_LABEL_MODEL=$OPENROUTER_LABEL_MODEL"
+        echo "OPENROUTER_API_KEY set (''${#OPENROUTER_API_KEY} chars)"
+        exit 0
+      fi
+      exec ${launcher}/bin/tracefinity "$@"
+    '';
+  };
 in
 {
   packages = {
+    inherit tracefinity-local;
     tracefinity = launcher;
     tracefinity-backend = pythonEnv;
     tracefinity-frontend = frontend;
@@ -180,7 +203,32 @@ in
     meta.description = "Tracefinity ${version}: photos to traced tool outlines, Gridfinity bins";
   };
 
+  apps.tracefinity-local = {
+    type = "app";
+    program = "${tracefinity-local}/bin/tracefinity-local";
+    meta.description = "Tracefinity with tool naming through the local llama.cpp endpoint (http://127.0.0.1:8090/v1)";
+  };
+
   checks = {
+    # The `tracefinity-local` wrapper: naming env defaults, overridable, nothing booted.
+    tracefinity-local-surface =
+      pkgs.runCommand "tracefinity-local-surface"
+        {
+          nativeBuildInputs = [ tracefinity-local ];
+        }
+        ''
+          tracefinity-local --print-naming-env > $out
+          grep -q "^TOOL_LABEL_PROVIDER=openrouter$" $out
+          grep -q "^OPENROUTER_URL=http://127.0.0.1:8090/v1/chat/completions$" $out
+          grep -q "^OPENROUTER_LABEL_MODEL=models/Qwen3VL-4B-Instruct-Q4_K_M.gguf$" $out
+          grep -q "^OPENROUTER_API_KEY set (" $out
+          TOOL_LABEL_PROVIDER=none OPENROUTER_URL=http://127.0.0.1:9999/v1/chat/completions \
+            tracefinity-local --print-naming-env > override.txt
+          grep -q "^TOOL_LABEL_PROVIDER=none$" override.txt
+          grep -q "^OPENROUTER_URL=http://127.0.0.1:9999/v1/chat/completions$" override.txt
+          echo "PASS tracefinity-local sets the naming defaults and respects overrides" >> $out
+        '';
+
     unit-backend-imports =
       pkgs.runCommand "unit-backend-imports"
         {

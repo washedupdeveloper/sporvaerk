@@ -14,28 +14,40 @@ expects (`qwen3-vl:4b`'s family).
 - The host's Vulkan driver sees the card directly:
   `ggml_vulkan: 0 = AMD Radeon RX 9070 XT (AMD proprietary driver) | fp16: 1 | bf16: 1 | int dot: 1 | matrix cores: KHR_coopmat_m1`.
 
-## Start it
+## Where it lives (2026-12-20)
 
-From `https://github.com/ggml-org/llama.cpp/releases` take the matching
-`llama-bNNNNN-bin-win-vulkan-x64.zip` (measured: b13547, 31 MB) and the model files from
-`Qwen/Qwen3-VL-4B-Instruct-GGUF` (`Qwen3VL-4B-Instruct-Q4_K_M.gguf` 2.5 GB,
-`mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` 0.45 GB). Extract, then on Windows:
+`C:\Users\Storm\llm cpp tracefinity\` — the owner's folder name; the path has spaces, quote it:
 
-Recorded SHA-256 of the measured artifacts (b13547, 2026-12-20):
+| path | what |
+| --- | --- |
+| `llama-b13547-vulkan\` | llama.cpp b13547 Windows Vulkan build (the server) |
+| `llama-b13547-cpu\` | the CPU build used for the baseline |
+| `llama-b13547-rocm-10.0\` | the ROCm build (falls back to CPU without the ROCm runtime — `docs/research/amd-ai-stack.md`) |
+| `models\` | `Qwen3VL-4B-Instruct-Q4_K_M.gguf` (2.5 GB), `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` (0.45 GB) |
+| `downloads\` | the three zips (hashes below) |
+| `start-llama-server.cmd` | starts the server; paths are relative to the script (`%~dp0`) |
+
+On the host (or double-click `start-llama-server.cmd`):
+
+```bat
+cd /d "C:\Users\Storm\llm cpp tracefinity"
+llama-b13547-vulkan\llama-server.exe -m models\Qwen3VL-4B-Instruct-Q4_K_M.gguf ^
+  --mmproj models\mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf ^
+  -ngl 99 -c 16384 --host 127.0.0.1 --port 8090 --jinja
+```
+
+The files were downloaded from `https://github.com/ggml-org/llama.cpp/releases` (b13547: the
+Windows builds are on the moving `bNNNNN` tag, not the `v1.x` release) and
+`Qwen/Qwen3-VL-4B-Instruct-GGUF` (the vision model Tracefinity's tool naming expects —
+`qwen3-vl:4b`'s family). Recorded SHA-256 of the measured artifacts (2026-12-20):
 
 | file | sha256 |
 | --- | --- |
 | `llama-b13547-bin-win-vulkan-x64.zip` | `da9f7287425d513bf163f0851edd627f0e7b9b2c0d524a56143236a31a6a47e8` |
 | `llama-b13547-bin-win-cpu-x64.zip` | `7329563060509840fcfcb8ff527b4f2e446464c8cdc309c338343000444ec77a` |
+| `llama-b13547-bin-win-rocm-10.0-x64.zip` | `e108955e6c8678db03d442a14c60b398535db12f2479ca22ad068ce1f553a600` |
 | `Qwen3VL-4B-Instruct-Q4_K_M.gguf` | `66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a` |
 | `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` | `30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d` |
-
-
-```bash
-llama-server.exe -m models/Qwen3VL-4B-Instruct-Q4_K_M.gguf \
-  --mmproj models/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf \
-  -ngl 99 -c 16384 --host 127.0.0.1 --port 8090 --jinja
-```
 
 `nix run .#llm-check -- http://127.0.0.1:8090` probes `/v1/models` and prints the consumer
 env lines. From WSL `curl http://127.0.0.1:8090/v1/models` answers 200 with the model id
@@ -56,21 +68,23 @@ a bigger model will be slower per token.)
 - **Tracefinity tool naming** — its `ollama` provider posts to Ollama's `/api/chat`, which
   `llama-server` does not implement (404 measured). Use the `openrouter` provider pointed at
   the local endpoint instead; it is any OpenAI-compatible chat-completions URL that accepts
-  `image_url` parts, and it requires a non-empty key (any string):
+  `image_url` parts, and it requires a non-empty key (any string). The wrapper does all four
+  variables (defaults, overridable from the environment) and forwards the launcher's args:
 
   ```bash
-  export TOOL_LABEL_PROVIDER=openrouter
-  export OPENROUTER_API_KEY=local-key-not-needed
-  export OPENROUTER_URL=http://127.0.0.1:8090/v1/chat/completions
-  export OPENROUTER_LABEL_MODEL=models/Qwen3VL-4B-Instruct-Q4_K_M.gguf
-  nix run .#tracefinity -- --data-dir DIR --port 3905
+  nix run .#tracefinity-local -- --data-dir DIR --port 3905
+  # equal to:
+  # TOOL_LABEL_PROVIDER=openrouter OPENROUTER_API_KEY=local-key-not-needed \
+  # OPENROUTER_URL=http://127.0.0.1:8090/v1/chat/completions \
+  # OPENROUTER_LABEL_MODEL=models/Qwen3VL-4B-Instruct-Q4_K_M.gguf \
+  # nix run .#tracefinity -- --data-dir DIR --port 3905
   ```
 
-  The launcher passes the environment through (measured). One trace of the fixture photo
-  with those variables gave the saved tool name **`t-shaped tool`** (the model answered
-  `{"name":"t-shaped tool"}` for the crop; the direct vision probe on the whole photo said
-  `{"name":"hammer"}`). Without the endpoint the provider falls back to the generic
-  `tool N` label.
+  `tracefinity-local --print-naming-env` prints the four lines without booting anything
+  (`checks.tracefinity-local-surface`). One trace of the fixture photo through it gave the
+  saved tool name **`t-shaped tool`** (the model answered `{"name":"t-shaped tool"}` for the
+  crop; the direct vision probe on the whole photo said `{"name":"hammer"}`). Without the
+  endpoint the provider falls back to the generic `tool N` label.
 
 - **SolidCraft assistant** — add an OpenAI-compatible endpoint in Preferences › Assistant
   with base URL `http://127.0.0.1:8090/v1` and model id
