@@ -219,7 +219,8 @@ SolidCraft assistant stays hosted (O8) until a local model passes `bench-assista
 bundled models only trace masks; names are set manually in the Tool editor or by Hermes from
 the photo. `tracefinity-local` and its check were removed, `llama-server` is stopped, and the
 endpoint stays an unused, measured spare (`packages.llm-check`, `docs/usage-llm.md`, files at
-`C:\Users\Storm\llm cpp tracefinity\` until the owner removes them).
+`C:\Users\Storm\llm cpp tracefinity\` — deleted by the owner 2026-12-20; the docs keep the
+recipe and hashes).
 
 ## M7 — RealityScan handoff (Windows) and phoenix integration
 

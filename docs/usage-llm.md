@@ -6,7 +6,8 @@ vision LLM. Running a 3.4 GB vision-LLM server just to label polygons is not wan
 names are set by hand in Tracefinity's Tool editor (the default `tool N` labels) or by
 Hermes looking at the photo. SolidCraft's assistant runs on hosted
 `deepseek-v4.1-flash-1017`. This page and `llm-check` stay as the record of a measured
-spare: start the server only when a local model is wanted for experiments.
+spare — **the files were deleted on 2026-12-20**; recreate the folder from the recipe and
+hashes below if a local model is ever wanted.
 
 The spare is **llama.cpp's `llama-server` for Windows with the Vulkan backend**, on the host
 GPU, reached from WSL over loopback (`.wslconfig` sets `networkingMode=mirrored`, so
@@ -20,9 +21,12 @@ GPU, reached from WSL over loopback (`.wslconfig` sets `networkingMode=mirrored`
 - The host's Vulkan driver sees the card directly:
   `ggml_vulkan: 0 = AMD Radeon RX 9070 XT (AMD proprietary driver) | fp16: 1 | bf16: 1 | int dot: 1 | matrix cores: KHR_coopmat_m1`.
 
-## Where it lives (2026-12-20)
+## Where it lived (folder deleted 2026-12-20)
 
-`C:\Users\Storm\llm cpp tracefinity\` — the owner's folder name; the path has spaces, quote it:
+The owner deleted `C:\Users\Storm\llm cpp tracefinity\` on 2026-12-20 (5.5 GB of builds,
+models and zips). What was there — recreate it from the download sources and hashes below:
+
+`C:\Users\Storm\llm cpp tracefinity\` — the folder name had spaces, quote it:
 
 | path | what |
 | --- | --- |
@@ -86,8 +90,8 @@ a bigger model will be slower per token.)
   `models/Qwen3VL-4B-Instruct-Q4_K_M.gguf` can be added in Preferences › Assistant, but the
   4B vision model is the naming model, not a `bench-assistant` candidate — the hosted
   `deepseek-v4.1-flash-1017` stays the assistant model (O8).
-- The files at `C:\Users\Storm\llm cpp tracefinity\` may be deleted if the spare is not
-  wanted; `llm-check` only needs a URL.
+- The files were deleted on 2026-12-20 (`C:\Users\Storm\llm cpp tracefinity\` is gone);
+  `llm-check` only needs a URL and `packages.llm-check` stays as the probe.
 
 ## Not taken
 
