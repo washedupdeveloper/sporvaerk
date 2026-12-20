@@ -41,3 +41,7 @@ it later as a pinned input.
   lock file can be assembled from the phoenix lock's own pinned nodes, provided the `original`
   attrs match the `url` written in `flake.nix` (nixpkgs as the channel tarball, the rest as
   plain `github:`).
+- A docs-only change (no spec delta) needs a `.openspec.yaml` in the change folder with BOTH
+  `schema: spec-driven` and `skip_specs: true`: without `schema` openspec refuses the metadata
+  ("Invalid input: expected string, received undefined"), ignores `skip_specs`, and the gate's
+  `openspec` check fails on "Change must have at least one delta".

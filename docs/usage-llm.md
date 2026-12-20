@@ -21,6 +21,16 @@ From `https://github.com/ggml-org/llama.cpp/releases` take the matching
 `Qwen/Qwen3-VL-4B-Instruct-GGUF` (`Qwen3VL-4B-Instruct-Q4_K_M.gguf` 2.5 GB,
 `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` 0.45 GB). Extract, then on Windows:
 
+Recorded SHA-256 of the measured artifacts (b13547, 2026-12-20):
+
+| file | sha256 |
+| --- | --- |
+| `llama-b13547-bin-win-vulkan-x64.zip` | `da9f7287425d513bf163f0851edd627f0e7b9b2c0d524a56143236a31a6a47e8` |
+| `llama-b13547-bin-win-cpu-x64.zip` | `7329563060509840fcfcb8ff527b4f2e446464c8cdc309c338343000444ec77a` |
+| `Qwen3VL-4B-Instruct-Q4_K_M.gguf` | `66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a` |
+| `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` | `30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d` |
+
+
 ```bash
 llama-server.exe -m models/Qwen3VL-4B-Instruct-Q4_K_M.gguf \
   --mmproj models/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf \
