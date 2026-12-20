@@ -240,6 +240,16 @@ existing module axis (read phoenix `AGENTS.md` first). Acceptance: `nixos-rebuil
 `workstation` shows the unit; after switch `systemctl is-active sporvaerk-tracefinity` is
 `active` and `curl http://127.0.0.1:3000/api/auth/status` answers.
 
+**Status (M7b, done 2026-12-20):** `nixosModules.tracefinity` in sporvaerk (`checks.unit-nixos-module`);
+phoenix pins the flake as input `sporvaerk` (`github:washedupdeveloper/sporvaerk?ref=main`,
+nixpkgs followed) and enables `services.sporvaerk.tracefinity` on `workstation` (phoenix commit
+`2348187` on branch `change/2026-12-20-tracefinity-service`). Field fix: the unit needed
+`environment.HOME` — `DynamicUser` sets none and the launcher expands `$HOME` before
+`--data-dir` is parsed (`f6ac7e4`). Measured after `nixos-rebuild switch`: `systemctl is-active
+sporvaerk-tracefinity` -> `active`; `curl http://127.0.0.1:3000/api/auth/status` ->
+`{"mode":"native","setup_required":true,"authenticated":false}` HTTP 200; the model weights are
+seeded under `/var/lib/tracefinity/.u2net/models/`. **M7a still open.**
+
 **Size:** S + M. **Depends:** M1 (M7b), hardware (M7a).
 
 ## Dependency graph
