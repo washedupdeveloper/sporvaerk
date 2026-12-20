@@ -45,7 +45,8 @@ in
   checks.unit-realityscan-cmd = pkgs.runCommand "unit-realityscan-cmd" { } ''
     f=${root}/scripts/realityscan-export.cmd
     for token in -headless -newScene -addFolder -align -selectMaximalComponent \
-      -setReconstructionRegionAuto -calculateNormalModel -exportModel model.obj -save -quit photos; do
+      -setReconstructionRegionAuto -calculateNormalModel -exportModel model.obj -save -quit \
+      photos LOCALAPPDATA robocopy rmdir; do
       if ! grep -qF -- "$token" "$f"; then
         echo "realityscan-export.cmd lacks $token" >&2
         exit 1
@@ -57,6 +58,6 @@ in
         exit 1
       fi
     done
-    echo "PASS realityscan-export.cmd carries the headless pipeline and avoids -silent/-stdConsole" > $out
+    echo "PASS realityscan-export.cmd carries the headless pipeline and staging and avoids -silent/-stdConsole" > $out
   '';
 }

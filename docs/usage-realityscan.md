@@ -26,22 +26,29 @@ names the mesh file relative to the scan folder when `mesh/` holds more than one
 
 ## Scan on Windows
 
+RealityScan is happier on local Windows storage than on a WSL path: its GUI could not open the
+tools-data project from `\\wsl.localhost\...` (owner report), even though headless `-addFolder`
+does read the UNC path (`Added 5 images.` in `%TEMP%\RealityScan.log`). So the batch stages a
+UNC scan folder to `%LOCALAPPDATA%\sporvaerk\scans\<name>`, runs there, copies `mesh\` and
+`scan.rsproj` back into the scan folder and removes the staging copy. A drive path (`C:\...`)
+runs in place — useful when working in the RealityScan GUI.
+
 Sign in to RealityScan once in the GUI under the Windows user that runs the batch; headless
-runs reuse that login (Epic documents that the login dialog itself is not headless). Then, from
-`cmd` or PowerShell, run the batch from this repository (it resolves `RealityScan.exe` from
-`REALITYSCAN_EXE` or the standard Epic Games install folders):
+runs reuse that login (the login dialog itself is not headless). Then, from `cmd` or PowerShell,
+run the batch from this repository (it resolves `RealityScan.exe` from `REALITYSCAN_EXE` or the
+standard Epic Games install folders):
 
 ```
 scripts\realityscan-export.cmd \\wsl.localhost\NixOS\home\nixolotl\tools-data\scans\bahco-4130
 ```
 
-It runs:
+Inside the work folder (the staging copy, or the scan folder itself for a drive path) it runs:
 
 ```
 RealityScan.exe -headless -set appQuitOnError=true -newScene
-  -addFolder <scan>\photos -align -selectMaximalComponent -setReconstructionRegionAuto
-  -calculateNormalModel -exportModel "Model 1" <scan>\mesh\model.obj
-  scripts\realityscan-export.obj.xml -save <scan>\scan.rsproj -quit
+  -addFolder <work>\photos -align -selectMaximalComponent -setReconstructionRegionAuto
+  -calculateNormalModel -exportModel "Model 1" <work>\mesh\model.obj
+  scripts\realityscan-export.obj.xml -save <work>\scan.rsproj -quit
 ```
 
 `realityscan-export.obj.xml` is the OBJ/ASCII `ModelExport` profile (vertices and triangles, no
@@ -51,13 +58,13 @@ matching file for this install: tick **Export an info file**, export once, then 
 `-exportModel`). If the params file is absent the batch calls `-exportModel` without it and
 RealityScan uses the current export settings.
 
-Measured on RealityScan 2.2.0.119430 (this host, `C:\rs_scan` and the UNC path):
+Measured on RealityScan 2.2.0.119430 (this host):
 
 - `-silent` and `-stdConsole` are **not accepted**: the process exits immediately with
   `0x80070057` (E_INVALIDARG) before running any command. Do not pass them.
-- `-headless`, `-newScene`, `-addFolder` (a `\\wsl.localhost\...` UNC path works), `-align`,
-  `-selectMaximalComponent`, `-setReconstructionRegionAuto`, `-calculateNormalModel`, `-save`
-  and `-quit` execute in order.
+- `-headless`, `-newScene`, `-addFolder` (a `\\wsl.localhost\...` UNC path is read: log line
+  `Added 5 images.`), `-align`, `-selectMaximalComponent`, `-setReconstructionRegionAuto`,
+  `-calculateNormalModel`, `-save` and `-quit` execute in order.
 - A failed command does not end the process (the app stays open and the run hangs); pass
   `-set appQuitOnError=true` and be ready to end the process.
 - Alignment needs overlapping photos. Five catalogue product shots of the Bahco 4130/4131
@@ -65,6 +72,10 @@ Measured on RealityScan 2.2.0.119430 (this host, `C:\rs_scan` and the UNC path):
   component exists, `setReconstructionRegionAuto` has nothing to bound and
   `calculateNormalModel` fails with `0x5051` — "You need to select a component". A real scan
   wants 30–60 overlapping photos around the tool (turntable) plus the scale reference.
+- The batch's staging path was exercised with a stub `REALITYSCAN_EXE`: a `\\wsl.localhost\...`
+  scan folder was copied to `%LOCALAPPDATA%\sporvaerk\scans\<name>`, the stub's
+  `mesh\model.obj` and `scan.rsproj` appeared back in the scan folder, the staging folder was
+  removed, and a `C:\` scan folder ran in place with no staging folder.
 
 ## Check the mesh in the guest
 
@@ -102,6 +113,7 @@ measurement says so rather than pretending. Cleanup/remesh is later work.
 2. Put the photos in `~/tools-data/scans/<name>/photos/` and write `meta.json` with the scale
    record (e.g. `{"scale": {"kind": "typed_distance", "mm": 120, "note": "overall length"}}`).
 3. Run `scripts\realityscan-export.cmd \\wsl.localhost\NixOS\home\nixolotl\tools-data\scans\<name>`
-   on Windows: align, normal-detail model, export to `mesh\model.obj`.
+   on Windows: staged to a local copy, align, normal-detail model, export to `mesh\model.obj`,
+   copied back.
 4. `nix run .#mesh-check -- ~/tools-data/scans/<name>`: read the dimensions, watertightness and
    triangle count.

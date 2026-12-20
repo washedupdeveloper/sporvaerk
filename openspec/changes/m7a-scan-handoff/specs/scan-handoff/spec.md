@@ -46,15 +46,16 @@ distance in metres) unless `--unit mm` is given, and `--json` MUST print one JSO
 
 ### Requirement: A Windows batch drives RealityScan headless for a scan folder
 
-The repository SHALL carry `scripts/realityscan-export.cmd`: given a scan folder it resolves
-`RealityScan.exe` from `REALITYSCAN_EXE` or the Epic install folders and runs it `-headless`
-through align, model calculation and `-exportModel` into `mesh\model.obj`, then quits. It MUST
-NOT pass `-silent` or `-stdConsole`, which abort RealityScan 2.2.0.119430 before any command runs.
+`scripts/realityscan-export.cmd`, given a scan folder, resolves `RealityScan.exe` from
+`REALITYSCAN_EXE` or the Epic install folders and runs it `-headless` through align, model
+calculation and `-exportModel` into `mesh\model.obj`. A `\\` path MUST be staged to
+`%LOCALAPPDATA%\sporvaerk\scans\<name>` with `mesh\` and `scan.rsproj` copied back and the
+staging removed. `-silent` and `-stdConsole` MUST NOT be passed.
 
-#### Scenario: The script names the headless pipeline
+#### Scenario: The script names the headless pipeline and the staging
 
 - **WHEN** `scripts/realityscan-export.cmd` is read
 - **THEN** it contains `-headless`, `-newScene`, `-addFolder`, `-align`,
   `-selectMaximalComponent`, `-setReconstructionRegionAuto`, `-calculateNormalModel`,
-  `-exportModel`, `model.obj`, `-save`, `-quit` and `photos`
+  `-exportModel`, `model.obj`, `-save`, `-quit`, `photos`, `LOCALAPPDATA`, `robocopy` and `rmdir`
 - **AND** it contains neither `-silent` nor `-stdConsole`

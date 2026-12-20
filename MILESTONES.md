@@ -243,6 +243,10 @@ flags abort with 0x80070057; `-headless -newScene -addFolder … -align` runs, b
 the five studio product shots reconstruct in 0.29 s to no component, so
 `calculateNormalModel` fails 0x5051 — the "one real scan exported" acceptance needs
 ~30–60 overlapping photos around the tool.
+The GUI could not open a `\\wsl.localhost\...` scan folder either (owner report),
+so `realityscan-export.cmd` now stages a `\\` path to `%LOCALAPPDATA%\sporvaerk\scans\<name>`,
+runs there, copies `mesh\` and `scan.rsproj` back and removes the staging (stub-`REALITYSCAN_EXE`
+run, D16).
 
 **M7b — phoenix.** `inputs.sporvaerk.url = "github:washedupdeveloper/sporvaerk?ref=main"` in phoenix;
 a NixOS module in `sporvaerk` (`nixosModules.tracefinity`) with `StateDirectory=tracefinity`,
