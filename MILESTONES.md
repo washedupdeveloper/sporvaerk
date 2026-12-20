@@ -270,6 +270,28 @@ seeded under `/var/lib/tracefinity/.u2net/models/`. **M7a still open.**
 
 **Size:** S + M. **Depends:** M1 (M7b), hardware (M7a).
 
+## M8 — Outline → SolidCraft tray (Gridfinity bin via the pinned plugin)
+
+**Goal:** close the Tracefinity + SolidCraft seam (owner choice: option A, existing plugin):
+one or more traced outlines become a printable, editable SolidCraft bin with the pockets cut.
+
+**Deliverables:** `packages.outline2tray` / `apps.outline2tray`; `packages.gridfinity-plugin`
+(FOD, `tharje/gridfinity-solidcraft` 1.7.6 zip); `checks.unit-outline2tray`,
+`checks.e2e-outline2tray`; `docs/usage-tray.md`.
+
+**Status (done 2026-12-20):** `src/outline2tray/` reuses `outline2foam`'s SVG reader and shelf
+packer; the bin comes from the plugin's `bin` entry (Solid, stacking lip, centred with
+`At the position`), the pocket sketch sits on the solid top (`height_units × 7` mm) and one cut
+extrude removes `Σ area × depth` (measured: `v_bin − v_design` = `Σ pocket area × 12 mm` within
+0.05 mm³; 100 × 40 mm fixture → 2 × 3 cells, 3 units, STL watertight, bbox 83.5 × 125.5 × 25.1
+mm). Two parent bugs were measured and fixed before the checks passed: `insert_svg` flips SVG
+y (a pocket written +y mirrored the loop, 27 625.8 vs 49 069.5 mm³ removed — `pocket_svg` now
+writes −y) and clips to the viewBox (padded 1 mm). `plugin check --json` has no archive hash:
+the install dry-run supplies `approval` and `archive`. Plugin zip hash
+`sha256-20kqiYmoyNls+voKZr5HlTQeDgUw+qjZYKlui9wr88w=`.
+
+**Size:** M (the plugin does the bin). **Depends:** M1 (outlines), M5 (SolidCraft CLI).
+
 ## Dependency graph
 
 ```

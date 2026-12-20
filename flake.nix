@@ -71,6 +71,7 @@
           ./nix/solidcraft.nix
           ./nix/llm.nix
           ./nix/meshcheck.nix
+          ./nix/outline2tray.nix
           ./nix/checks.nix
         ];
       };

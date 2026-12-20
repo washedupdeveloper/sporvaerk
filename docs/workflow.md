@@ -40,6 +40,7 @@ because a traced outline is only as good as its scale and a cut foam panel is ir
 | Foam cut sheet | `outline2foam` (M2) | 1:1 DXF + SVG | `panel` layer = drawer inside size; `pocket` layer = one closed contour per tool with fit clearance (start 0.4 mm); ≥ 5 mm web between pockets |
 | Drawer layout | `layout` (M4) | JSON + sheet | grid cells for bins, remaining area as foam panel |
 | Shadowbox / enclosure | SolidCraft (Windows GUI or headless CLI) | STL / 3MF / STEP | parametric: drawer W×D×H, wall, foam depth as named parameters |
+| Gridfinity tray with pockets | `outline2tray` (M8) | STL / STEP / `.sc` | Gridfinity plugin bin (solid, lip) with each outline buffered and cut `--tool-depth` into the top |
 
 ## 5. Cut and print
 
