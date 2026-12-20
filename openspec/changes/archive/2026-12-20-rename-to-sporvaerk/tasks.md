@@ -17,4 +17,4 @@
 | Old name only in the record | `git grep --cached -I -l -i toolgrid` | `DECISIONS.md`, `openspec/changes/archive/2026-12-20-rename-to-sporvaerk/{proposal,design,tasks}.md` |
 | Layout tests | `nix develop -c pytest tests/test_layout.py -q` | `14 passed in 2.51s` |
 | Gate | `nix flake check --keep-going` | `running 13 flake checks... all checks passed!` |
-| Remote | `git ls-remote origin` | recorded in the following commit once the repository exists |
+| Remote | `git ls-remote origin` | `5c28b7b8a04d6e8f126031bc9e229502af320fdf refs/heads/main` after the first push; API `GET /repos/washedupdeveloper/sporvaerk` -> 200, private false, default_branch main |
