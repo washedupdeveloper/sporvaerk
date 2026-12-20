@@ -20,6 +20,7 @@ the old one struck through, so the rejected reason stays on the record.
 | D11 | M1 is "Tracefinity, Nix-run": the flake skeleton plus Tracefinity packaged and proven end to end. | Defaulted after the interview timed out; it is the pipeline's entry point, the most uncertain packaging, and every later milestone consumes its output. |
 | D12 | No container path. Services are plain Nix processes under a launcher (M1) and a systemd module for phoenix later. | Rootless podman has no newuidmap on this host; containers add a state-layer the owner does not want. |
 | D13 | The name is `sporvaerk` (Danish: spor = trace, værk = work/works) for the local directory `~/projects/sporvaerk`, the GitHub repository `github:washedupdeveloper/sporvaerk`, and every in-tree identifier: packages, docs, the default data dir `$XDG_DATA_HOME/sporvaerk` and the layout schema id `sporvaerk-layout/1`. | `toolgrid` collides with ToolGrid®, a registered tool-drawer organiser brand in the same category (toolgridsystem.com) and with 11 GitHub repositories. Names iterated 2026-12-20: `toolwright` (15 hits; a `@toolwright` account exists), `stowform`, `toolwell`, `aftryk`, `omrids`, `tegnestue`, `sporform`, `sporverk`, `skillerum`, `tracesmith`; `sporvaerk` had 0 GitHub name hits, no user or org by that name, and names the pipeline's first act (trace) in the owner's language. (Owner decision 2026-12-20.) |
+| D14 | M7b: phoenix consumes the flake as a pinned input (`github:washedupdeveloper/sporvaerk?ref=main`, `nixpkgs` followed) and enables `services.sporvaerk.tracefinity.enable` on `workstation`; the module lives here (`nixosModules.tracefinity`, unit `sporvaerk-tracefinity`, `StateDirectory=tracefinity`, readiness on `/health`). | Phoenix defining its own systemd unit (two homes for one unit); installing the launcher into a profile (outside the lock). | `systemctl is-active sporvaerk-tracefinity` -> `active`; `curl http://127.0.0.1:3000/api/auth/status` -> 200 JSON. |
 
 ## Resolved by research
 
@@ -44,7 +45,7 @@ the old one struck through, so the rejected reason stays on the record.
 | # | Question | Working default | Resolved by |
 | --- | --- | --- | --- |
 | O1 | Repo name | **Resolved — `sporvaerk`** (owner, 2026-12-20; D13). | Owner |
-| O2 | Tracefinity runtime form | On-demand `nix run .#tracefinity -- --data-dir DIR`; always-on systemd only when phoenix imports the flake (M7). | M1, revisited in M7 |
+| O2 | Tracefinity runtime form | **Resolved — on-demand `nix run .#tracefinity -- --data-dir DIR` for manual use, plus the `nixosModules.tracefinity` systemd unit `sporvaerk-tracefinity` under phoenix (M7b).** | M1, M7b |
 | O3 | Tracefinity pin | Tag `0.12.0` | M1 (bump = `nix flake update`) |
 | O4 | Where app data lives | `${XDG_DATA_HOME:-~/.local/share}/sporvaerk`, overridable with `--data-dir` | M1 |
 | O5 | First custom artifact | `outline2foam`: SVG outlines + drawer W×H×thickness → 1:1 SVG + DXF (M2) | M2 |

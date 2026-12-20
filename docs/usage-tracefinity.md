@@ -47,6 +47,30 @@ drag a corner to change its length and diameter, use the rotation handle, and it
 through the pocket depth like the rectangle finger holes (chamfer respected). `width` is the
 overall length, `height` the diameter of the rounded ends.
 
+## As a systemd service (phoenix)
+
+The flake exports `nixosModules.tracefinity` (M7b). Phoenix carries the repository as a pinned
+input (`github:washedupdeveloper/sporvaerk?ref=main`, `nixpkgs` followed) and enables the
+option on `workstation`:
+
+```nix
+services.sporvaerk.tracefinity.enable = true;  # port = 3000 by default
+```
+
+The unit `sporvaerk-tracefinity` runs as a dynamic user, keeps its state in
+`/var/lib/tracefinity` (`StateDirectory=tracefinity`, where the launcher seeds the pinned model
+weights on start), starts after `network.target`, and counts as started only when
+`GET /health` answers 200 on `http://127.0.0.1:3000/health` (`ExecStartPost` polls for up to
+120 s). Check it with:
+
+```sh
+systemctl is-active sporvaerk-tracefinity
+curl -s http://127.0.0.1:3000/api/auth/status
+```
+
+The service's data dir differs from `nix run`'s default (`~/.local/share/sporvaerk`): a system
+unit writes to the state directory systemd owns, not into a home directory.
+
 ## Verify it yourself
 
 ```bash

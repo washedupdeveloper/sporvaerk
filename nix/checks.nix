@@ -1,4 +1,9 @@
-{ root, pkgs, ... }:
+{
+  root,
+  pkgs,
+  config,
+  ...
+}:
 let
   # A writable copy of the tracked tree. `root` is lexical `./.` in flake.nix, so it is the
   # flake's own source; interpolating it is a plain store-path reference.
@@ -65,5 +70,59 @@ in
       } > "$out"
       test "$fail" -eq 0
     '';
+
+    # The NixOS module phoenix imports (M7b), evaluated against this flake's nixpkgs pin: the
+    # rendered unit keeps its state in StateDirectory=tracefinity, is ordered after
+    # network.target, runs the launcher with the data dir and port, and gates "started" on
+    # /health; the option defaults off and the port reaches both the launcher and the probe.
+    unit-nixos-module =
+      let
+        module = import ./tracefinity-module.nix { launcher = config.packages.tracefinity; };
+        evalWith =
+          port:
+          (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+            system = pkgs.stdenv.hostPlatform.system;
+            modules = [
+              module
+              {
+                services.sporvaerk.tracefinity = {
+                  enable = true;
+                  inherit port;
+                };
+              }
+            ];
+          }).config;
+        at3000 = evalWith 3000;
+        at3100 = evalWith 3100;
+        unit = at3000.systemd.units."sporvaerk-tracefinity.service".text;
+        altUnit = at3100.systemd.units."sporvaerk-tracefinity.service".text;
+        waitScript = at3000.systemd.services.sporvaerk-tracefinity.serviceConfig.ExecStartPost;
+        altScript = at3100.systemd.services.sporvaerk-tracefinity.serviceConfig.ExecStartPost;
+        off =
+          (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+            system = pkgs.stdenv.hostPlatform.system;
+            modules = [ module ];
+          }).config;
+        offHasUnit = off.systemd.services ? sporvaerk-tracefinity;
+      in
+      pkgs.runCommand "unit-nixos-module" { } ''
+        cat > unit <<'UNIT'
+        ${unit}
+        UNIT
+        grep -q '^StateDirectory=tracefinity$' unit
+        grep -q '^After=.*network\.target' unit
+        grep -qE '^ExecStart=.*/bin/tracefinity --data-dir /var/lib/tracefinity --port 3000$' unit
+        grep -qF 'ExecStartPost=${waitScript}' unit
+        grep -q 'http://127.0.0.1:3000/health' ${waitScript}
+        grep -q '^DynamicUser=true$' unit
+        grep -q '^WantedBy=multi-user.target$' unit
+        cat > unit-alt <<'UNIT'
+        ${altUnit}
+        UNIT
+        grep -qE '^ExecStart=.*--port 3100$' unit-alt
+        grep -q 'http://127.0.0.1:3100/health' ${altScript}
+        ${if offHasUnit then "echo 'the unit exists without enable' >&2; exit 1" else ""}
+        echo "PASS StateDirectory, After, ExecStart, ExecStartPost /health, DynamicUser, WantedBy; port option; disabled by default" > $out
+      '';
   };
 }
