@@ -9,9 +9,9 @@
 let
   layout = pkgs.writeShellApplication {
     name = "layout";
-    runtimeInputs = [ config.packages.toolgrid-dev-python ];
+    runtimeInputs = [ config.packages.sporvaerk-dev-python ];
     text = ''
-      export PYTHONPATH="${config.packages.toolgrid-py-src}''${PYTHONPATH:+:$PYTHONPATH}"
+      export PYTHONPATH="${config.packages.sporvaerk-py-src}''${PYTHONPATH:+:$PYTHONPATH}"
       exec python -m layout "$@"
     '';
   };
@@ -28,7 +28,7 @@ in
   checks.unit-layout =
     pkgs.runCommand "unit-layout"
       {
-        nativeBuildInputs = [ config.packages.toolgrid-dev-python ];
+        nativeBuildInputs = [ config.packages.sporvaerk-dev-python ];
       }
       ''
         cp -r ${root}/src src

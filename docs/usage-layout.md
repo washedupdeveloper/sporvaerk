@@ -10,11 +10,11 @@ the origin) and writes a layout JSON plus, optionally, the M2 foam sheet.
 ```bash
 nix run .#layout -- \
   --drawer 500x400x60 \
-  --tools ~/toolgrid-data \
+  --tools ~/sporvaerk-data \
   --bin screwdriver \
   --sheet-max 600x500 \
-  --out ~/toolgrid-data/drawers/top/layout.json \
-  --sheet-out ~/toolgrid-data/drawers/top
+  --out ~/sporvaerk-data/drawers/top/layout.json \
+  --sheet-out ~/sporvaerk-data/drawers/top
 ```
 
 Options: `--drawer WxHxD` mm (drawer inside width, height, depth), `--tools PATH` (a
@@ -47,11 +47,11 @@ Coordinates are y-up millimetres, drawer origin at its bottom-left corner.
 - **The foam panel** is the full drawer width below the bin band: height `H − rows·42`.
 - Pockets in the panel are placed by `outline2foam` with the same `--clearance` and `--web`.
 
-## The layout JSON (`schema: toolgrid-layout/1`)
+## The layout JSON (`schema: sporvaerk-layout/1`)
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema` | `"toolgrid-layout/1"` | format identifier |
+| `schema` | `"sporvaerk-layout/1"` | format identifier |
 | `units` | `"mm"` | all lengths are millimetres |
 | `drawer` | `{width, height, depth}` | the drawer inside dimensions, positive numbers |
 | `gridfinity` | `{unit_mm: 42, bin_clearance_mm, wall_thickness_mm, stacking_lip}` | the Gridfinity grid and the bin auto-size parameters (match Tracefinity's `bin_config`) |
@@ -74,7 +74,7 @@ matching, pockets inside the panel, and at least bins or foam present.
 ```bash
 nix develop -c pytest -q tests/test_layout.py      # 12 scenarios, ~3 s
 nix build --no-link -L .#checks.x86_64-linux.unit-layout
-nix run .#layout -- --check ~/toolgrid-data/drawers/top/layout.json
+nix run .#layout -- --check ~/sporvaerk-data/drawers/top/layout.json
 ```
 
 ## Out of scope (for now)

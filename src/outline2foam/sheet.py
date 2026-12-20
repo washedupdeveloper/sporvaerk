@@ -321,7 +321,7 @@ def write_svg(sheet: Sheet, path: Path) -> None:
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}mm" height="{page_h:g}mm" viewBox="0 0 {w:g} {page_h:g}">',
-        f'  <title>toolgrid foam cut sheet {w:g} x {panel_h:g} mm, foam {sheet.foam:g} mm, print at 100%</title>',
+        f'  <title>sporvaerk foam cut sheet {w:g} x {panel_h:g} mm, foam {sheet.foam:g} mm, print at 100%</title>',
         f'  <rect x="0" y="0" width="{w:g}" height="{panel_h:g}" fill="none" stroke="black" stroke-width="0.4"/>',
     ]
     for p in sheet.pockets:

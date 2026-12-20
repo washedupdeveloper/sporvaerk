@@ -8,5 +8,5 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .nis/
-toolgrid-data/
+sporvaerk-data/
 .scratch/

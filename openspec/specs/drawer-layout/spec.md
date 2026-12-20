@@ -4,7 +4,7 @@
 
 Plan a measured drawer from a Tracefinity tool library: a Gridfinity bin band on 42 mm cells
 along the top edge, a foam panel filling the width below it (pockets placed by outline2foam),
-written as a validated `toolgrid-layout/1` JSON and optionally the M2 cut sheet.
+written as a validated `sporvaerk-layout/1` JSON and optionally the M2 cut sheet.
 
 ## Requirements
 
@@ -36,7 +36,7 @@ maximum and an output path, and writing a layout JSON.
 
 ### Requirement: The layout JSON conforms to the documented schema
 
-The layout document MUST carry `schema: "toolgrid-layout/1"` and the fields documented in
+The layout document MUST carry `schema: "sporvaerk-layout/1"` and the fields documented in
 `docs/usage-layout.md`, and the app MUST validate an existing document with `--check`,
 exiting 0 when valid and 2 with named errors when not.
 

@@ -17,7 +17,7 @@ let
   );
 in
 {
-  packages.toolgrid-dev-python = python;
+  packages.sporvaerk-dev-python = python;
 
   checks.dev-python-imports =
     pkgs.runCommand "dev-python-imports"

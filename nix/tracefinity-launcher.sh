@@ -8,7 +8,7 @@ NGINX="${TRACEFINITY_NGINX:?}"
 NODE="${TRACEFINITY_NODE:?}"
 MODELS="${TRACEFINITY_MODELS:?}"
 
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/toolgrid"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sporvaerk"
 PORT=3000
 BACKEND_PORT=8000
 FRONTEND_PORT=3001
@@ -16,12 +16,12 @@ TRACERS="isnet,birefnet-lite"
 
 usage() {
   cat <<EOF
-toolgrid tracefinity ${VERSION} — Tracefinity (photos to traced tool outlines) in the foreground
+sporvaerk tracefinity ${VERSION} — Tracefinity (photos to traced tool outlines) in the foreground
 
 Usage: tracefinity [OPTION]...
 
 Options:
-  --data-dir DIR   state directory (default: \${XDG_DATA_HOME:-~/.local/share}/toolgrid)
+  --data-dir DIR   state directory (default: \${XDG_DATA_HOME:-~/.local/share}/sporvaerk)
   --port N         port the UI is served on, bound to 127.0.0.1 (default: 3000)
   -h, --help       show this help and exit
       --version    print the version and exit

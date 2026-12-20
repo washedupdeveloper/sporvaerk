@@ -10,7 +10,7 @@ green.
 
 ## What Changes
 
-- `packages.toolgrid-dev-python`: a python3.13 environment with the generator and test
+- `packages.sporvaerk-dev-python`: a python3.13 environment with the generator and test
   dependencies (ezdxf, shapely, svgpathtools, trimesh, numpy, pillow, pytest), from the
   flake's pin.
 - `devShells.default` gains that environment, `openscad-unstable`, and installs the

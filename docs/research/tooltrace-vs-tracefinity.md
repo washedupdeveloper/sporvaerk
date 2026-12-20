@@ -7,7 +7,7 @@ Tracefinity 0.12.0 under `~/projects/.scratch/tracefinity-0.12.0`.
 
 Tooltrace is a closed-source web designer (free tier; "Pro" features work in the designer
 but exporting blocks until paid). Tracefinity is MIT, self-hosted, local-model by default.
-The ground rules for what follows: toolgrid only *develops* a gap when tooltrace has it,
+The ground rules for what follows: sporvaerk only *develops* a gap when tooltrace has it,
 Tracefinity 0.12.0 does not, and upstream is **not** actively working it (no open issue
 labelled `scope:in-scope` and no open PR).
 

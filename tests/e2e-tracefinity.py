@@ -22,7 +22,7 @@ import http.cookiejar
 BASE_URL = sys.argv[2].rstrip("/")
 DATA_DIR = sys.argv[1]
 EMAIL = "check@example.invalid"
-PASSWORD = "toolgrid-e2e-check-only-7Q"
+PASSWORD = "sporvaerk-e2e-check-only-7Q"
 
 failures: list[str] = []
 

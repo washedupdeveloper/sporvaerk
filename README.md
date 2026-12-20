@@ -1,4 +1,4 @@
-# toolgrid
+# sporvaerk
 
 **Status:** planned, not built (2026-12-19). This repository holds the plan only. The first
 line of Nix is milestone M1.

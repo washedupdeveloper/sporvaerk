@@ -17,7 +17,7 @@ from outline2foam.sheet import plan as plan_foam
 from .storage import ToolEntry
 
 GRID_MM = 42.0
-SCHEMA = "toolgrid-layout/1"
+SCHEMA = "sporvaerk-layout/1"
 
 # Tracefinity 0.12.0's own bin auto-sizing (backend/app/api/routes.py _build_bin_from_tools,
 # stl_generator_manifold.py bin_interior_inset): the pocket reserve is wall/lip space on both

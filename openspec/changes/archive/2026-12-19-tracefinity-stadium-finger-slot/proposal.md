@@ -5,7 +5,7 @@
 tooltrace's finger pockets are capsules — a slot with semicircular ends. Tracefinity 0.12.0
 ships circle, cylinder, square, rectangle and filleted-rectangle finger holes, but no
 capsule, and the upstream tracker has no issue for one (see
-`docs/research/tooltrace-vs-tracefinity.md`, row 6). The toolgrid owner wants that shape
+`docs/research/tooltrace-vs-tracefinity.md`, row 6). The sporvaerk owner wants that shape
 to work the same way inside Tracefinity rather than only as a round hole.
 
 ## What Changes

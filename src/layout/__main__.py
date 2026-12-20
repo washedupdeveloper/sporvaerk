@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog=PROG,
         description="Plan a drawer: Gridfinity bins along the top edge and one foam panel below, from a Tracefinity tool library.",
         epilog=(
-            "Writes a layout JSON (schema toolgrid-layout/1, documented in docs/usage-layout.md) "
+            "Writes a layout JSON (schema sporvaerk-layout/1, documented in docs/usage-layout.md) "
             "and optionally the foam sheet (sheet.dxf, sheet.svg, manifest.json). "
             "Exit codes: 0 ok, 1 refused (drawer / sheet too small), 2 bad usage or input, 3 internal."
         ),
@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         errors = validate(doc)
         if errors:
-            print(f"{PROG}: {path} is not a valid toolgrid layout:", file=sys.stderr)
+            print(f"{PROG}: {path} is not a valid sporvaerk layout:", file=sys.stderr)
             for e in errors:
                 print(f"  - {e}", file=sys.stderr)
             return 2

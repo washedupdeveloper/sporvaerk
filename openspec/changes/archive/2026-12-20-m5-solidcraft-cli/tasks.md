@@ -8,7 +8,7 @@
   prove: `nix build --no-link -L .#checks.x86_64-linux.solidcraft-mcp`.
 - [x] 1.4 `examples/shadowbox.json` + `tests/test_solidcraft_shadowbox.py` + `checks.unit-solidcraft-shadowbox` (watertight STL, bbox, analytic volume, cross-sections, `--param` re-run).
   prove: `nix build --no-link -L .#checks.x86_64-linux.unit-solidcraft-shadowbox`.
-- [x] 1.5 `networkx` in `toolgrid-dev-python`; `solidcraft-cli` in the devshell; `docs/usage-solidcraft.md`; `DECISIONS.md` row; change archived.
+- [x] 1.5 `networkx` in `sporvaerk-dev-python`; `solidcraft-cli` in the devshell; `docs/usage-solidcraft.md`; `DECISIONS.md` row; change archived.
   prove: `nix flake check --keep-going`.
 
 ## Evidence

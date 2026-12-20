@@ -28,7 +28,7 @@ maximum and an output path, and writing a layout JSON.
 
 ### Requirement: The layout JSON conforms to the documented schema
 
-The layout document MUST carry `schema: "toolgrid-layout/1"` and the fields documented in
+The layout document MUST carry `schema: "sporvaerk-layout/1"` and the fields documented in
 `docs/usage-layout.md`, and the app MUST validate an existing document with `--check`,
 exiting 0 when valid and 2 with named errors when not.
 

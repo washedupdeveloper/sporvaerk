@@ -94,7 +94,7 @@ def main(argv: list[str]) -> int:
                 "params": {
                     "protocolVersion": PROTOCOL,
                     "capabilities": {},
-                    "clientInfo": {"name": "toolgrid-probe", "version": "1"},
+                    "clientInfo": {"name": "sporvaerk-probe", "version": "1"},
                 },
             },
         )

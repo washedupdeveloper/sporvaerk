@@ -83,7 +83,7 @@ mcp_servers:
       - mcp
       - --headless
       - --allow-path
-      - /home/nixolotl/projects/toolgrid/examples
+      - /home/nixolotl/projects/sporvaerk/examples
 ```
 
 Verified from the Windows side: `wsl.exe -d NixOS -- solidcraft-cli mcp --headless` completes

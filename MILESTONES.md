@@ -15,7 +15,7 @@ one commit.
 reports; every milestone below names at least one command.
 **Size:** S. **Depends:** nothing.
 
-## M1 — Toolgrid runs Tracefinity (CPU, offline after build)
+## M1 — Sporvaerk runs Tracefinity (CPU, offline after build)
 
 **Goal:** the new flake exists with its gate, and `nix run .#tracefinity` serves the tracing
 UI from the WSL guest, tracing a real photo with a local ONNX model without touching the
@@ -40,7 +40,7 @@ storage layout, three-process topology, gotchas §8), `docs/research/amd-rocm-ws
 - `packages.tracefinity-models`: `u2netp.onnx`, `isnet-general-use.onnx`,
   `birefnet-general-lite.onnx` as fixed-output derivations, sha256 computed once at pin time
   and cross-checked against the upstream md5s.
-- State layout: `--data-dir` (default `${XDG_DATA_HOME:-~/.local/share}/toolgrid`) with
+- State layout: `--data-dir` (default `${XDG_DATA_HOME:-~/.local/share}/sporvaerk`) with
   `storage/` (`STORAGE_PATH`), `.u2net/` (`U2NET_HOME`), `numba/` (`NUMBA_CACHE_DIR`), `home/`
   (`HOME`); `AUTH_MODE=native`, `TRACEFINITY_ONNX_PROVIDER=cpu`, `TRACERS=isnet,birefnet-lite`,
   `STL_GENERATION_CONCURRENCY=1`.
@@ -195,7 +195,7 @@ and available to SolidCraft.
   shows the GPU and a 7B Q4 run reports GPU layers offloaded.
 - Route B — Windows: llama.cpp Vulkan release on the host, bound to loopback (or the WSL host
   address), reachable from the guest; no Nix packaging for the server, only the client config.
-- Wrapper/app `toolgrid.llm` documenting the endpoint; `services.ollama` module text for
+- Wrapper/app `sporvaerk.llm` documenting the endpoint; `services.ollama` module text for
   phoenix if Route A works.
 - Wire `TOOL_LABEL_PROVIDER=ollama` into the Tracefinity launcher once the endpoint answers.
 
@@ -228,16 +228,16 @@ Two independent closing pieces.
 
 **M7a — scan handoff.** Folder contract (`scans/<name>/photos/` in, `scans/<name>/mesh/` out),
 a Windows-side `.cmd` using `RealityScan.exe -headless` with `-exportModel` params, and a
-`toolgrid mesh-check` command (trimesh: watertight?, bounding box in mm, triangle count) run
+`sporvaerk mesh-check` command (trimesh: watertight?, bounding box in mm, triangle count) run
 in the guest on the exported mesh. Acceptance: one real scan exported and `mesh-check` prints
 its measurements; a scale bar or typed distance is recorded in the folder's `meta.json`.
 **Research inputs:** `docs/research/realityscan.md` §4–6.
 
-**M7b — phoenix.** `inputs.toolgrid.url = "github:<owner>/toolgrid?ref=main"` in phoenix;
-a NixOS module in `toolgrid` (`nixosModules.tracefinity`) with `StateDirectory=tracefinity`,
+**M7b — phoenix.** `inputs.sporvaerk.url = "github:washedupdeveloper/sporvaerk?ref=main"` in phoenix;
+a NixOS module in `sporvaerk` (`nixosModules.tracefinity`) with `StateDirectory=tracefinity`,
 model seeding, `After=network.target`, readiness on `/health`; installed through phoenix's
 existing module axis (read phoenix `AGENTS.md` first). Acceptance: `nixos-rebuild build` on
-`workstation` shows the unit; after switch `systemctl is-active toolgrid-tracefinity` is
+`workstation` shows the unit; after switch `systemctl is-active sporvaerk-tracefinity` is
 `active` and `curl http://127.0.0.1:3000/api/auth/status` answers.
 
 **Size:** S + M. **Depends:** M1 (M7b), hardware (M7a).

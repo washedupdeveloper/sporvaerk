@@ -13,7 +13,7 @@ graph LR
     Slicer["Slicer"]
   end
 
-  subgraph WSL["WSL2 NixOS guest (toolgrid flake)"]
+  subgraph WSL["WSL2 NixOS guest (sporvaerk flake)"]
     TF["Tracefinity 0.12.0<br/>nginx :3000 / uvicorn :8000 / Next :3001<br/>CPU ONNX: isnet, birefnet-lite"]
     O2F["outline2foam (M2)<br/>shapely + ezdxf"]
     O2B["outline2bin (M3, optional)<br/>openscad-unstable"]

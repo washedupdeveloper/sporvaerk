@@ -7,10 +7,10 @@ SVG Tracefinity exports from its tool library (`GET /api/files/tools/<id>/tool.s
 ## Run it
 
 ```bash
-mkdir -p ~/toolgrid-data/drawers/top
+mkdir -p ~/sporvaerk-data/drawers/top
 nix run .#outline2foam -- \
   --drawer 500x400 --foam 30 --clearance 0.4 --web 5 \
-  --out ~/toolgrid-data/drawers/top \
+  --out ~/sporvaerk-data/drawers/top \
   tool-1.svg tool-2.svg tool-3.svg
 ```
 

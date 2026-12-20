@@ -105,7 +105,7 @@ def test_layout_for_a_500x400x60_drawer(tmp_path: Path, storage: Path) -> None:
     doc = json.loads(out.read_text())
 
     # drawer / schema
-    assert doc["schema"] == "toolgrid-layout/1"
+    assert doc["schema"] == "sporvaerk-layout/1"
     assert doc["units"] == "mm"
     assert doc["drawer"] == {"width": 500.0, "height": 400.0, "depth": 60.0}
     assert doc["gridfinity"] == {

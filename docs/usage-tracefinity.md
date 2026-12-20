@@ -1,4 +1,4 @@
-# Running Tracefinity with toolgrid
+# Running Tracefinity with sporvaerk
 
 Tracefinity turns a top-down photo of tools on calibration paper into traced outlines, a tool
 library, and Gridfinity bins. This flake builds it from source at tag `0.12.0` and runs it on
@@ -7,12 +7,12 @@ loopback from the WSL2 NixOS guest.
 ## Start it
 
 ```bash
-nix run .#tracefinity -- --data-dir ~/toolgrid-data --port 3000
+nix run .#tracefinity -- --data-dir ~/sporvaerk-data --port 3000
 ```
 
 The launcher prints `serving http://127.0.0.1:3000` when nginx is listening. Open that URL from
 Windows (WSL2 forwards loopback): the first visit offers first-run setup to create the admin
-account. State goes to `--data-dir` (default `${XDG_DATA_HOME:-~/.local/share}/toolgrid`):
+account. State goes to `--data-dir` (default `${XDG_DATA_HOME:-~/.local/share}/sporvaerk`):
 
 ```
 storage/   tool library, sessions, accounts, exports (JSON; no database)

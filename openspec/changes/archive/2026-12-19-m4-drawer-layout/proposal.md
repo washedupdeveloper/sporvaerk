@@ -16,7 +16,7 @@ the M2 sheet.
 - `src/layout/`: `storage.py` reads the Tracefinity library (`<data>/storage/<user>/tools.json`,
   points already mm); `planner.py` shelf-packs bins on 42 mm cells from the top-left, cuts the
   foam panel (`H − rows·42`) below them, plans its pockets with `outline2foam`, and validates
-  the `toolgrid-layout/1` document; `__main__.py` is the CLI.
+  the `sporvaerk-layout/1` document; `__main__.py` is the CLI.
 - `nix/src.nix` shares the `src/` store copy between the `outline2foam` and `layout` launchers.
 - `tests/test_layout.py` (12 scenarios) + `checks.unit-layout`; `docs/usage-layout.md`
   documents the CLI, the layout rules and the JSON schema.

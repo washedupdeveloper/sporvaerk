@@ -67,7 +67,7 @@ because a traced outline is only as good as its scale and a cut foam panel is ir
 
 | What | Where |
 | --- | --- |
-| Tracefinity state (tool library, photos, exports) | `--data-dir` (default `${XDG_DATA_HOME:-~/.local/share}/toolgrid`) |
+| Tracefinity state (tool library, photos, exports) | `--data-dir` (default `${XDG_DATA_HOME:-~/.local/share}/sporvaerk`) |
 | Shared folder between Windows and the guest | `~/tools-data` (WSL) = `\\wsl.localhost\NixOS\home\nixolotl\tools-data` (Windows) |
 | Drawer layouts and cut sheets | `$DATA/drawers/<drawer-name>/` |
 | Scan photo sets and meshes | `$DATA/scans/<name>/photos`, `$DATA/scans/<name>/mesh` |

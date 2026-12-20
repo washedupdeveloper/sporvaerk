@@ -1,6 +1,6 @@
 # Tasks — pin-toolchain-and-devshell
 
-- [x] 1.1 `packages.toolgrid-dev-python`: python3.13 env with ezdxf, shapely, svgpathtools, trimesh, numpy, pillow, pytest; `checks.dev-python-imports` imports them.
+- [x] 1.1 `packages.sporvaerk-dev-python`: python3.13 env with ezdxf, shapely, svgpathtools, trimesh, numpy, pillow, pytest; `checks.dev-python-imports` imports them.
   prove: `nix build --no-link -L .#checks.x86_64-linux.dev-python-imports`.
 - [x] 1.2 `devShells.default` carries the dev python, openscad-unstable, openspec, statix, deadnix, jq, git.
   prove: `nix develop -c python -c 'import ezdxf, shapely, svgpathtools, trimesh'` and `nix develop -c openscad --version`.

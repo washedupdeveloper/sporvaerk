@@ -4,9 +4,9 @@
   prove: `nix run .#openspec -- validate m4-drawer-layout --strict`.
 - [x] 1.2 `src/layout/storage.py`: read a Tracefinity `tools.json` from a data dir, storage dir, user dir or file; refuse several user libraries by name.
   prove: `pytest -k tools_path or several_user`.
-- [x] 1.3 `src/layout/planner.py`: bin band shelf packing on 42 mm cells, foam panel below, `outline2foam` plan call, `toolgrid-layout/1` document and `validate()`.
+- [x] 1.3 `src/layout/planner.py`: bin band shelf packing on 42 mm cells, foam panel below, `outline2foam` plan call, `sporvaerk-layout/1` document and `validate()`.
   prove: `nix build --no-link -L .#checks.x86_64-linux.unit-layout`.
-- [x] 1.4 CLI + flake wiring: `packages.layout`, `apps.layout`, shared `toolgrid-py-src`, `--sheet-out`, `--check`.
+- [x] 1.4 CLI + flake wiring: `packages.layout`, `apps.layout`, shared `sporvaerk-py-src`, `--sheet-out`, `--check`.
   prove: `nix run .#layout -- --help` and `nix run .#layout -- --check <layout.json>`.
 - [x] 1.5 Docs `docs/usage-layout.md` (CLI, placement rules, JSON schema table, out of scope); change archived.
   prove: `nix flake check --keep-going`.

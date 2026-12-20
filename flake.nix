@@ -1,5 +1,5 @@
 {
-  description = "toolgrid — tool storage for a real tool collection";
+  description = "sporvaerk — tool storage for a real tool collection";
 
   inputs = {
     # The nixpkgs-unstable channel archive: the same pin the phoenix workstation uses,

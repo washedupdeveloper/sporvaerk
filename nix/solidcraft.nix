@@ -85,7 +85,7 @@ in
     solidcraft-mcp =
       pkgs.runCommand "solidcraft-mcp"
         {
-          nativeBuildInputs = [ config.packages.toolgrid-dev-python ];
+          nativeBuildInputs = [ config.packages.sporvaerk-dev-python ];
         }
         ''
           export HOME=$TMPDIR
@@ -103,7 +103,7 @@ in
       pkgs.runCommand "unit-solidcraft-shadowbox"
         {
           nativeBuildInputs = [
-            config.packages.toolgrid-dev-python
+            config.packages.sporvaerk-dev-python
             solidcraft-cli
           ];
           SOLIDCRAFT_CLI = "${solidcraft-cli}/bin/solidcraft-cli";
@@ -123,7 +123,7 @@ in
     unit-auth-proxy =
       pkgs.runCommand "unit-auth-proxy"
         {
-          nativeBuildInputs = [ config.packages.toolgrid-dev-python ];
+          nativeBuildInputs = [ config.packages.sporvaerk-dev-python ];
         }
         ''
           cp -r ${root}/scripts scripts

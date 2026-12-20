@@ -7,11 +7,11 @@
 # `outline2foam` — traced outline SVGs to a 1:1 foam cut sheet. Pure function of its arguments:
 # no network, no state; the dependencies are the dev python env from the flake's pin.
 let
-  src = config.packages.toolgrid-py-src;
+  src = config.packages.sporvaerk-py-src;
 
   outline2foam = pkgs.writeShellApplication {
     name = "outline2foam";
-    runtimeInputs = [ config.packages.toolgrid-dev-python ];
+    runtimeInputs = [ config.packages.sporvaerk-dev-python ];
     text = ''
       export PYTHONPATH="${src}''${PYTHONPATH:+:$PYTHONPATH}"
       exec python -m outline2foam "$@"
@@ -30,7 +30,7 @@ in
   checks.unit-outline2foam =
     pkgs.runCommand "unit-outline2foam"
       {
-        nativeBuildInputs = [ config.packages.toolgrid-dev-python ];
+        nativeBuildInputs = [ config.packages.sporvaerk-dev-python ];
       }
       ''
         cp -r ${root}/src src

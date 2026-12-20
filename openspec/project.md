@@ -1,4 +1,4 @@
-# toolgrid — project decisions
+# sporvaerk — project decisions
 
 Standing decisions any session needs without knowing a change name. The evidence for each
 lives in `DECISIONS.md` and the change that made it; the plan is `MILESTONES.md`.
@@ -7,7 +7,7 @@ lives in `DECISIONS.md` and the change that made it; the plan is `MILESTONES.md`
 
 Packaging and glue for a hobbyist tool-storage pipeline: phone photo -> traced outline
 (Tracefinity) -> Gridfinity bin (STL/3MF) and shadowfoam cut sheet (1:1 SVG/DXF), with
-SolidCraft for CAD. It is a flake of its own under `~/projects/toolgrid`; phoenix consumes
+SolidCraft for CAD. It is a flake of its own under `~/projects/sporvaerk`; phoenix consumes
 it later as a pinned input.
 
 ## Standing rules

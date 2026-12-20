@@ -2,7 +2,7 @@
 let
   # A writable copy of the tracked tree. `root` is lexical `./.` in flake.nix, so it is the
   # flake's own source; interpolating it is a plain store-path reference.
-  src = pkgs.runCommandLocal "toolgrid-src" { } ''
+  src = pkgs.runCommandLocal "sporvaerk-src" { } ''
     mkdir -p $out
     cp -r ${root}/. $out/
     chmod -R u+w $out

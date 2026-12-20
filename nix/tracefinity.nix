@@ -273,7 +273,7 @@ in
         ''
           export HOME=$TMPDIR
           # lets the e2e compare the bin Tracefinity auto-sizes with layout's bin_cells prediction
-          export PYTHONPATH="${config.packages.toolgrid-py-src}"
+          export PYTHONPATH="${config.packages.sporvaerk-py-src}"
           bash ${./../tests/e2e.sh} ${launcher}/bin/tracefinity ${pythonEnv}/bin/python ${./../tests/e2e-tracefinity.py} ${fixture} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';
