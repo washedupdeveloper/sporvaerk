@@ -104,8 +104,29 @@ Other modes: `--connect 127.0.0.1:27878` bridges to a running desktop app's cont
 (off by default); `--http 127.0.0.1:PORT` serves Streamable HTTP with a mandatory bearer token
 (loopback only).
 
+## Assistant model (chosen: `deepseek-v4.1-flash-1017` on Surplus)
+
+Two models, two jobs (owner's decision, `DECISIONS.md` O8):
+
+| Role | Model | Where it is configured |
+| --- | --- | --- |
+| Orchestrator (instructions, review, tool calls into `solidcraft-cli mcp`) | `deepseek-v4.1-flash-1214` | Hermes (this session already runs it) |
+| SolidCraft assistant (builds and edits the design) | `deepseek-v4.1-flash-1017` | Surplus OpenAI-compatible endpoint `https://api.surplusintelligence.ai/v1`, key in the OS keychain; SolidCraft Preferences › Assistant › OpenAI-compatible endpoint, model id `deepseek-v4.1-flash-1017` |
+
+Why 1017: SolidCraft's own CAD bench (#4851) scores it 11/11 v1 and **12/12 v2** on both
+0.58.0 and 0.60.1 — the only clean sweep besides `qwen4-max` (8× the cost). Surplus book
+(2026-12-20): list $0.15 / $0.70, 7-day realised **$0.0345 / $0.161** per M (77% off), best
+live $0.0075 / $0.035, 7.1M requests/24h. Smoke-tested with the configured key: `200`, and a
+tool probe returned a native `tool_call` (`finish_reason: tool_calls`) — SolidCraft requires
+native tool calling. Sampling from the model card: `temperature 1.0`, `top_p 0.95`,
+`top_k 64`; keep reasoning effort at `high`/`xhigh` for modelling tasks and raise
+`max_tokens` — a small cap is spent on reasoning first (`finish: length`, empty content).
+
 ## Notes
 
+- `bench-assistant` needs the running desktop app's control channel
+  (`--connect 127.0.0.1:PORT`), a `--base-url` and a `--model`; it was not run for this
+  decision (O8 was settled on #4851's recorded runs).
 - `--param NAME=EXPR` on a script replays every step with the new value, so a pick written as
   plain coordinates (e.g. a fillet edge pick) no longer lies on its edge and the step fails;
   use the `--param` values to keep picks plain numbers or edit the script.

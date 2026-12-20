@@ -167,11 +167,14 @@ benchmark table is in `design.md` with a chosen model row.
 **Size:** L (first Rust build is long). **Depends:** M0; the benchmark row is independent of
 M1–M4.
 
-**Status (part 1 done):** `packages.solidcraft-cli` / `apps.solidcraft-cli` are the pinned
+**Status (done):** `packages.solidcraft-cli` / `apps.solidcraft-cli` are the pinned
 v0.68.0 release CLI tarball (source build OOMs this host — see `DECISIONS.md`),
 `checks.solidcraft-mcp` proves the stdio MCP handshake and ten-tool list, and
 `checks.unit-solidcraft-shadowbox` proves the parametric shadowbox export
-(`examples/shadowbox.json`). Still open: the `bench-assistant` model comparison (O8).
+(`examples/shadowbox.json`). The assistant model is chosen without another bench run: the
+orchestrator stays `deepseek-v4.1-flash-1214` and the SolidCraft assistant is
+`deepseek-v4.1-flash-1017` (12/12 on SolidCraft's v2 bench, native tool calls, $0.0345 /
+$0.161 realised per M) — see O8 in `DECISIONS.md` and `docs/usage-solidcraft.md`.
 
 ## M6 — Local LLM on the RX 9070 XT (decide host, then wire)
 
