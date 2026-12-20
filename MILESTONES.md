@@ -233,6 +233,9 @@ in the guest on the exported mesh. Acceptance: one real scan exported and `mesh-
 its measurements; a scale bar or typed distance is recorded in the folder's `meta.json`.
 **Research inputs:** `docs/research/realityscan.md` §4–6.
 
+**Parked (owner, 2026-12-20):** RealityScan work is paused while the Tracefinity +
+SolidCraft combination is built; task 1.6 (one real scan) stays blocked (D17).
+
 **Status (M7a, software done 2026-12-20; acceptance blocked on photos):**
 `packages.mesh-check` / `apps.mesh-check` (`checks.unit-meshcheck`),
 `scripts/realityscan-export.cmd` + `scripts/realityscan-export.obj.xml`
