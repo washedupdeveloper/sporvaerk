@@ -52,6 +52,7 @@
           ./nix/outline2foam.nix
           ./nix/layout.nix
           ./nix/solidcraft.nix
+          ./nix/llm.nix
           ./nix/checks.nix
         ];
       };

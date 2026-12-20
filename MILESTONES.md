@@ -207,6 +207,14 @@ as a decision and close.
 
 **Size:** M–L (spike). **Depends:** M1 (client), M5 (SolidCraft consumer).
 
+**Status (done, Route B):** guest has no `/dev/kfd`, no Vulkan driver (`vulkaninfo` "Found
+no drivers!"), `librocdxg` not in nixpkgs → Route A blocked. Windows host llama.cpp Vulkan
+(b13547) sees the RX 9070 XT: `llama-bench` Qwen3-VL-4B Q4_K_M Vulkan pp512 7438.50 ± 146.34,
+tg128 194.26 ± 0.29 t/s vs CPU 426.69 ± 5.34 / 23.69 ± 0.07 (17.4× / 8.2×). `curl
+/v1/models` from WSL 200; Tracefinity naming (openrouter provider → llama-server) saved
+`t-shaped tool` for the fixture photo; `packages.llm-check` + `docs/usage-llm.md` added.
+SolidCraft assistant stays hosted (O8) until a local model passes `bench-assistant`.
+
 ## M7 — RealityScan handoff (Windows) and phoenix integration
 
 Two independent closing pieces.
