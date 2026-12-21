@@ -15,4 +15,5 @@
 | --- | --- | --- |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 22 files / 172 tests passed (`BinEditor cutout limits` 4 tests: wall stop 28.6, gap stop 73, own tool free at (30, 40), tool drag stopped by its cutout at outline 8.6 / cutout 28.6) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks); `openspec validate --all --strict` 10 passed |
-| Live | deploy | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> ac3e0a7, `sudo nixos-rebuild switch --flake .#workstation` (commit f5a72ad) | service active; `/health` 200 |
+| Live bundle | bin-editor chunk replaced: M29 `37eh6j5te5p6w.js` (64,697 B) -> `2v0c2ynckbc9h.js` (65,179 B), served HTTP 200 and byte-identical to the store (sha256 bf806b5b44fb24b7) | carries the cutout clamp (`clampBodyTranslation` + `cutoutFootprint`) |
