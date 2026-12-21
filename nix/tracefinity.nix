@@ -48,6 +48,7 @@ let
       ./../patches/tracefinity-bin-independent-cutouts.patch
       ./../patches/tracefinity-cutout-limits.patch
       ./../patches/tracefinity-bin-cutout-handles.patch
+      ./../patches/tracefinity-finger-channels.patch
     ];
   };
 
@@ -327,7 +328,7 @@ in
           chmod -R u+w backend
           export HOME=$TMPDIR
           export PYTHONPATH=$TMPDIR/backend
-          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} | tee $out
+          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} ${./../tests/test_tracefinity_channels.py} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';
 
@@ -384,6 +385,7 @@ in
           src/components/BinEditor.test.tsx \
           src/components/BinEditor.holeDrag.test.tsx \
           src/components/BinEditor.cutoutHandles.test.tsx \
+          src/components/BinEditor.channels.test.tsx \
           src/components/BinEditorToolbar.depth.test.tsx \
           src/components/BinConfigurator.test.ts \
           src/components/BinConfigurator.depth.test.tsx \

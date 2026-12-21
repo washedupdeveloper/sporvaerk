@@ -1,0 +1,772 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index 10e4264..49481fe 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -2260,6 +2260,8 @@ async def update_bin(request: Request, bin_id: str, req: BinUpdateRequest, user_
+         bin_data.placed_tools = req.placed_tools
+     if req.text_labels is not None:
+         bin_data.text_labels = req.text_labels
++    if req.channels is not None:
++        bin_data.channels = req.channels
+     user_bins.set(bin_id, bin_data)
+     if old_project_id != bin_data.project_id:
+         remove_bin_from_project(project_store, old_project_id, bin_id)
+@@ -2457,6 +2459,7 @@ def _generate_bin_stl(bin_id: str, user_id: str, user_tools: ToolStore, user_bin
+         "bin_config": bc.model_dump(),
+         "placed_tools": [pt.model_dump() for pt in bin_data.placed_tools],
+         "text_labels": [tl.model_dump() for tl in bin_data.text_labels],
++        "channels": [c.model_dump() for c in (bin_data.channels or [])],
+         "smoothed_flags": smoothed_flags,
+     }
+     input_hash = hashlib.md5(json.dumps(input_data, sort_keys=True, default=str).encode()).hexdigest()
+@@ -2501,6 +2504,7 @@ def _generate_bin_stl(bin_id: str, user_id: str, user_tools: ToolStore, user_bin
+         partial_bins_connect=bc.partial_bins_connect,
+         partial_bins_retain_wall=bc.partial_bins_retain_wall,
+         text_labels=bc.text_labels + bin_data.text_labels,
++        channels=list(bin_data.channels or []),
+         bed_size=bc.bed_size,
+         half_grid_base=bc.half_grid_base,
+     )
+diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
+index 758b692..8b3203b 100644
+--- a/backend/app/models/schemas.py
++++ b/backend/app/models/schemas.py
+@@ -263,6 +263,7 @@ class BinDefaults(BinParams):
+ class GenerateRequest(BinDefaults):
+     polygons: list[Polygon] | None = None  # optional: use these instead of session polygons
+     text_labels: list[TextLabel] = []
++    channels: list[FingerHole] = []  # mm, bin-space: finger slots cut across the bin
+ 
+ 
+ class GenerateResponse(BaseModel):
+@@ -752,6 +753,7 @@ class BinModel(BaseModel):
+     bin_config: BinConfig = BinConfig()
+     placed_tools: list[PlacedTool] = []
+     text_labels: list[TextLabel] = []
++    channels: list[FingerHole] = []  # mm, bin-space: slots that span several tools
+     stl_path: str | None = None
+     created_at: str | None = None
+ 
+@@ -786,6 +788,7 @@ class BinUpdateRequest(BaseModel):
+     bin_config: BinConfig | None = None
+     placed_tools: list[PlacedTool] | None = None
+     text_labels: list[TextLabel] | None = None
++    channels: list[FingerHole] | None = None
+ 
+ 
+ class CreateBinRequest(BaseModel):
+diff --git a/backend/app/services/stl_generator_manifold.py b/backend/app/services/stl_generator_manifold.py
+index 994f20e..26a3e5f 100644
+--- a/backend/app/services/stl_generator_manifold.py
++++ b/backend/app/services/stl_generator_manifold.py
+@@ -10,7 +10,7 @@ import time
+ import numpy as np
+ 
+ from app.models.schemas import GenerateRequest
+-from app.services.polygon_scaler import ScaledPolygon
++from app.services.polygon_scaler import ScaledFingerHole, ScaledPolygon
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -1118,6 +1118,27 @@ def _make_finger_holes(
+     return mf.Manifold.batch_boolean(cutters, mf.OpType.Add)
+ 
+ 
++def _make_finger_channels(
++    config: GenerateRequest,
++    wall_top_z: float,
++    max_depth: float,
++    offset_x: float,
++    offset_y: float,
++):
++    """Batch union of the bin-level finger channels.
++
++    A channel is stored like a finger hole but on the bin (bin-space mm, no owning tool),
++    so it is cut with the very same cutters at the global cutout depth unless it carries a
++    depth_override. Returns None when the bin has no channels.
++    """
++    channels = getattr(config, "channels", None) or []
++    if not channels:
++        return None
++    fholes = [ScaledFingerHole.from_finger_hole(c) for c in channels]
++    carrier = ScaledPolygon("channels", [], "channels", fholes, [], depth_override=None)
++    return _make_finger_holes([carrier], config, wall_top_z, max_depth, offset_x, offset_y)
++
++
+ def _make_finger_hole_chamfers(
+     polygons: list[ScaledPolygon],
+     config,
+@@ -1497,6 +1518,14 @@ class ManifoldSTLGenerator:
+                 cutters.append(fholes)
+             logger.info("finger holes: %.2fs", time.monotonic() - t1)
+ 
++            channels = getattr(config, "channels", None) or []
++            if channels:
++                t1 = time.monotonic()
++                channel_cutters = _make_finger_channels(config, wall_top_z, max_depth, offset_x, offset_y)
++                if channel_cutters:
++                    cutters.append(channel_cutters)
++                logger.info("finger channels (%d): %.2fs", len(channels), time.monotonic() - t1)
++
+             chamfer_size = getattr(config, 'cutout_chamfer', 0.0)
+             if chamfer_size > 0:
+                 t1 = time.monotonic()
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 719e988..2038f39 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -10,7 +10,7 @@ import { getBin, updateBin, generateBinStl, nestBin, optimiseBin, getBinStlUrl,
+ import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefaultBinConfig, saveDefaultBinConfig } from '@/lib/binDefaults'
+ import { binExportLabels } from '@/lib/binExports'
+ import { downloadExport } from '@/lib/download'
+-import type { BinConfig, BinData, PlacedTool, TextLabel } from '@/types'
++import type { BinConfig, BinData, FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert, Undo2, Redo2 } from 'lucide-react'
+ import { Breadcrumb } from '@/components/Breadcrumb'
+ import { PlacedToolsCard } from '@/components/PlacedToolsCard'
+@@ -54,7 +54,8 @@ export default function BinPage() {
+   const [binData, setBinData] = useState<BinData | null>(null)
+   const [placedTools, setPlacedTools] = useState<PlacedTool[]>([])
+   const [textLabels, setTextLabels] = useState<TextLabel[]>([])
+-  type BinHistoryState = { placedTools: PlacedTool[]; textLabels: TextLabel[]; config: BinConfig }
++  const [channels, setChannels] = useState<FingerHole[]>([])
++  type BinHistoryState = { placedTools: PlacedTool[]; textLabels: TextLabel[]; channels: FingerHole[]; config: BinConfig }
+   const binHistory = useBinHistory<BinHistoryState>()
+   const historyBaseRef = useRef<BinHistoryState | null>(null)
+   const [config, setConfig] = useState<BinConfig>(() => getDefaultBinConfig())
+@@ -157,9 +158,10 @@ export default function BinPage() {
+         const loadedConfig = buildBinConfig(data.bin_config)
+         setPlacedTools(data.placed_tools)
+         setTextLabels(data.text_labels)
++        setChannels(data.channels ?? [])
+         setName(data.name || '')
+         setConfig(loadedConfig)
+-        binHistory.reset({ placedTools: data.placed_tools, textLabels: data.text_labels, config: loadedConfig })
++        binHistory.reset({ placedTools: data.placed_tools, textLabels: data.text_labels, channels: data.channels ?? [], config: loadedConfig })
+         setSmoothedToolIds(new Set(tools.filter(t => t.smoothed).map(t => t.id)))
+         setSmoothLevels(new Map(tools.map(t => [t.id, t.smooth_level])))
+       } catch {
+@@ -181,9 +183,10 @@ export default function BinPage() {
+         bin_config: config,
+         placed_tools: placedTools,
+         text_labels: textLabels,
++        channels,
+       })
+     },
+-    [binData, binId, name, autoSize, config, placedTools, textLabels],
++    [binData, binId, name, autoSize, config, placedTools, textLabels, channels],
+     150,
+     { skipInitial: true }
+   )
+@@ -291,7 +294,7 @@ export default function BinPage() {
+   }, [binData, placedTools, config, textLabels, smoothedToolIds, smoothLevels, doGenerate])
+ 
+   // every state that the bin history tracks, for the commit calls below
+-  const historyBase: BinHistoryState = { placedTools, textLabels, config }
++  const historyBase: BinHistoryState = { placedTools, textLabels, channels, config }
+   historyBaseRef.current = historyBase
+ 
+   const handlePlacedToolsChange = useCallback((updated: PlacedTool[]) => {
+@@ -299,6 +302,11 @@ export default function BinPage() {
+     binHistory.commit({ ...(historyBaseRef.current as BinHistoryState), placedTools: updated })
+   }, [])  // history callbacks are stable (useBinHistory)
+ 
++  const handleChannelsChange = useCallback((next: FingerHole[]) => {
++    setChannels(next)
++    binHistory.commit({ ...(historyBaseRef.current as BinHistoryState), channels: next })
++  }, [])  // history callbacks are stable (useBinHistory)
++
+   const handleTextLabelsChange = useCallback((labels: TextLabel[]) => {
+     setTextLabels(labels)
+     binHistory.commit({ ...(historyBaseRef.current as BinHistoryState), textLabels: labels })
+@@ -313,6 +321,7 @@ export default function BinPage() {
+   const applyHistory = useCallback((s: BinHistoryState) => {
+     setPlacedTools(s.placedTools)
+     setTextLabels(s.textLabels)
++    setChannels(s.channels)
+     setConfig(s.config)
+   }, [])
+ 
+@@ -392,7 +401,8 @@ export default function BinPage() {
+       setConfig(nextConfig)
+       setTextLabels(updated.text_labels)
+       setAutoSize(updated.auto_size)
+-      binHistory.commit({ placedTools: updated.placed_tools, textLabels: updated.text_labels, config: nextConfig })
++      setChannels(updated.channels ?? [])
++      binHistory.commit({ placedTools: updated.placed_tools, textLabels: updated.text_labels, channels: updated.channels ?? [], config: nextConfig })
+     } catch (err) {
+       setError(err instanceof Error ? err.message : 'nest failed')
+     } finally {
+@@ -414,7 +424,8 @@ export default function BinPage() {
+       setConfig(nextConfig)
+       setTextLabels(updated.text_labels)
+       setAutoSize(updated.auto_size)
+-      binHistory.commit({ placedTools: updated.placed_tools, textLabels: updated.text_labels, config: nextConfig })
++      setChannels(updated.channels ?? [])
++      binHistory.commit({ placedTools: updated.placed_tools, textLabels: updated.text_labels, channels: updated.channels ?? [], config: nextConfig })
+     } catch (err) {
+       setError(err instanceof Error ? err.message : 'optimise failed')
+     } finally {
+@@ -756,6 +767,8 @@ export default function BinPage() {
+               <BinEditor
+                 placedTools={placedTools}
+                 onPlacedToolsChange={handlePlacedToolsChange}
++                channels={channels}
++                onChannelsChange={handleChannelsChange}
+                 textLabels={textLabels}
+                 onTextLabelsChange={handleTextLabelsChange}
+                 gridX={config.grid_x}
+diff --git a/frontend/src/components/BinEditor.channels.test.tsx b/frontend/src/components/BinEditor.channels.test.tsx
+new file mode 100644
+index 0000000..31f3d7c
+--- /dev/null
++++ b/frontend/src/components/BinEditor.channels.test.tsx
+@@ -0,0 +1,97 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { FingerHole, PlacedTool } from '@/types'
++
++const baseProps = {
++  placedTools: [] as PlacedTool[],
++  onPlacedToolsChange: () => {},
++  textLabels: [],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++
++const tool: PlacedTool = {
++  id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
++  points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 50 }, { x: 10, y: 50 }],
++  interior_rings: [], finger_holes: [],
++}
++
++const channel = (x: number, y: number): FingerHole =>
++  ({ id: 'c1', x, y, radius: 13, width: 60, height: 26, rotation: 0, shape: 'stadium' })
++
++describe('BinEditor finger channels', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup(channels: FingerHole[]) {
++    const onPlacedToolsChange = vi.fn()
++    const onChannelsChange = vi.fn()
++    const { container } = render(
++      <BinEditor {...baseProps} placedTools={[tool]} channels={channels}
++        onPlacedToolsChange={onPlacedToolsChange} onChannelsChange={onChannelsChange}
++        paddingFit={fit} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    const shapes = () => Array.from(container.querySelectorAll('svg rect[fill="rgb(51, 65, 85)"]'))
++    return { container, onPlacedToolsChange, onChannelsChange, at, shapes }
++  }
++
++  it('draws the channel and drags it alone, clamped by the bin limits', () => {
++    // x 55..115, y 27..53: 5 mm clear of the tool (ends at x = 50) and inside the wall margin
++    const { onPlacedToolsChange, onChannelsChange, at, shapes } = setup([channel(85, 40)])
++    expect(shapes()).toHaveLength(1)
++    // drag 35 mm right: the wall margin (6.6 mm) stops the 30 mm half-length at x = 126 - 6.6 - 30
++    fireEvent.mouseDown(shapes()[0], at(85, 40))
++    fireEvent.mouseMove(window, at(120, 40))
++    fireEvent.mouseUp(window)
++    const next = onChannelsChange.mock.calls.at(-1)![0] as FingerHole[]
++    expect(next).toHaveLength(1)
++    expect(next[0].x).toBeCloseTo(89.4, 0)
++    expect(next[0].x).toBeLessThanOrEqual(126 - 6.6 - 30 + 1e-6)
++    expect(next[0].y).toBeCloseTo(40, 1)
++    expect(onPlacedToolsChange).not.toHaveBeenCalled()
++  })
++
++  it('adds a 60 x 26 channel at the bin centre and selects it', () => {
++    const { onChannelsChange } = setup([])
++    fireEvent.click(screen.getByRole('button', { name: /Channel/ }))
++    const next = onChannelsChange.mock.calls.at(-1)![0] as FingerHole[]
++    expect(next).toHaveLength(1)
++    expect(next[0]).toMatchObject({ x: 63, y: 42, width: 60, height: 26, rotation: 0, shape: 'stadium' })
++  })
++
++  it('removes only the channel — the tool stays', () => {
++    const { onPlacedToolsChange, onChannelsChange, at, shapes } = setup([channel(85, 40)])
++    fireEvent.mouseDown(shapes()[0], at(85, 40))
++    fireEvent.mouseUp(window)
++    fireEvent.click(screen.getByLabelText('Remove cutout'))
++    expect(onChannelsChange.mock.calls.at(-1)![0]).toEqual([])
++    expect(onPlacedToolsChange).not.toHaveBeenCalled()
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 0fc387b..c126aed 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -6,13 +6,15 @@ import { snapToGrid as snapToGridUtil } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE, SNAP_GRID } from '@/lib/constants'
+ import { normaliseDegrees, snapQuarterTurn, snapRotationDegrees } from '@/lib/rotation'
+ import { bodyPlacementIsValid, clampBodyTranslation, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
+-import { cutoutFootprint, isRectangularCutout, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
++import { CHANNELS_ID, CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, cutoutFootprint, isRectangularCutout, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+ 
+ interface Props {
+   placedTools: PlacedTool[]
+   onPlacedToolsChange: (tools: PlacedTool[]) => void
++  channels?: FingerHole[]
++  onChannelsChange?: (channels: FingerHole[]) => void
+   textLabels: TextLabel[]
+   onTextLabelsChange: (labels: TextLabel[]) => void
+   gridX: number
+@@ -53,6 +55,8 @@ type DragState =
+ export function BinEditor({
+   placedTools,
+   onPlacedToolsChange,
++  channels = [],
++  onChannelsChange,
+   textLabels,
+   onTextLabelsChange,
+   gridX,
+@@ -88,12 +92,16 @@ export function BinEditor({
+ 
+   const toolsRef = useRef(placedTools)
+   const onChangeRef = useRef(onPlacedToolsChange)
++  const channelsRef = useRef<FingerHole[]>(channels)
++  const onChannelsChangeRef = useRef(onChannelsChange)
+   const textLabelsRef = useRef(textLabels)
+   const onTextLabelsChangeRef = useRef(onTextLabelsChange)
+   useEffect(() => { toolsRef.current = placedTools }, [placedTools])
+   useEffect(() => { onChangeRef.current = onPlacedToolsChange }, [onPlacedToolsChange])
+   useEffect(() => { textLabelsRef.current = textLabels }, [textLabels])
+   useEffect(() => { onTextLabelsChangeRef.current = onTextLabelsChange }, [onTextLabelsChange])
++  useEffect(() => { channelsRef.current = channels }, [channels])
++  useEffect(() => { onChannelsChangeRef.current = onChannelsChange }, [onChannelsChange])
+ 
+   useEffect(() => { onDraggingChange?.(dragging !== null) }, [dragging, onDraggingChange])
+ 
+@@ -298,6 +306,15 @@ export function BinEditor({
+       const pos = screenToMm(clientX, clientY)
+       const currentTools = toolsRef.current
+       const onChange = onChangeRef.current
++      const currentChannels = channelsRef.current
++      // a cutout's holder is its tool id, or CHANNELS_ID for the bin-level channels; the
++      // limits always compare against the tools' outlines (a channel belongs to no tool)
++      const holesFor = (toolId: string): FingerHole[] =>
++        toolId === CHANNELS_ID ? currentChannels : currentTools.find(t => t.id === toolId)?.finger_holes ?? []
++      const setHolesFor = (toolId: string, updater: (holes: FingerHole[]) => FingerHole[]) => {
++        if (toolId === CHANNELS_ID) { onChannelsChangeRef.current?.(updater(currentChannels)); return }
++        onChange(currentTools.map(t => t.id === toolId ? { ...t, finger_holes: updater(t.finger_holes) } : t))
++      }
+       const currentLabels = textLabelsRef.current
+       const onLabelsChange = onTextLabelsChangeRef.current
+ 
+@@ -399,8 +416,7 @@ export function BinEditor({
+         const dy = pos.y - dragging.startY
+         let newX = snapToGrid(dragging.origX + dx)
+         let newY = snapToGrid(dragging.origY + dy)
+-        const owner = currentTools.find(t => t.id === dragging.toolId)
+-        const hole = owner?.finger_holes.find(fh => fh.id === dragging.holeId)
++        const hole = holesFor(dragging.toolId).find(fh => fh.id === dragging.holeId)
+         if (paddingFit && hole) {
+           const footprint = cutoutFootprint({ ...hole, x: dragging.origX, y: dragging.origY })
+           const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
+@@ -413,20 +429,11 @@ export function BinEditor({
+             newY = dragging.origY + clamped.dy
+           }
+         }
+-        const updated = currentTools.map(tool => {
+-          if (tool.id !== dragging.toolId) return tool
+-          return {
+-            ...tool,
+-            finger_holes: tool.finger_holes.map(fh =>
+-              fh.id === dragging.holeId ? { ...fh, x: newX, y: newY } : fh
+-            ),
+-          }
+-        })
+-        onChange(updated)
++        setHolesFor(dragging.toolId, holes =>
++          holes.map(fh => (fh.id === dragging.holeId ? { ...fh, x: newX, y: newY } : fh)))
+       } else if (dragging.type === 'hole-resize') {
+-        const tool = currentTools.find(t => t.id === dragging.toolId)
+-        const hole = tool?.finger_holes.find(fh => fh.id === dragging.holeId)
+-        if (tool && hole) {
++        const hole = holesFor(dragging.toolId).find(fh => fh.id === dragging.holeId)
++        if (hole) {
+           const orig: FingerHole = {
+             ...hole, x: dragging.centerX, y: dragging.centerY,
+             radius: dragging.origRadius, width: dragging.origWidth, height: dragging.origHeight,
+@@ -464,14 +471,11 @@ export function BinEditor({
+               fitted = lerp(lo)
+             }
+           }
+-          onChange(currentTools.map(t => t.id === dragging.toolId
+-            ? { ...t, finger_holes: t.finger_holes.map(fh => fh.id === dragging.holeId ? fitted : fh) }
+-            : t))
++          setHolesFor(dragging.toolId, holes => holes.map(fh => (fh.id === dragging.holeId ? fitted : fh)))
+         }
+       } else if (dragging.type === 'hole-rotate') {
+-        const tool = currentTools.find(t => t.id === dragging.toolId)
+-        const hole = tool?.finger_holes.find(fh => fh.id === dragging.holeId)
+-        if (tool && hole) {
++        const hole = holesFor(dragging.toolId).find(fh => fh.id === dragging.holeId)
++        if (hole) {
+           const currentAngle = Math.atan2(pos.y - dragging.centerY, pos.x - dragging.centerX)
+           const deltaAngle = (currentAngle - dragging.startAngle) * (180 / Math.PI)
+           const rawRot = dragging.origRotation + deltaAngle
+@@ -486,9 +490,8 @@ export function BinEditor({
+               rotation = hole.rotation ?? dragging.origRotation
+             }
+           }
+-          onChange(currentTools.map(t => t.id === dragging.toolId
+-            ? { ...t, finger_holes: t.finger_holes.map(fh => fh.id === dragging.holeId ? { ...fh, rotation } : fh) }
+-            : t))
++          setHolesFor(dragging.toolId, holes =>
++            holes.map(fh => (fh.id === dragging.holeId ? { ...fh, rotation } : fh)))
+         }
+       } else if (dragging.type === 'label') {
+         const dx = pos.x - dragging.startX
+@@ -628,9 +631,11 @@ export function BinEditor({
+     : null
+ 
+   const selectedHole = selection?.type === 'hole'
+-    ? placedTools
+-        .find(t => t.id === selection.toolId)
+-        ?.finger_holes.find(fh => fh.id === selection.holeId)
++    ? (selection.toolId === CHANNELS_ID
++        ? channels.find(fh => fh.id === selection.holeId)
++        : placedTools
++            .find(t => t.id === selection.toolId)
++            ?.finger_holes.find(fh => fh.id === selection.holeId))
+     : null
+ 
+   const updateSelectedLabel = (updates: Partial<TextLabel>) => {
+@@ -647,27 +652,45 @@ export function BinEditor({
+     ))
+   }
+ 
+-  // remove only the selected cutout from its tool (the tool outline stays)
++  // remove only the selected cutout from its tool (or the channel from the bin)
+   const handleDeleteHole = () => {
+     if (selection?.type !== 'hole') return
+-    onPlacedToolsChange(placedTools.map(t =>
+-      t.id === selection.toolId
+-        ? { ...t, finger_holes: t.finger_holes.filter(fh => fh.id !== selection.holeId) }
+-        : t
+-    ))
++    if (selection.toolId === CHANNELS_ID) {
++      onChannelsChange?.(channels.filter(fh => fh.id !== selection.holeId))
++    } else {
++      onPlacedToolsChange(placedTools.map(t =>
++        t.id === selection.toolId
++          ? { ...t, finger_holes: t.finger_holes.filter(fh => fh.id !== selection.holeId) }
++          : t
++      ))
++    }
+     setSelection(null)
+   }
+ 
+   const setHoleDepthOverride = (toolId: string, holeId: string, depth: number | null) => {
+-    onPlacedToolsChange(placedTools.map(t => {
+-      if (t.id !== toolId) return t
+-      return {
+-        ...t,
+-        finger_holes: t.finger_holes.map(fh =>
+-          fh.id === holeId ? { ...fh, depth_override: depth } : fh
+-        ),
+-      }
+-    }))
++    const patch = (holes: FingerHole[]) =>
++      holes.map(fh => (fh.id === holeId ? { ...fh, depth_override: depth } : fh))
++    if (toolId === CHANNELS_ID) {
++      onChannelsChange?.(patch(channels))
++      return
++    }
++    onPlacedToolsChange(placedTools.map(t =>
++      t.id === toolId ? { ...t, finger_holes: patch(t.finger_holes) } : t
++    ))
++  }
++
++  // add a finger channel: a 60 x 26 mm pill slot at the bin's centre, cut through the pocket
++  // depth and spanning as many tools as it is dragged across
++  const handleAddChannel = () => {
++    if (!onChannelsChange) return
++    const id = `ch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
++    const channel: FingerHole = {
++      id, x: snapToGrid(binWidthMm / 2), y: snapToGrid(binHeightMm / 2),
++      radius: CHANNEL_THICKNESS_MM / 2, width: CHANNEL_LENGTH_MM, height: CHANNEL_THICKNESS_MM,
++      rotation: 0, shape: 'stadium',
++    }
++    onChannelsChange([...channels, channel])
++    setSelection({ type: 'hole', toolId: CHANNELS_ID, holeId: id })
+   }
+ 
+   // a cutout is its own body in the bin view: pressing it selects it and starts a drag that
+@@ -675,9 +698,9 @@ export function BinEditor({
+   const handleHoleMouseDown = (toolId: string, holeId: string, e: React.MouseEvent) => {
+     e.stopPropagation()
+     if (activeTool === 'text') return
+-    const tool = placedTools.find(t => t.id === toolId)
+-    const hole = tool?.finger_holes.find(fh => fh.id === holeId)
+-    if (!tool || !hole) return
++    const hole = (toolId === CHANNELS_ID ? channels : placedTools.find(t => t.id === toolId)?.finger_holes)
++      ?.find(fh => fh.id === holeId)
++    if (!hole) return
+     setSelection({ type: 'hole', toolId, holeId })
+     const pos = screenToMm(e.clientX, e.clientY)
+     setDragging({ type: 'hole', toolId, holeId, startX: pos.x, startY: pos.y, origX: hole.x, origY: hole.y })
+@@ -687,9 +710,9 @@ export function BinEditor({
+   const handleHoleResizeMouseDown = (toolId: string, holeId: string, cornerIndex?: number) => (e: React.MouseEvent) => {
+     e.stopPropagation()
+     if (activeTool === 'text') return
+-    const tool = placedTools.find(t => t.id === toolId)
+-    const hole = tool?.finger_holes.find(fh => fh.id === holeId)
+-    if (!tool || !hole) return
++    const hole = (toolId === CHANNELS_ID ? channels : placedTools.find(t => t.id === toolId)?.finger_holes)
++      ?.find(fh => fh.id === holeId)
++    if (!hole) return
+     const pos = screenToMm(e.clientX, e.clientY)
+     let anchorX: number | undefined
+     let anchorY: number | undefined
+@@ -717,9 +740,9 @@ export function BinEditor({
+   const handleHoleRotateMouseDown = (toolId: string, holeId: string) => (e: React.MouseEvent) => {
+     e.stopPropagation()
+     if (activeTool === 'text') return
+-    const tool = placedTools.find(t => t.id === toolId)
+-    const hole = tool?.finger_holes.find(fh => fh.id === holeId)
+-    if (!tool || !hole) return
++    const hole = (toolId === CHANNELS_ID ? channels : placedTools.find(t => t.id === toolId)?.finger_holes)
++      ?.find(fh => fh.id === holeId)
++    if (!hole) return
+     const pos = screenToMm(e.clientX, e.clientY)
+     setSelection({ type: 'hole', toolId, holeId })
+     setDragging({
+@@ -767,6 +790,7 @@ export function BinEditor({
+           onSetCutoutDepthOverride={setCutoutDepthOverride}
+           onSetHoleDepthOverride={setHoleDepthOverride}
+           onRemoveHole={handleDeleteHole}
++          onAddChannel={handleAddChannel}
+           onRotateTool={handleRotateToolBy}
+         />
+       </div>
+@@ -785,6 +809,7 @@ export function BinEditor({
+         clearance={paddingFit?.clearance ?? 0}
+         padding={paddingFit?.padding ?? 0}
+         stackingLip={paddingFit?.stackingLip ?? true}
++        channels={channels}
+         onHoleMouseDown={handleHoleMouseDown}
+         onHoleResizeMouseDown={handleHoleResizeMouseDown}
+         onHoleRotateMouseDown={handleHoleRotateMouseDown}
+diff --git a/frontend/src/components/BinEditorCanvas.tsx b/frontend/src/components/BinEditorCanvas.tsx
+index 527a61e..4670d47 100644
+--- a/frontend/src/components/BinEditorCanvas.tsx
++++ b/frontend/src/components/BinEditorCanvas.tsx
+@@ -1,13 +1,13 @@
+ 'use client'
+ 
+ import { RefObject } from 'react'
+-import type { PlacedTool, TextLabel } from '@/types'
++import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { polygonPathData, smoothPathData, simplifyPolygon, smoothEpsilon } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE } from '@/lib/constants'
+ import { formatRotationDegrees } from '@/lib/rotation'
+ import { interiorInsetMm } from '@/lib/padding'
+ import { CutoutOverlay } from '@/components/CutoutOverlay'
+-import { isRectangularCutout } from '@/lib/cutouts'
++import { CHANNELS_ID, isRectangularCutout } from '@/lib/cutouts'
+ 
+ type Tool = 'select' | 'text'
+ 
+@@ -27,6 +27,7 @@ interface Props {
+   partialBinsValues: boolean[]
+   wallThickness: number
+   placedTools: PlacedTool[]
++  channels: FingerHole[]
+   selection: Selection
+   rotateHud?: { toolId: string; angle: number } | null
+   clearance?: number
+@@ -81,6 +82,7 @@ export function BinEditorCanvas({
+   partialBinsValues,
+   wallThickness,
+   placedTools,
++  channels,
+   selection,
+   rotateHud,
+   clearance = 0,
+@@ -282,11 +284,24 @@ export function BinEditorCanvas({
+             )
+           })}
+ 
++          {/* finger channels: bin-level pill slots that reach across several tools */}
++          {channels.length > 0 && (
++            <CutoutOverlay
++              holes={channels}
++              interactive={activeTool === 'select'}
++              selectedId={selection?.type === 'hole' && selection.toolId === CHANNELS_ID ? selection.holeId : undefined}
++              defaultCutoutDepth={defaultCutoutDepth}
++              onMouseDown={(holeId, e) => onHoleMouseDown(CHANNELS_ID, holeId, e)}
++            />
++          )}
++
+           {/* selection handles: cutout — corner resize grips and a rotate handle */}
+           {activeTool === 'select' && selection?.type === 'hole' && (() => {
+             const tool = placedTools.find(t => t.id === selection.toolId)
+-            const fh = tool?.finger_holes.find(h => h.id === selection.holeId)
+-            if (!tool || !fh) return null
++            const fh = (selection.toolId === CHANNELS_ID ? channels : tool?.finger_holes)
++              ?.find(h => h.id === selection.holeId)
++            if (!tool && selection.toolId !== CHANNELS_ID) return null
++            if (!fh) return null
+             const x = fh.x * DISPLAY_SCALE
+             const y = fh.y * DISPLAY_SCALE
+             const r = fh.radius * DISPLAY_SCALE
+@@ -316,7 +331,7 @@ export function BinEditorCanvas({
+                       fill="#1e293b" stroke="rgb(90, 180, 222)" strokeWidth={handleStroke}
+                       className="cursor-nwse-resize"
+                       data-testid="cutout-resize-handle"
+-                      onMouseDown={onHoleResizeMouseDown(tool.id, fh.id, i)}
++                      onMouseDown={onHoleResizeMouseDown(selection.toolId, fh.id, i)}
+                       onClick={stopClick}
+                     />
+                   ))}
+@@ -331,7 +346,7 @@ export function BinEditorCanvas({
+                     fill="rgb(90, 180, 222)" stroke="white" strokeWidth={handleStroke}
+                     className="cursor-rotate"
+                     data-testid="cutout-rotate-handle"
+-                    onMouseDown={onHoleRotateMouseDown(tool.id, fh.id)}
++                    onMouseDown={onHoleRotateMouseDown(selection.toolId, fh.id)}
+                     onClick={stopClick}
+                   />
+                 </g>
+@@ -345,7 +360,7 @@ export function BinEditorCanvas({
+                   fill="rgb(90, 180, 222)" stroke="white" strokeWidth={handleStroke}
+                   className="cursor-ew-resize"
+                   data-testid="cutout-resize-handle"
+-                  onMouseDown={onHoleResizeMouseDown(tool.id, fh.id)}
++                  onMouseDown={onHoleResizeMouseDown(selection.toolId, fh.id)}
+                   onClick={stopClick}
+                 />
+                 {shape === 'square' && (
+@@ -361,7 +376,7 @@ export function BinEditorCanvas({
+                       fill="rgb(90, 180, 222)" stroke="white" strokeWidth={handleStroke}
+                       className="cursor-rotate"
+                       data-testid="cutout-rotate-handle"
+-                      onMouseDown={onHoleRotateMouseDown(tool.id, fh.id)}
++                      onMouseDown={onHoleRotateMouseDown(selection.toolId, fh.id)}
+                       onClick={stopClick}
+                     />
+                   </>
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index 67a4d89..ab19ee9 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -1,7 +1,7 @@
+ 'use client'
+ 
+ import { useEffect, useState } from 'react'
+-import { MousePointer2, Trash2, Magnet, Type, Pencil, Maximize2, RotateCcw, RotateCw } from 'lucide-react'
++import { MousePointer2, Trash2, Magnet, Type, Pencil, Maximize2, RotateCcw, RotateCw, Minus } from 'lucide-react'
+ import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { SNAP_GRID_MIN, SNAP_GRID_MAX } from '@/lib/constants'
+ import { cutoutShapeLabel, isRectangularCutout } from '@/lib/cutouts'
+@@ -110,6 +110,7 @@ interface Props {
+   onSetCutoutDepthOverride: (toolId: string, depth: number | null) => void
+   onSetHoleDepthOverride: (toolId: string, holeId: string, depth: number | null) => void
+   onRemoveHole?: () => void
++  onAddChannel?: () => void
+   onRotateTool?: (toolId: string, deltaDeg: number) => void
+ }
+ 
+@@ -142,6 +143,7 @@ export function BinEditorToolbar({
+   onSetCutoutDepthOverride,
+   onSetHoleDepthOverride,
+   onRemoveHole,
++  onAddChannel,
+   onRotateTool,
+ }: Props) {
+   return (
+@@ -162,6 +164,16 @@ export function BinEditorToolbar({
+         <Type className="w-3.5 h-3.5" />
+         Text
+       </button>
++      {onAddChannel && (
++        <button
++          onClick={onAddChannel}
++          className={`${tbBtn} ${tbInactive}`}
++          title="Add a finger channel: one pill slot across the bin, through several tools. Drag it over the pockets it should serve."
++        >
++          <Minus className="w-3.5 h-3.5 rotate-90" />
++          Channel
++        </button>
++      )}
+ 
+       <div className="w-px h-4 bg-glass-border mx-1 flex-shrink-0" />
+ 
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+index 1c912fb..fd9da8d 100644
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -23,6 +23,7 @@ import type {
+   ProjectStatus,
+   BinData,
+   BinSummary,
++  FingerHole,
+   PlacedTool,
+   TextLabel,
+   PaperSize,
+@@ -513,6 +514,7 @@ export async function updateBin(
+     bin_config?: BinConfig
+     placed_tools?: PlacedTool[]
+     text_labels?: TextLabel[]
++    channels?: FingerHole[]
+   }
+ ): Promise<void> {
+   await fetchApi(`/api/bins/${binId}`, {
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index 83f6b66..b5ec5a6 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -51,6 +51,10 @@ export const PINCH_NOTCH_LENGTH_MM = 44
+ export const PINCH_NOTCH_THICKNESS_MM = 26
+ export const PILL_THICKNESS_MM = FINGER_SLOT_THICKNESS_MM
+ export const DRAG_DRAW_MIN_MM = 2
++// channels are holes of a pseudo-tool with this id: the bin-level slots that reach across tools
++export const CHANNELS_ID = '__channels__'
++export const CHANNEL_LENGTH_MM = 60
++export const CHANNEL_THICKNESS_MM = PINCH_NOTCH_THICKNESS_MM
+ 
+ export interface CutoutDraft {
+   x: number
+diff --git a/frontend/src/types/index.ts b/frontend/src/types/index.ts
+index 80270dc..50fa764 100644
+--- a/frontend/src/types/index.ts
++++ b/frontend/src/types/index.ts
+@@ -353,6 +353,7 @@ export interface BinData {
+   bin_config: BinConfig
+   placed_tools: PlacedTool[]
+   text_labels: TextLabel[]
++  channels?: FingerHole[]
+   stl_path: string | null
+   created_at: string | null
+ }

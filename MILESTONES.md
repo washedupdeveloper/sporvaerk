@@ -598,3 +598,18 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   tool's padding (10-step search); a turn that would cross a limit is not applied.
 - New `patches/tracefinity-bin-cutout-handles.patch`; NEW `BinEditor.cutoutHandles.test.tsx`
   (4 tests).
+
+## M32 — Finger channels: bin-level slots across several tools (done)
+
+- `BinModel.channels` / `GenerateRequest.channels` / `BinUpdateRequest.channels`; the bin
+  update stores them, `_generate_bin_stl` hashes and passes them, and the generator cuts
+  them with `_make_finger_channels` (synthetic carrier polygon through `_make_finger_holes`,
+  cutout depth or per-channel `depth_override`).
+- Bin editor: **Channel** button adds a 60 × 26 mm pill at the bin centre; channels are
+  drawn by `CutoutOverlay` in bin space, selected/dragged (clamped by the wall margin and
+  every tool's padding gap), resized/rotated with the cutout handles, depth-overridable and
+  removable on their own; saved with the bin and tracked by undo/redo.
+- New `patches/tracefinity-finger-channels.patch`; NEW `BinEditor.channels.test.tsx` (3
+  tests); NEW `tests/test_tracefinity_channels.py` (5 tests, in `unit-tracefinity-cutouts`).
+- Deferred: channels in the foam/DXF exports, channel chamfers; the auto-placement idea
+  (one channel found at a shared offset across a row) still awaits the wrenches photo.

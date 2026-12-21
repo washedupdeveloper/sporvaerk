@@ -91,6 +91,15 @@ quarter-turn magnet as the tool editor (hold Shift to turn freely). Both stop at
 a resize stops growing where the wall keep-out or another tool's padding is reached, and a
 turn that would cross a limit is not applied.
 
+**Finger channels (several tools, one slot).** A channel is a finger slot that belongs to
+the bin rather than to a tool, so it can run across a row of pockets. In the bin editor press
+**Channel**: a 60 × 26 mm pill is added at the bin's centre and selected. Select it, drag it
+over the pockets it should serve, resize it with its corner grips or turn it with its rotate
+handle — it is edited exactly like a tool's cutout, and it stops at the wall limit and at the
+padding gap of every tool. Its Depth field sets its own cutout depth; **Remove cutout**
+deletes only the channel. Channels are saved with the bin, survive edits to any tool and are
+cut into the STL at the pocket depth. (Foam / DXF exports still follow tool outlines only.)
+
 **Centred cutouts.** A cutout is placed as one cutout, its centre aligned to the tool's
 centre line — the middle of the outline's bounding box, perpendicular to its longer side
 (vertical for a wide tool, horizontal for a tall one); the position along the tool stays where
