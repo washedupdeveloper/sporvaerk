@@ -77,6 +77,12 @@ next 0.1 mm, and it is stored on the tool as `thickness_mm` together with the si
 the reference pair and the handles, so it can be re-measured later. Side photos are sessions of
 kind `side` and do not appear in the trace session list.
 
+In the bin editor a tool with a measurement is cut to its thickness: the Depth field shows a
+**Measured 9.5 mm** chip (and the placeholder shows that depth) instead of **Default**, and any
+cutout drawn on the tool inherits the same default. Typing a depth still overrides both; the
+generator's 5 mm minimum pocket and the maximum depth clamp always apply, so a 2 mm tool is
+cut 5 mm deep.
+
 ## Cutouts (pill, rounded square, sphere)
 
 The tool editor's cutout menu offers three shapes, all placed by dragging:

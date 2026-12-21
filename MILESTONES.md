@@ -659,3 +659,14 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: 12 backend (`test_tracefinity_thickness.py`, cutouts check now 39), 4
   `thickness.test.ts` + 2 `ThicknessDialog.test.tsx` (frontend 28 files / 220), and the e2e
   side-profile scenario (a generated 10 px/mm fixture, 9.5 mm head).
+
+## M37 — A pocket's default depth is the tool's measured thickness (done)
+
+- Depth order `depth_override -> thickness_mm -> cutout_depth`, resolved by
+  `effective_depth_override` into `ScaledPolygon.depth_override` (5 mm floor, max depth
+  unchanged). `PlacedTool.thickness_mm` synced in `sync_placed_tools` and copied by
+  `_build_bin_from_tools`; it rides the STL cache hash.
+- Bin editor: `toolDepth` mirrors the resolver; the tool depth shows **Measured 9.5 mm** and
+  the matching placeholder; cutouts inherit their holder tool's default
+  (`selectedHoleToolDepth`); the cutout overlay's default depth follows the thickness.
+- `patches/tracefinity-thickness-depth.patch`; tests: 42 backend, 28 files / 223 frontend.

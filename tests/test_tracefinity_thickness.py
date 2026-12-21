@@ -4,9 +4,22 @@ import math
 import pytest
 from pydantic import ValidationError
 
-from app.models.schemas import ScaleReference, Session, ThicknessRequest, Tool, ToolSummary
+from app.models.schemas import (
+    BinModel,
+    GenerateRequest,
+    PlacedTool,
+    ScaleReference,
+    Session,
+    ThicknessRequest,
+    Tool,
+    ToolSummary,
+)
+from app.services.bin_service import sync_placed_tools
+from app.services.polygon_scaler import ScaledPolygon
+from app.services.stl_generator_manifold import _make_polygon_cutouts
 from app.services.thickness import (
     MIN_THICKNESS_MM,
+    effective_depth_override,
     profile_extremes,
     round_up_tenth,
     thickness_mm,
@@ -114,3 +127,49 @@ def test_thickness_request_needs_two_points():
 
 def test_minimum_thickness_constant():
     assert MIN_THICKNESS_MM == 0.1
+
+
+def test_effective_depth_override_prefers_the_override_then_the_thickness():
+    assert effective_depth_override(None, 9.5) == 9.5
+    assert effective_depth_override(12.0, 9.5) == 12.0
+    assert effective_depth_override(None, None) is None
+
+
+def test_a_bin_pocket_is_cut_to_the_measured_thickness_unless_overridden():
+    # a 9.5 mm tool in a bin whose cutout depth is 20 mm: the pocket is 9.5 mm deep, not 20
+    cfg = GenerateRequest(cutout_depth=20.0)
+    wall_top, max_depth = 28.0, 21.0
+    square = [(17.0, 17.0), (67.0, 17.0), (67.0, 67.0), (17.0, 67.0)]
+    measured = ScaledPolygon(
+        "p1", square, "t", depth_override=effective_depth_override(None, 9.5)
+    )
+    cutters = _make_polygon_cutouts(
+        [measured], cfg, wall_top_z=wall_top, max_depth=max_depth, offset_x=0.0, offset_y=0.0
+    )
+    assert cutters is not None
+    assert cutters.bounding_box()[2] == pytest.approx(wall_top - 9.5, abs=0.05)
+
+    plain = ScaledPolygon("p1", square, "t", depth_override=effective_depth_override(None, None))
+    cutters = _make_polygon_cutouts(
+        [plain], cfg, wall_top_z=wall_top, max_depth=max_depth, offset_x=0.0, offset_y=0.0
+    )
+    assert cutters.bounding_box()[2] == pytest.approx(wall_top - 20.0, abs=0.05)
+
+
+def test_sync_carries_the_tool_thickness_to_the_placement():
+    tool = Tool(
+        id="t1",
+        name="spanner",
+        points=[
+            {"x": -10.0, "y": -5.0}, {"x": 10.0, "y": -5.0},
+            {"x": 10.0, "y": 5.0}, {"x": -10.0, "y": 5.0},
+        ],
+        thickness_mm=9.5,
+    )
+    placed = PlacedTool(id="p1", tool_id="t1", name="spanner", points=list(tool.points))
+    bin_data = BinModel(id="b1", placed_tools=[placed])
+
+    assert sync_placed_tools(bin_data, {"t1": tool}) is True
+    assert bin_data.placed_tools[0].thickness_mm == 9.5
+    assert sync_placed_tools(bin_data, {"t1": tool}) is False
+    assert "thickness_mm" in bin_data.placed_tools[0].model_dump()

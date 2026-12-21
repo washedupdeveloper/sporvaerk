@@ -51,6 +51,7 @@ let
       ./../patches/tracefinity-finger-channels.patch
       ./../patches/tracefinity-reference-scale.patch
       ./../patches/tracefinity-side-thickness.patch
+      ./../patches/tracefinity-thickness-depth.patch
     ];
   };
 

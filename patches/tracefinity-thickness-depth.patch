@@ -1,0 +1,327 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index 6636c52..edc49db 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -94,6 +94,7 @@ from app.services.generation_lock import generation_lock
+ from app.services.geometry import optimal_rotation_angle as _optimal_rotation_angle
+ from app.services.image_ingest import ImageTooLargeError, ingest_image
+ from app.services.image_processor import ImageProcessor, reference_scale_factor
++from app.services.thickness import effective_depth_override as _effective_depth_override
+ from app.services.thickness import profile_extremes as _profile_extremes
+ from app.services.thickness import thickness_mm as _thickness_mm
+ from app.services.image_service import generate_tool_thumbnail
+@@ -640,6 +641,7 @@ def _build_bin_from_tools(
+             points=list(tool.points),
+             finger_holes=list(tool.finger_holes),
+             interior_rings=list(tool.interior_rings),
++            thickness_mm=tool.thickness_mm,
+         ))
+ 
+     bc = BinConfig(**default_config.model_dump(exclude={"text_labels"}), text_labels=[]) if default_config else BinConfig()
+@@ -2582,7 +2584,10 @@ def _generate_bin_stl(bin_id: str, user_id: str, user_tools: ToolStore, user_bin
+             [(p.x, p.y) for p in ring]
+             for ring in pt.interior_rings
+         ]
+-        sp = ScaledPolygon(pt.id, points_mm, pt.name, fholes, interior_rings_mm, depth_override=pt.depth_override)
++        sp = ScaledPolygon(
++            pt.id, points_mm, pt.name, fholes, interior_rings_mm,
++            depth_override=_effective_depth_override(pt.depth_override, pt.thickness_mm),
++        )
+         source_tool = user_tools.get(pt.tool_id)
+         sp = polygon_scaler.prepare_for_generation(
+             sp,
+diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
+index 7d4a882..a1e14f5 100644
+--- a/backend/app/models/schemas.py
++++ b/backend/app/models/schemas.py
+@@ -784,7 +784,8 @@ class PlacedTool(BaseModel):
+     finger_holes: list[FingerHole] = []  # mm, bin-space
+     interior_rings: list[list[Point]] = []  # mm, bin-space
+     rotation: float = 0.0  # degrees, applied on top of library points
+-    depth_override: float | None = None  # mm; None = use bin_config.cutout_depth
++    depth_override: float | None = None  # mm; None = the tool's thickness, else bin_config.cutout_depth
++    thickness_mm: float | None = None  # synced from the library tool's measured side profile
+ 
+ 
+ class BinConfig(BinDefaults):
+diff --git a/backend/app/services/bin_service.py b/backend/app/services/bin_service.py
+index 1873367..da19a07 100644
+--- a/backend/app/services/bin_service.py
++++ b/backend/app/services/bin_service.py
+@@ -53,11 +53,17 @@ def sync_placed_tools(bin_data, user_tools) -> bool:
+                 new_ring.append(Point(x=placed_cx + rx, y=placed_cy + ry))
+             new_rings.append(new_ring)
+ 
+-        if new_points != pt.points or new_fh != pt.finger_holes or new_rings != pt.interior_rings:
++        if (
++            new_points != pt.points
++            or new_fh != pt.finger_holes
++            or new_rings != pt.interior_rings
++            or pt.thickness_mm != tool.thickness_mm
++        ):
+             pt.points = new_points
+             pt.finger_holes = new_fh
+             pt.interior_rings = new_rings
+             pt.name = tool.name
++            pt.thickness_mm = tool.thickness_mm
+             changed = True
+ 
+     return changed
+diff --git a/backend/app/services/thickness.py b/backend/app/services/thickness.py
+index 44c8a92..f18b1f3 100644
+--- a/backend/app/services/thickness.py
++++ b/backend/app/services/thickness.py
+@@ -33,6 +33,11 @@ def thickness_mm(p1: tuple[float, float], p2: tuple[float, float], scale_factor:
+     return value
+ 
+ 
++def effective_depth_override(depth_override: float | None, thickness_mm: float | None) -> float | None:
++    """The depth a placement asks the generator for: its own override, else the tool's thickness."""
++    return depth_override if depth_override is not None else thickness_mm
++
++
+ def _convex_hull(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+     pts = sorted(set(points))
+     if len(pts) <= 2:
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 9b01254..7b90d61 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -8,6 +8,7 @@ import { normaliseDegrees, snapQuarterTurn, snapRotationDegrees } from '@/lib/ro
+ import { bodyPlacementIsValid, clampBodyTranslation, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
+ import { CHANNELS_ID, CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, cutoutFootprint, isRectangularCutout, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
++import { toolDepth } from '@/lib/thickness'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+ 
+ interface Props {
+@@ -642,6 +643,14 @@ export function BinEditor({
+             ?.finger_holes.find(fh => fh.id === selection.holeId))
+     : null
+ 
++  // a cutout inherits its holder tool's default depth: the tool's override, else its thickness
++  const selectedHoleToolDepth = selection?.type === 'hole' && selection.toolId !== CHANNELS_ID
++    ? (() => {
++        const holder = placedTools.find(t => t.id === selection.toolId)
++        return holder ? toolDepth(holder, defaultCutoutDepth, maxCutoutDepth) : null
++      })()
++    : null
++
+   const updateSelectedLabel = (updates: Partial<TextLabel>) => {
+     if (selection?.type !== 'label') return
+     onTextLabelsChange(textLabels.map(l => {
+@@ -781,6 +790,7 @@ export function BinEditor({
+           selectedLabel={selectedLabel ?? null}
+           selectedHole={selectedHole ?? null}
+           selectedHoleToolId={selection?.type === 'hole' ? selection.toolId : null}
++          selectedHoleToolDepth={selectedHoleToolDepth}
+           onEditTool={onEditTool}
+           onRemoveTool={handleDeleteTool}
+           onRemoveLabel={handleDeleteLabel}
+diff --git a/frontend/src/components/BinEditorCanvas.tsx b/frontend/src/components/BinEditorCanvas.tsx
+index 4670d47..53ecb12 100644
+--- a/frontend/src/components/BinEditorCanvas.tsx
++++ b/frontend/src/components/BinEditorCanvas.tsx
+@@ -277,7 +277,7 @@ export function BinEditorCanvas({
+                   holes={tool.finger_holes}
+                   interactive={activeTool === 'select'}
+                   selectedId={selection?.type === 'hole' && selection.toolId === tool.id ? selection.holeId : undefined}
+-                  defaultCutoutDepth={tool.depth_override ?? defaultCutoutDepth}
++                  defaultCutoutDepth={tool.depth_override ?? tool.thickness_mm ?? defaultCutoutDepth}
+                   onMouseDown={(holeId, e) => onHoleMouseDown(tool.id, holeId, e)}
+                 />
+               </g>
+diff --git a/frontend/src/components/BinEditorToolbar.depth.test.tsx b/frontend/src/components/BinEditorToolbar.depth.test.tsx
+index 1687824..e6fa154 100644
+--- a/frontend/src/components/BinEditorToolbar.depth.test.tsx
++++ b/frontend/src/components/BinEditorToolbar.depth.test.tsx
+@@ -44,6 +44,20 @@ describe('per-feature depth controls', () => {
+     expect(onSetCutoutDepthOverride).toHaveBeenCalledWith('placed', null)
+   })
+ 
++  it('shows a measured thickness as the tool default instead of the bin depth', () => {
++    render(<BinEditorToolbar {...props} selectedTool={{ ...selectedTool, depth_override: null, thickness_mm: 9.5 }} />)
++    expect(screen.getByText('Measured 9.5 mm')).toBeTruthy()
++    expect(screen.queryByText('Default')).toBeNull()
++    expect(screen.getByPlaceholderText('9.50')).toBeTruthy()
++  })
++
++  it('drops the measured label once the tool has an override of its own', () => {
++    render(<BinEditorToolbar {...props} selectedTool={{ ...selectedTool, depth_override: 12, thickness_mm: 9.5 }} />)
++    expect(screen.queryByText('Measured 9.5 mm')).toBeNull()
++    // the reset still returns to the measured thickness
++    expect(screen.getByLabelText('Reset depth to the bin default (9.50 mm)')).toBeTruthy()
++  })
++
+   it('allows a finger hole to reach the same maximum as its tool', () => {
+     const onSetHoleDepthOverride = vi.fn()
+     render(<BinEditorToolbar {...props} selectedTool={null} selectedHoleToolId="placed"
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index ab19ee9..ca5d62c 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -7,6 +7,7 @@ import { SNAP_GRID_MIN, SNAP_GRID_MAX } from '@/lib/constants'
+ import { cutoutShapeLabel, isRectangularCutout } from '@/lib/cutouts'
+ import { NumericInput } from '@/components/NumericInput'
+ import { formatRotationDegrees } from '@/lib/rotation'
++import { toolDepth } from '@/lib/thickness'
+ 
+ interface DepthInputProps {
+   value: number | null | undefined
+@@ -14,9 +15,11 @@ interface DepthInputProps {
+   maxDepth: number
+   onCommit: (depth: number | null) => void
+   resetKey: string
++  // what the inherited depth is called: "Default" unless it is the tool's measured thickness
++  defaultLabel?: string
+ }
+ 
+-export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey }: DepthInputProps) {
++export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey, defaultLabel }: DepthInputProps) {
+   const [text, setText] = useState<string>(value == null ? '' : String(Math.min(maxDepth, Math.max(5, value))))
+ 
+   // sync local text when the selected item changes (resetKey switches)
+@@ -64,9 +67,9 @@ export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey }
+       {value == null ? (
+         <span
+           className="px-1.5 py-0.5 rounded-[5px] border border-border-subtle text-[9px] uppercase tracking-wide text-text-muted"
+-          title={`Inheriting the bin's cutout depth (${Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)} mm)`}
++          title={`Inheriting the ${defaultLabel ? defaultLabel.toLowerCase() : "bin's cutout depth"} (${Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)} mm)`}
+         >
+-          Default
++          {defaultLabel ?? 'Default'}
+         </span>
+       ) : (
+         <button
+@@ -97,6 +100,8 @@ interface Props {
+   selectedLabel: TextLabel | null
+   selectedHole: FingerHole | null
+   selectedHoleToolId: string | null
++  // the default depth a selected cutout inherits from its holder tool (override, else thickness)
++  selectedHoleToolDepth?: { depth: number; measured: boolean } | null
+   onEditTool?: (toolId: string) => void
+   onRemoveTool: () => void
+   onRemoveLabel: () => void
+@@ -130,6 +135,7 @@ export function BinEditorToolbar({
+   selectedLabel,
+   selectedHole,
+   selectedHoleToolId,
++  selectedHoleToolDepth,
+   onEditTool,
+   onRemoveTool,
+   onRemoveLabel,
+@@ -146,6 +152,9 @@ export function BinEditorToolbar({
+   onAddChannel,
+   onRotateTool,
+ }: Props) {
++  const toolDefault = selectedTool ? toolDepth(selectedTool, defaultCutoutDepth, maxCutoutDepth) : null
++  const measuredLabel = toolDefault?.measured ? `Measured ${toolDefault.depth.toFixed(1)} mm` : undefined
++
+   return (
+     <>
+       <button
+@@ -260,12 +269,13 @@ export function BinEditorToolbar({
+           )}
+           <div
+             className="flex items-center gap-1 text-[10px] text-text-muted"
+-            title={`Cutout depth (mm). Default: ${Math.min(maxCutoutDepth, Math.max(5, defaultCutoutDepth)).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm.`}
++            title={`Cutout depth (mm). ${toolDefault?.measured ? 'Measured thickness' : 'Default'}: ${(toolDefault?.depth ?? Math.min(maxCutoutDepth, Math.max(5, defaultCutoutDepth))).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm.`}
+           >
+             <span>Depth</span>
+             <DepthInput
+               value={selectedTool.depth_override}
+-              defaultDepth={defaultCutoutDepth}
++              defaultDepth={toolDefault?.depth ?? defaultCutoutDepth}
++              defaultLabel={measuredLabel}
+               maxDepth={maxCutoutDepth}
+               onCommit={(d) => onSetCutoutDepthOverride(selectedTool.id, d)}
+               resetKey={`tool:${selectedTool.id}`}
+@@ -355,12 +365,13 @@ export function BinEditorToolbar({
+           </span>
+           <div
+             className="flex items-center gap-1 text-[10px] text-text-muted"
+-            title={`Cutout depth (mm). Default: ${Math.min(maxCutoutDepth, Math.max(5, defaultCutoutDepth)).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm. Set deeper than the tool to clear protruding features.`}
++            title={`Cutout depth (mm). Default: ${Math.min(maxCutoutDepth, Math.max(5, selectedHoleToolDepth?.depth ?? defaultCutoutDepth)).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm. Set deeper than the tool to clear protruding features.`}
+           >
+             <span>Depth</span>
+             <DepthInput
+               value={selectedHole.depth_override}
+-              defaultDepth={defaultCutoutDepth}
++              defaultDepth={selectedHoleToolDepth?.depth ?? defaultCutoutDepth}
++              defaultLabel={selectedHoleToolDepth?.measured ? `Measured ${selectedHoleToolDepth.depth.toFixed(1)} mm` : undefined}
+               maxDepth={maxCutoutDepth}
+               onCommit={(d) => onSetHoleDepthOverride(selectedHoleToolId, selectedHole.id, d)}
+               resetKey={`hole:${selectedHoleToolId}:${selectedHole.id}`}
+diff --git a/frontend/src/lib/thickness.test.ts b/frontend/src/lib/thickness.test.ts
+index 7d700a0..bd29d0d 100644
+--- a/frontend/src/lib/thickness.test.ts
++++ b/frontend/src/lib/thickness.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest'
+-import { MAX_THICKNESS_MM, roundUpTenth, thicknessMm, toolLengthMm } from './thickness'
++import { MAX_THICKNESS_MM, roundUpTenth, thicknessMm, toolDepth, toolLengthMm } from './thickness'
+ 
+ describe('thickness from a side profile', () => {
+   it('rounds up to the next tenth, like the backend', () => {
+@@ -30,4 +30,17 @@ describe('thickness from a side profile', () => {
+     expect(toolLengthMm([])).toBe(0)
+     expect(toolLengthMm([{ x: 0, y: 0 }, { x: 10, y: 40 }])).toBe(40)
+   })
++
++  it('inherits the measured thickness as the pocket depth default', () => {
++    // no thickness: the bin's cutout depth, clamped like the generator
++    expect(toolDepth({ depth_override: null }, 20, 21)).toEqual({ depth: 20, measured: false })
++    expect(toolDepth({ depth_override: null }, 20, 14.25)).toEqual({ depth: 14.25, measured: false })
++    // a measured tool: its thickness, flagged so the chip can say "Measured"
++    expect(toolDepth({ depth_override: null, thickness_mm: 9.5 }, 20, 21)).toEqual({ depth: 9.5, measured: true })
++    // an override of its own is not "measured" (the chip is replaced by the reset button)
++    expect(toolDepth({ depth_override: 12, thickness_mm: 9.5 }, 20, 21)).toEqual({ depth: 9.5, measured: false })
++    // the 5 mm floor and the max depth still hold
++    expect(toolDepth({ depth_override: null, thickness_mm: 2 }, 20, 21)).toEqual({ depth: 5, measured: true })
++    expect(toolDepth({ depth_override: null, thickness_mm: 99 }, 20, 21)).toEqual({ depth: 21, measured: true })
++  })
+ })
+diff --git a/frontend/src/lib/thickness.ts b/frontend/src/lib/thickness.ts
+index f1325a0..71e170b 100644
+--- a/frontend/src/lib/thickness.ts
++++ b/frontend/src/lib/thickness.ts
+@@ -2,6 +2,27 @@ import type { Point } from '@/types'
+ 
+ export const MIN_THICKNESS_MM = 0.1
+ export const MAX_THICKNESS_MM = 200
++// the generator never cuts a pocket shallower than this (and never past max depth)
++export const MIN_POCKET_DEPTH_MM = 5
++
++export interface ToolDepth {
++  depth: number
++  measured: boolean
++}
++
++/** The pocket depth a placed tool inherits with no override of its own: its measured thickness,
++ *  else the bin's cutout depth, clamped like the generator (5 mm floor, max depth). `measured`
++ *  marks a tool that carries a thickness and has not been overridden. */
++export function toolDepth(
++  tool: { depth_override?: number | null; thickness_mm?: number | null },
++  cutoutDepth: number,
++  maxDepth: number,
++): ToolDepth {
++  const thickness = tool.thickness_mm
++  const measured = tool.depth_override == null && thickness != null
++  const base = thickness != null ? thickness : cutoutDepth
++  return { depth: Math.min(maxDepth, Math.max(MIN_POCKET_DEPTH_MM, base)), measured }
++}
+ 
+ /** Millimetres rounded up to the next 0.1 mm — the same rule the backend applies (12.31 -> 12.4). */
+ export function roundUpTenth(value: number): number {
+diff --git a/frontend/src/types/index.ts b/frontend/src/types/index.ts
+index c006ab2..2a9a04c 100644
+--- a/frontend/src/types/index.ts
++++ b/frontend/src/types/index.ts
+@@ -377,6 +377,7 @@ export interface PlacedTool {
+   interior_rings: Point[][]
+   rotation: number
+   depth_override?: number | null
++  thickness_mm?: number | null
+ }
+ 
+ export interface BinData {
