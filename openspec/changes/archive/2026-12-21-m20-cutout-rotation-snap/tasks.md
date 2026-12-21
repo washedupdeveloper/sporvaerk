@@ -12,5 +12,6 @@
 
 | Claim | Command | Result |
 | --- | --- | --- |
-| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | pending |
-| Gate | `nix flake check --keep-going` | pending |
+| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 15 files / 138 tests passed (ToolEditor 38 tests: rotate-handle snap 88->90, shift-free 88; `cutouts.test.ts` quarter-turn snapping describe) |
+| Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks); `openspec validate --all --strict` 9 passed |
+| Live | deploy | pending |
