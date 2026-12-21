@@ -14,3 +14,6 @@
 | Surface proof | `nix build .#checks.x86_64-linux.tracefinity-surface -L` | PASS — "the sporvaerk brand and logo shipped", icon files present, favicon.svg absent |
 | e2e proof | `nix build .#checks.x86_64-linux.e2e-tracefinity -L` | all scenarios passed: `the page carries the sporvaerk logo`, `the favicon is served`, `the header logo is served`, `the touch icon is served`, `the old favicon is gone` |
 | Gate | `nix flake check --keep-going` | `all checks passed!` |
+| Live (phoenix) | `nix flake update sporvaerk` -> 4da959c, `sudo nixos-rebuild switch --flake .#workstation` (commit b09ca44) | service active, `/health` 200, UI 200 |
+| Live HTML | `GET /setup` on 127.0.0.1:3000 | `<link rel="icon" href="/favicon.ico" sizes="any"/>`, `<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"/>`, `<link rel="apple-touch-icon" href="/apple-touch-icon.png"/>`, `<img src="/icon-96.png" alt="" class="w-6 h-6 rounded-[3px]"/>`; 0 references to `favicon.svg` |
+| Live assets | `GET` each icon | `/favicon.ico` 200 image/x-icon 8589 B magic `000001000300`; `/favicon-32.png` 200 image/png 2641 B; `/icon-96.png` 200 image/png 15439 B; `/apple-touch-icon.png` 200 image/png 43727 B; `/favicon.svg` 404 |
