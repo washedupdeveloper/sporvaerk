@@ -52,7 +52,11 @@ milestone patches before it):
 | scale from a point pair (`mm/px = length / px`, 5 px minimum) | `lib/reference.ts` | `services/image_processor.py` `reference_scale_factor` |
 | thickness from a side profile (round up to 0.1 mm) | `lib/thickness.ts` | `services/thickness.py` (`thickness_mm`, `profile_extremes`) |
 | pocket depth (`override -> thickness -> cutout_depth`, 5 mm floor, max depth) | `lib/pocketDepth.ts` (`clampPocketDepth`, `resolvePocketDepth`) | `services/thickness.py` `effective_depth_override` + `_resolve_pocket_depth` in `stl_generator_manifold.py` |
-| drag limit bisection against padding / walls | `lib/padding.ts` (`clampBodyTranslation`, `clampTranslation` delegates) | — |
+| drag limit bisection against padding / walls | `lib/padding.ts` (`clampBodyTranslation`, `clampTranslation` delegates; `clampDeltaToWall` holds a cutout inside the wall from any start) | — |
+| rotation by drag (quarter-turn magnet, Shift frees, readout badge) | `lib/rotation.ts` (`dragTargetDegrees`, `dragRotation`, `rotationReadoutAnchor`); `RotationControl` in `BinEditorToolbar.tsx` | — |
+| text label box (hit rect, frame, badge anchor) | `lib/labels.ts` (`labelHitBox`) | — |
+| layout extent for auto-size (tools + channels) | `lib/cutouts.ts` (`layoutExtentMm`) | — |
+| cutters held inside the bin interior | — | `_clip_to_interior` (pockets) and `_clip_cutter_to_interior` (channels, channel chamfer) in `stl_generator_manifold.py` |
 | finger-hole outline (flat shapes) | — | `stl_generator_manifold.py` `_hole_outline_cs` (cutter + chamfer) |
 
 ## Conventions

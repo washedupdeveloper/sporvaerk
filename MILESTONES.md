@@ -683,3 +683,22 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   the chamfer both build from it; circle and cylinder have none.
 - Tests: frontend 30 files / 231 (+7 `imageEditor.test.ts`, +2 `pocketDepth.test.ts`, -1 moved
   `toolDepth`), backend 45 (+3 `test_tracefinity_core.py`); geometry tests unchanged.
+
+## M39 — text labels rotate like everything else; finger channels stay inside the bin (done)
+
+- Shared rotation: `dragTargetDegrees` / `dragRotation` / `rotationReadoutAnchor` in
+  `lib/rotation.ts`; the tool, cutout and text-label rotate handles all call them (the label
+  had a free-spinning handle: no magnet, no Shift, no readout); the badge is `{ x, y, angle }`
+  in mm so any of the three can show it; `lib/labels.ts` `labelHitBox` is the one label box
+  (canvas hit rect, selection frame, badge anchor); `RotationControl` in `BinEditorToolbar`
+  (readout + 90 degree steps) serves the selected tool and the selected label.
+- Channel limits: `clampDeltaToWall` in `lib/padding.ts` keeps a cutout inside the wall
+  keep-out even when its start is invalid (a sticking-out channel dragged back in, never
+  through); a sticking-out cutout does not grow when resized; `layoutExtentMm` puts the
+  channels into the auto-size grid; backend `_clip_cutter_to_interior` clips the channel cutter
+  and its chamfer to the interior prism; channels (and their chamfer) are cut outside
+  `if polygons:`, so a bin with no tools gets them too.
+- Tests: frontend 32 files / 245 (+2 `rotation.test.ts`, +3 `labels.test.ts`, +2
+  `padding.test.ts`, +1 `cutouts.test.ts`, +1 toolbar rotation, +3 `BinEditor.rotation.test.tsx`,
+  +2 channels); backend 47 (+1 clipped cutter extents, +1 generated bin removal = clipped area
+  x depth).

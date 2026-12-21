@@ -1,0 +1,903 @@
+diff --git a/backend/app/services/stl_generator_manifold.py b/backend/app/services/stl_generator_manifold.py
+index a624847..e03697a 100644
+--- a/backend/app/services/stl_generator_manifold.py
++++ b/backend/app/services/stl_generator_manifold.py
+@@ -864,6 +864,23 @@ def _interior_clip_rect(config):
+     return _SPoly([(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)])
+ 
+ 
++def _clip_cutter_to_interior(cutter, config, wall_top_z: float, max_depth: float):
++    """Clip a cutter batch to the bin interior prism: a channel never breaches the wall.
++
++    Tool pockets are clipped per outline by ``_clip_to_interior``; this is the same rule for
++    cutters built from cross-sections (the finger channels and their chamfer) instead."""
++    import numpy as np
++    import manifold3d as mf
++
++    if cutter is None:
++        return None
++    rect = _interior_clip_rect(config)
++    ring = np.array(list(rect.exterior.coords[:-1]), dtype=np.float64)
++    cs = mf.CrossSection([ring])
++    prism = mf.Manifold.extrude(cs, max_depth + 2.0).translate((0.0, 0.0, wall_top_z - max_depth - 1.0))
++    return mf.Manifold.batch_boolean([cutter, prism], mf.OpType.Intersect)
++
++
+ def _make_polygon_cutouts(
+     polygons: list[ScaledPolygon],
+     config: GenerateRequest,
+@@ -1163,7 +1180,9 @@ def _make_finger_channels(
+     carrier = _channel_carrier(config)
+     if carrier is None:
+         return None
+-    return _make_finger_holes([carrier], config, wall_top_z, max_depth, offset_x, offset_y)
++    cutter = _make_finger_holes([carrier], config, wall_top_z, max_depth, offset_x, offset_y)
++    # a channel stops at the bin interior like the pockets it joins
++    return _clip_cutter_to_interior(cutter, config, wall_top_z, max_depth)
+ 
+ 
+ def _make_finger_hole_chamfers(
+@@ -1507,11 +1526,11 @@ class ManifoldSTLGenerator:
+             cutters.append(_make_magnet_holes(config))
+ 
+         pocket_depth = 5
++        floor_z = GF_BASE_HEIGHT
++        # Pockets start at the wall top; the lip and raised rim sit above it.
++        # Retain the base and 2mm of material beneath every pocket.
++        max_depth = wall_top_z - floor_z - 2
+         if polygons:
+-            floor_z = GF_BASE_HEIGHT
+-            # Pockets start at the wall top; the lip and raised rim sit above it.
+-            # Retain the base and 2mm of material beneath every pocket.
+-            max_depth = wall_top_z - floor_z - 2
+             # Default pocket_depth still tracks the global cutout_depth; per-cutout
+             # overrides are resolved inside the cutter functions.
+             pocket_depth = _resolve_pocket_depth(None, config, max_depth)
+@@ -1528,28 +1547,38 @@ class ManifoldSTLGenerator:
+                 cutters.append(fholes)
+             logger.info("finger holes: %.2fs", time.monotonic() - t1)
+ 
+-            channels = getattr(config, "channels", None) or []
+-            if channels:
+-                t1 = time.monotonic()
+-                channel_cutters = _make_finger_channels(config, wall_top_z, max_depth, offset_x, offset_y)
+-                if channel_cutters:
+-                    cutters.append(channel_cutters)
+-                logger.info("finger channels (%d): %.2fs", len(channels), time.monotonic() - t1)
+-
+             chamfer_size = getattr(config, 'cutout_chamfer', 0.0)
+             if chamfer_size > 0:
+                 t1 = time.monotonic()
+                 chamfers = _make_chamfer_cutouts(polygons, config, wall_top_z, chamfer_size, max_depth, offset_x, offset_y)
+                 if chamfers:
+                     cutters.append(chamfers)
+-                # a channel's top edge is chamfered like the finger holes around it
+-                carrier = _channel_carrier(config)
+-                hole_polys = [*polygons, carrier] if carrier is not None else polygons
+-                fh_chamfers = _make_finger_hole_chamfers(hole_polys, config, wall_top_z, chamfer_size, max_depth, offset_x, offset_y)
++                fh_chamfers = _make_finger_hole_chamfers(polygons, config, wall_top_z, chamfer_size, max_depth, offset_x, offset_y)
+                 if fh_chamfers:
+                     cutters.append(fh_chamfers)
+                 logger.info("chamfer cutouts: %.2fs", time.monotonic() - t1)
+ 
++        # finger channels are bin-level objects: they are cut whether or not the bin holds
++        # any tools, and held inside the interior like the pockets they join
++        channels = getattr(config, "channels", None) or []
++        if channels:
++            t1 = time.monotonic()
++            channel_cutters = _make_finger_channels(config, wall_top_z, max_depth, offset_x, offset_y)
++            if channel_cutters:
++                cutters.append(channel_cutters)
++            logger.info("finger channels (%d): %.2fs", len(channels), time.monotonic() - t1)
++
++        # a channel's top edge is chamfered like the finger holes around it, and like its
++        # slot the chamfer stops at the bin interior
++        carrier = _channel_carrier(config)
++        if getattr(config, 'cutout_chamfer', 0.0) > 0 and carrier is not None:
++            ch_chamfers = _make_finger_hole_chamfers(
++                [carrier], config, wall_top_z, config.cutout_chamfer, max_depth, offset_x, offset_y
++            )
++            ch_chamfers = _clip_cutter_to_interior(ch_chamfers, config, wall_top_z, max_depth)
++            if ch_chamfers:
++                cutters.append(ch_chamfers)
++
+         # text labels (recessed cutters + embossed body additions).
+         text_body = None
+         if config.text_labels:
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 2038f39..3637877 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -9,6 +9,7 @@ import { ToolBrowser } from '@/components/ToolBrowser'
+ import { getBin, updateBin, generateBinStl, nestBin, optimiseBin, getBinStlUrl, getBinZipUrl, getBinThreemfUrl, getBinInsertUrl, getImageUrl, listTools, updateTool } from '@/lib/api'
+ import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefaultBinConfig, saveDefaultBinConfig } from '@/lib/binDefaults'
+ import { binExportLabels } from '@/lib/binExports'
++import { layoutExtentMm } from '@/lib/cutouts'
+ import { downloadExport } from '@/lib/download'
+ import type { BinConfig, BinData, FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert, Undo2, Redo2 } from 'lucide-react'
+@@ -111,24 +112,20 @@ export default function BinPage() {
+     : null
+ 
+   const requiredGridSize = useMemo(() => {
+-    if (!autoSize || placedTools.length === 0) return null
++    if (!autoSize) return null
+ 
+     // size the grid around where the tools actually sit (their far edge plus the wall
+-    // margin) instead of around their bounding-box centre: the tools stay where they are
+-    let maxX = -Infinity, maxY = -Infinity
+-    for (const tool of placedTools) {
+-      for (const point of tool.points) {
+-        maxX = Math.max(maxX, point.x)
+-        maxY = Math.max(maxY, point.y)
+-      }
+-    }
++    // margin) instead of around their bounding-box centre: the tools stay where they are.
++    // the finger channels live in the bin too, so their footprints push the grid out as well
++    const extent = layoutExtentMm(placedTools, channels)
++    if (!extent) return null
+ 
+     const wallMargin = requiredWallMarginMm(paddingFit)
+     return {
+-      x: requiredGridUnitsForExtent(maxX, wallMargin, config.half_grid_base),
+-      y: requiredGridUnitsForExtent(maxY, wallMargin, config.half_grid_base),
++      x: requiredGridUnitsForExtent(extent.maxX, wallMargin, config.half_grid_base),
++      y: requiredGridUnitsForExtent(extent.maxY, wallMargin, config.half_grid_base),
+     }
+-  }, [autoSize, placedTools, paddingFit, config.half_grid_base])
++  }, [autoSize, placedTools, channels, paddingFit, config.half_grid_base])
+ 
+   const requiredGridError = requiredGridSize
+     ? getGridSizeError(requiredGridSize.x, requiredGridSize.y)
+diff --git a/frontend/src/components/BinEditor.channels.test.tsx b/frontend/src/components/BinEditor.channels.test.tsx
+index de67cf4..832df69 100644
+--- a/frontend/src/components/BinEditor.channels.test.tsx
++++ b/frontend/src/components/BinEditor.channels.test.tsx
+@@ -107,4 +107,26 @@ describe('BinEditor finger channels', () => {
+     expect(onChannelsChange.mock.calls.at(-1)![0]).toEqual([])
+     expect(onPlacedToolsChange).not.toHaveBeenCalled()
+   })
++
++  it('drags a channel that sticks out back inside instead of further out', () => {
++    // the channel sits at x = 110 (footprint 80..140) in a 126 mm bin: already past the wall.
++    // dragging it right pulls it back to the wall margin (x = 126 - 6.6 - 30 = 89.4)
++    const { onChannelsChange, at, shapes } = setup([channel(110, 40)])
++    fireEvent.mouseDown(shapes()[0], at(110, 40))
++    fireEvent.mouseMove(window, at(140, 40))
++    fireEvent.mouseUp(window)
++    const next = onChannelsChange.mock.calls.at(-1)![0] as FingerHole[]
++    expect(next[0].x).toBeCloseTo(89.4, 0)
++  })
++
++  it('cannot be dragged through the top wall either', () => {
++    const { onChannelsChange, at, shapes } = setup([channel(63, 10)])
++    fireEvent.mouseDown(shapes()[0], at(63, 10))
++    // 30 mm up: the wall margin 6.6 + half height 13 keeps the centre at y = 19.6
++    fireEvent.mouseMove(window, at(63, -20))
++    fireEvent.mouseUp(window)
++    const next = onChannelsChange.mock.calls.at(-1)![0] as FingerHole[]
++    expect(next[0].y).toBeCloseTo(6.6 + 13, 6)
++    expect(next[0].x).toBeCloseTo(63, 6)
++  })
+ })
+diff --git a/frontend/src/components/BinEditor.rotation.test.tsx b/frontend/src/components/BinEditor.rotation.test.tsx
+new file mode 100644
+index 0000000..4297786
+--- /dev/null
++++ b/frontend/src/components/BinEditor.rotation.test.tsx
+@@ -0,0 +1,96 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { TextLabel } from '@/types'
++
++const baseProps = {
++  placedTools: [],
++  onPlacedToolsChange: () => {},
++  textLabels: [] as TextLabel[],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++const label: TextLabel = {
++  id: 'l1', text: 'Wrench', x: 84, y: 42, font_size: 10, rotation: 0, emboss: true, depth: 0.5,
++}
++
++describe('BinEditor text label rotation', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup() {
++    const onTextLabelsChange = vi.fn()
++    const { container } = render(
++      <BinEditor {...baseProps} textLabels={[label]} onTextLabelsChange={onTextLabelsChange} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    // select the label, then grab one of its corner rotate handles
++    const hit = Array.from(container.querySelectorAll('svg rect')).find(
++      r => r.getAttribute('fill') === 'transparent' && (r.getAttribute('class') || '').includes('cursor-move')
++    )!
++    fireEvent.mouseDown(hit, at(84, 42))
++    fireEvent.mouseUp(window)
++    const handle = container.querySelector('svg rect[class*="cursor-rotate"]')!
++    return { container, onTextLabelsChange, at, handle }
++  }
++
++  // the drag starts due right of the label (angle 0); the move ends at `deg` off horizontal.
++  // the readout is read while the handle is still held: releasing clears it
++  function rotateTo(handle: Element, at: (x: number, y: number) => { clientX: number; clientY: number }, deg: number, shift = false) {
++    fireEvent.mouseDown(handle, at(84 + 20, 42))
++    const rad = (deg * Math.PI) / 180
++    fireEvent.mouseMove(window, { ...at(84 + 20 * Math.cos(rad), 42 + 20 * Math.sin(rad)), shiftKey: shift })
++    const readout = screen.getByTestId('rotate-readout').textContent
++    fireEvent.mouseUp(window)
++    return readout
++  }
++
++  it('pulls the label rotation onto the quarter turn with the shared magnet', () => {
++    const { onTextLabelsChange, at, handle } = setup()
++    // -86 degrees is 4 degrees from the quarter turn: it locks on 270
++    const readout = rotateTo(handle, at, -86)
++    expect(readout).toContain('270°')
++    const labels = onTextLabelsChange.mock.calls.at(-1)![0] as TextLabel[]
++    expect(labels[0].rotation).toBe(270)
++  })
++
++  it('leaves the label free with Shift held', () => {
++    const { onTextLabelsChange, at, handle } = setup()
++    const readout = rotateTo(handle, at, -86, true)
++    expect(readout).toContain('274°')
++    const labels = onTextLabelsChange.mock.calls.at(-1)![0] as TextLabel[]
++    expect(labels[0].rotation).toBeCloseTo(274, 6)
++  })
++
++  it('wraps a negative turn into [0, 360) instead of a negative angle', () => {
++    const { onTextLabelsChange, at, handle } = setup()
++    const readout = rotateTo(handle, at, -30)
++    expect(readout).toContain('330°')
++    const labels = onTextLabelsChange.mock.calls.at(-1)![0] as TextLabel[]
++    expect(labels[0].rotation).toBeCloseTo(330, 6)
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 9e2465b..7f6303e 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -4,11 +4,12 @@ import { useState, useRef, useCallback, useEffect } from 'react'
+ import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { snapToGrid as snapToGridUtil } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE, SNAP_GRID } from '@/lib/constants'
+-import { normaliseDegrees, snapQuarterTurn, snapRotationDegrees } from '@/lib/rotation'
+-import { bodyPlacementIsValid, clampBodyTranslation, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
++import { dragRotation, dragTargetDegrees, normaliseDegrees, rotationReadoutAnchor } from '@/lib/rotation'
++import { bodyPlacementIsValid, clampBodyTranslation, clampDeltaToWall, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
+ import { CHANNELS_ID, CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, cutoutFootprint, isRectangularCutout, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
+ import { resolvePocketDepth } from '@/lib/pocketDepth'
++import { labelHitBox } from '@/lib/labels'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+ 
+ interface Props {
+@@ -83,7 +84,7 @@ export function BinEditor({
+   const [snapEnabled, setSnapEnabled] = useState(false)
+   const [snapGrid, setSnapGrid] = useState(SNAP_GRID)
+   const [pendingLabel, setPendingLabel] = useState<{ x: number; y: number } | null>(null)
+-  const [rotateHud, setRotateHud] = useState<{ toolId: string; angle: number } | null>(null)
++  const [rotateHud, setRotateHud] = useState<{ x: number; y: number; angle: number } | null>(null)
+   const [pendingText, setPendingText] = useState('')
+   const [editingLabelId, setEditingLabelId] = useState<string | null>(null)
+   const [editingText, setEditingText] = useState('')
+@@ -377,25 +378,24 @@ export function BinEditor({
+         const cy = dragging.centerY
+ 
+         // snap the resulting angle to the nearest quarter turn unless Shift is held
+-        const targetDeg = shiftKey
+-          ? dragging.origRotation + rawDeg
+-          : snapQuarterTurn(dragging.origRotation + rawDeg)
++        const targetDeg = dragTargetDegrees(dragging.origRotation, rawDeg, shiftKey)
+         const deltaDeg = targetDeg - dragging.origRotation
+         const deltaRad = deltaDeg * (Math.PI / 180)
+         const cos = Math.cos(deltaRad)
+         const sin = Math.sin(deltaRad)
+         const displayDeg = normaliseDegrees(targetDeg)
+-        setRotateHud({ toolId: dragging.toolId, angle: displayDeg })
++        const rotatedPoints = dragging.origPoints.map(p => {
++          const pdx = p.x - cx
++          const pdy = p.y - cy
++          return { x: cx + pdx * cos - pdy * sin, y: cy + pdx * sin + pdy * cos }
++        })
++        setRotateHud({ ...rotationReadoutAnchor(rotatedPoints), angle: displayDeg })
+         const updated = currentTools.map(tool => {
+           if (tool.id !== dragging.toolId) return tool
+           return {
+             ...tool,
+             rotation: displayDeg,
+-            points: dragging.origPoints.map(p => {
+-              const pdx = p.x - cx
+-              const pdy = p.y - cy
+-              return { x: cx + pdx * cos - pdy * sin, y: cy + pdx * sin + pdy * cos }
+-            }),
++            points: rotatedPoints,
+             finger_holes: tool.finger_holes.map(fh => {
+               const orig = dragging.origHoles.find(h => h.id === fh.id)
+               if (!orig) return fh
+@@ -425,14 +425,17 @@ export function BinEditor({
+         if (paddingFit && hole) {
+           const footprint = cutoutFootprint({ ...hole, x: dragging.origX, y: dragging.origY })
+           const others = othersFor(dragging.toolId)
++          // the wall keep-out is a hard limit in every state: a cutout that already sticks out
++          // (the grid shrank, the padding was raised) is dragged back inside, never further out
++          let to = clampDeltaToWall(
++            [footprint], paddingFit, binWidthMm, binHeightMm,
++            { dx: newX - dragging.origX, dy: newY - dragging.origY },
++          )
+           if (bodyPlacementIsValid([footprint], others, paddingFit, binWidthMm, binHeightMm)) {
+-            const clamped = clampBodyTranslation(
+-              [footprint], others, paddingFit, binWidthMm, binHeightMm,
+-              { dx: 0, dy: 0 }, { dx: newX - dragging.origX, dy: newY - dragging.origY },
+-            )
+-            newX = dragging.origX + clamped.dx
+-            newY = dragging.origY + clamped.dy
++            to = clampBodyTranslation([footprint], others, paddingFit, binWidthMm, binHeightMm, { dx: 0, dy: 0 }, to)
+           }
++          newX = dragging.origX + to.dx
++          newY = dragging.origY + to.dy
+         }
+         setHolesFor(dragging.toolId, holes =>
+           holes.map(fh => (fh.id === dragging.holeId ? { ...fh, x: newX, y: newY } : fh)))
+@@ -457,6 +460,8 @@ export function BinEditor({
+           if (paddingFit) {
+             const others = othersFor(dragging.toolId)
+             const valid = (h: FingerHole) => bodyPlacementIsValid([cutoutFootprint(h)], others, paddingFit, binWidthMm, binHeightMm)
++            // one that already sticks out does not grow at all
++            if (!valid(next) && !valid(orig)) fitted = orig
+             if (valid(orig) && !valid(next)) {
+               const lerp = (t: number): FingerHole => ({
+                 ...orig,
+@@ -485,7 +490,7 @@ export function BinEditor({
+           const deltaAngle = (currentAngle - dragging.startAngle) * (180 / Math.PI)
+           const rawRot = dragging.origRotation + deltaAngle
+           // the same 7 degree quarter-turn magnet as the tool editor; Shift frees the turn
+-          const newRot = e.shiftKey ? rawRot % 360 : snapRotationDegrees(rawRot)
++          const newRot = dragRotation(dragging.origRotation, deltaAngle, e.shiftKey)
+           const candidate: FingerHole = { ...hole, x: dragging.centerX, y: dragging.centerY, rotation: newRot }
+           let rotation = newRot
+           if (paddingFit) {
+@@ -495,6 +500,10 @@ export function BinEditor({
+               rotation = hole.rotation ?? dragging.origRotation
+             }
+           }
++          setRotateHud({
++            ...rotationReadoutAnchor(cutoutFootprint({ ...candidate, rotation })),
++            angle: rotation,
++          })
+           setHolesFor(dragging.toolId, holes =>
+             holes.map(fh => (fh.id === dragging.holeId ? { ...fh, rotation } : fh)))
+         }
+@@ -515,14 +524,21 @@ export function BinEditor({
+       } else if (dragging.type === 'rotate-label') {
+         const currentAngle = Math.atan2(pos.y - dragging.centerY, pos.x - dragging.centerX)
+         const deltaAngle = (currentAngle - dragging.startAngle) * (180 / Math.PI)
++        // the same shared rotation as the tools and cutouts: quarter-turn magnet, Shift frees
++        const rotation = dragRotation(dragging.origRotation, deltaAngle, e.shiftKey)
++        const label = currentLabels.find(l => l.id === dragging.labelId)
++        if (label) {
++          const box = labelHitBox(label, (handleR * 2) / DISPLAY_SCALE)
++          setRotateHud({ x: box.maxX, y: box.minY, angle: rotation })
++        }
+         const updated = currentLabels.map(l => {
+           if (l.id !== dragging.labelId) return l
+-          return { ...l, rotation: (dragging.origRotation + deltaAngle) % 360 }
++          return { ...l, rotation }
+         })
+         onLabelsChange(updated)
+       }
+     })
+-  }, [dragging, screenToMm, snapToGrid, isInsideCutout, paddingFit, binWidthMm, binHeightMm])
++  }, [dragging, screenToMm, snapToGrid, isInsideCutout, paddingFit, binWidthMm, binHeightMm, handleR])
+ 
+   const handleMouseUp = useCallback(() => {
+     if (rafRef.current) {
+diff --git a/frontend/src/components/BinEditorCanvas.tsx b/frontend/src/components/BinEditorCanvas.tsx
+index 53ecb12..02c3572 100644
+--- a/frontend/src/components/BinEditorCanvas.tsx
++++ b/frontend/src/components/BinEditorCanvas.tsx
+@@ -4,6 +4,7 @@ import { RefObject } from 'react'
+ import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { polygonPathData, smoothPathData, simplifyPolygon, smoothEpsilon } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE } from '@/lib/constants'
++import { labelHitBox } from '@/lib/labels'
+ import { formatRotationDegrees } from '@/lib/rotation'
+ import { interiorInsetMm } from '@/lib/padding'
+ import { CutoutOverlay } from '@/components/CutoutOverlay'
+@@ -29,7 +30,7 @@ interface Props {
+   placedTools: PlacedTool[]
+   channels: FingerHole[]
+   selection: Selection
+-  rotateHud?: { toolId: string; angle: number } | null
++  rotateHud?: { x: number; y: number; angle: number } | null
+   clearance?: number
+   padding?: number
+   stackingLip?: boolean
+@@ -392,8 +393,9 @@ export function BinEditorCanvas({
+             const fontSize = label.font_size * DISPLAY_SCALE
+             const isSelected = selection?.type === 'label' && selection.labelId === label.id
+             const isEditing = editingLabelId === label.id
+-            const hitH = Math.max(fontSize * 1.4, handleR * 2)
+-            const hitW = Math.max(fontSize * label.text.length * 0.7, handleR * 4)
++            const box = labelHitBox(label, (handleR * 2) / DISPLAY_SCALE)
++            const hitH = (box.maxY - box.minY) * DISPLAY_SCALE
++            const hitW = (box.maxX - box.minX) * DISPLAY_SCALE
+ 
+             return (
+               <g key={label.id} transform={label.rotation !== 0 ? `rotate(${label.rotation} ${x} ${y})` : undefined}>
+@@ -482,20 +484,13 @@ export function BinEditorCanvas({
+ 
+           {/* live rotation readout while a tool is being rotated */}
+           {rotateHud && (() => {
+-            const tool = placedTools.find(t => t.id === rotateHud.toolId)
+-            if (!tool || tool.points.length === 0) return null
+-            let bMaxX = -Infinity, bMinY = Infinity
+-            for (const p of tool.points) {
+-              bMaxX = Math.max(bMaxX, p.x)
+-              bMinY = Math.min(bMinY, p.y)
+-            }
+             const label = formatRotationDegrees(rotateHud.angle)
+             const fontSize = handleR * 2.2
+             const padX = handleR * 1.1
+             const boxW = fontSize * 0.62 * label.length + padX * 2
+             const boxH = fontSize * 1.7
+-            const cx = bMaxX * DISPLAY_SCALE + handleR * 1.5
+-            const cy = bMinY * DISPLAY_SCALE - handleR * 2.5
++            const cx = rotateHud.x * DISPLAY_SCALE + handleR * 1.5
++            const cy = rotateHud.y * DISPLAY_SCALE - handleR * 2.5
+             return (
+               <g data-testid="rotate-readout" className="pointer-events-none">
+                 <rect
+@@ -519,9 +514,9 @@ export function BinEditorCanvas({
+             if (!label) return null
+             const x = label.x * DISPLAY_SCALE
+             const y = label.y * DISPLAY_SCALE
+-            const fontSize = label.font_size * DISPLAY_SCALE
+-            const hitH = Math.max(fontSize * 1.4, handleR * 2)
+-            const hitW = Math.max(fontSize * label.text.length * 0.7, handleR * 4)
++            const box = labelHitBox(label, (handleR * 2) / DISPLAY_SCALE)
++            const hitH = (box.maxY - box.minY) * DISPLAY_SCALE
++            const hitW = (box.maxX - box.minX) * DISPLAY_SCALE
+             const pad = handleR * 0.3
+             const bMinX = x - hitW / 2 - pad
+             const bMinY = y - hitH / 2 - pad
+diff --git a/frontend/src/components/BinEditorToolbar.rotation.test.tsx b/frontend/src/components/BinEditorToolbar.rotation.test.tsx
+index 3a5a2b1..f111c43 100644
+--- a/frontend/src/components/BinEditorToolbar.rotation.test.tsx
++++ b/frontend/src/components/BinEditorToolbar.rotation.test.tsx
+@@ -55,4 +55,15 @@ describe('bin editor rotation readout and quarter-turn steps', () => {
+     fireEvent.click(screen.getByRole('button', { name: 'Rotate 90° counter-clockwise' }))
+     expect(onRotateTool).toHaveBeenLastCalledWith('p1', -90)
+   })
++
++  it('reads out and steps a selected text label rotation', () => {
++    const onUpdateLabel = vi.fn()
++    const label = { id: 'l1', text: 'Wrench', x: 60, y: 40, font_size: 10, rotation: 180, emboss: true, depth: 0.5 }
++    render(<BinEditorToolbar {...baseProps} selectedTool={null} selectedLabel={label} onUpdateLabel={onUpdateLabel} />)
++    expect(screen.getByTestId('label-rotation').textContent).toBe('180°')
++    fireEvent.click(screen.getByRole('button', { name: 'Rotate 90° clockwise' }))
++    expect(onUpdateLabel).toHaveBeenLastCalledWith({ rotation: 270 })
++    fireEvent.click(screen.getByRole('button', { name: 'Rotate 90° counter-clockwise' }))
++    expect(onUpdateLabel).toHaveBeenLastCalledWith({ rotation: 90 })
++  })
+ })
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index 9a3b68e..eed6396 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -6,7 +6,7 @@ import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { SNAP_GRID_MIN, SNAP_GRID_MAX } from '@/lib/constants'
+ import { cutoutShapeLabel, isRectangularCutout } from '@/lib/cutouts'
+ import { NumericInput } from '@/components/NumericInput'
+-import { formatRotationDegrees } from '@/lib/rotation'
++import { formatRotationDegrees, normaliseDegrees } from '@/lib/rotation'
+ import { clampPocketDepth, resolvePocketDepth } from '@/lib/pocketDepth'
+ 
+ interface DepthInputProps {
+@@ -123,6 +123,37 @@ const tbBtn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-[7px] text-[11px]
+ const tbActive = 'bg-accent-muted text-accent'
+ const tbInactive = 'text-text-muted hover:text-text-secondary hover:bg-[rgba(255,255,255,0.03)]'
+ 
++/** Quarter-turn rotation buttons and a live degree readout: one control for the selected
++ *  tool and for the selected text label. */
++function RotationControl({ rotation, onRotate, testId }: { rotation: number; onRotate: (deltaDeg: number) => void; testId: string }) {
++  return (
++    <div
++      className="flex items-center gap-0.5 text-[10px] text-text-muted"
++      title="Rotation in degrees. Drag a corner handle to rotate; it snaps to 90° steps (hold Shift for free rotation)."
++    >
++      <button
++        type="button"
++        onClick={() => onRotate(-90)}
++        className="px-1 py-1 rounded-[6px] hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
++        aria-label="Rotate 90° counter-clockwise"
++      >
++        <RotateCcw className="w-3 h-3" />
++      </button>
++      <span data-testid={testId} className="min-w-[30px] text-center font-semibold tabular-nums text-text-primary">
++        {formatRotationDegrees(rotation)}
++      </span>
++      <button
++        type="button"
++        onClick={() => onRotate(90)}
++        className="px-1 py-1 rounded-[6px] hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
++        aria-label="Rotate 90° clockwise"
++      >
++        <RotateCw className="w-3 h-3" />
++      </button>
++    </div>
++  )
++}
++
+ export function BinEditorToolbar({
+   activeTool,
+   setActiveTool,
+@@ -242,30 +273,11 @@ export function BinEditorToolbar({
+             />
+           )}
+           {onRotateTool && (
+-            <div
+-              className="flex items-center gap-0.5 text-[10px] text-text-muted"
+-              title="Rotation in degrees. Drag a corner handle to rotate; it snaps to 90° steps (hold Shift for free rotation)."
+-            >
+-              <button
+-                type="button"
+-                onClick={() => onRotateTool(selectedTool.id, -90)}
+-                className="px-1 py-1 rounded-[6px] hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
+-                aria-label="Rotate 90° counter-clockwise"
+-              >
+-                <RotateCcw className="w-3 h-3" />
+-              </button>
+-              <span data-testid="tool-rotation" className="min-w-[30px] text-center font-semibold tabular-nums text-text-primary">
+-                {formatRotationDegrees(selectedTool.rotation || 0)}
+-              </span>
+-              <button
+-                type="button"
+-                onClick={() => onRotateTool(selectedTool.id, 90)}
+-                className="px-1 py-1 rounded-[6px] hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
+-                aria-label="Rotate 90° clockwise"
+-              >
+-                <RotateCw className="w-3 h-3" />
+-              </button>
+-            </div>
++            <RotationControl
++              rotation={selectedTool.rotation || 0}
++              onRotate={delta => onRotateTool(selectedTool.id, delta)}
++              testId="tool-rotation"
++            />
+           )}
+           <div
+             className="flex items-center gap-1 text-[10px] text-text-muted"
+@@ -346,6 +358,11 @@ export function BinEditorToolbar({
+               Recess
+             </button>
+           </div>
++          <RotationControl
++            rotation={selectedLabel.rotation || 0}
++            onRotate={delta => onUpdateLabel({ rotation: normaliseDegrees((selectedLabel.rotation || 0) + delta) })}
++            testId="label-rotation"
++          />
+           <button onClick={onRemoveLabel} className={`${tbBtn} text-red-400 hover:bg-red-900/20`}>
+             <Trash2 className="w-3 h-3" />
+           </button>
+diff --git a/frontend/src/lib/cutouts.test.ts b/frontend/src/lib/cutouts.test.ts
+index 919df02..579644c 100644
+--- a/frontend/src/lib/cutouts.test.ts
++++ b/frontend/src/lib/cutouts.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, it, expect } from 'vitest'
+-import { MIN_CUTOUT_SIZE_MM, cutoutFromDrag, isRectangularCutout, resizeRectCutout, resizeRoundCutout, roundedSquareRadius } from './cutouts'
++import { MIN_CUTOUT_SIZE_MM, cutoutFromDrag, isRectangularCutout, layoutExtentMm, resizeRectCutout, resizeRoundCutout, roundedSquareRadius } from './cutouts'
+ 
+ // guards issue #114: rectangle cutouts must resize below 10mm
+ describe('resizeRectCutout', () => {
+@@ -139,4 +139,17 @@ describe('isRectangularCutout', () => {
+     expect(isRectangularCutout('rounded_square')).toBe(true)
+     expect(isRectangularCutout('square')).toBe(false)
+   })
++
++  it('measures the layout extent across the tools and the finger channels', () => {
++    const tools = [{ points: [{ x: 10, y: 12 }, { x: 80, y: 40 }] }]
++    expect(layoutExtentMm(tools, [])).toEqual({ maxX: 80, maxY: 40 })
++    expect(layoutExtentMm([], [])).toBeNull()
++    // a 60 x 26 channel at (120, 60) reaches past the tools: x 150, y 73
++    const channel = { id: 'c1', x: 120, y: 60, radius: 13, width: 60, height: 26, rotation: 0, shape: 'stadium' as const }
++    const extent = layoutExtentMm(tools, [channel])!
++    expect(extent.maxX).toBeCloseTo(150, 6)
++    expect(extent.maxY).toBeCloseTo(73, 6)
++    // channels alone still size a bin
++    expect(layoutExtentMm([], [channel])).toEqual({ maxX: 150, maxY: 73 })
++  })
+ })
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index b5ec5a6..fd24e70 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -158,6 +158,29 @@ export function resizeRoundCutout(
+  * sampled, every rectangular family uses its bounding rectangle (a stadium's or a rounded
+  * square's corner is a little inside that rectangle, so the check is conservative there).
+  */
++/** The furthest x and y of a layout in millimetres: every placed tool's outline and every
++ *  finger channel's footprint. Null when the layout holds neither. */
++export function layoutExtentMm(
++  tools: { points: { x: number; y: number }[] }[],
++  channels: FingerHole[] = [],
++): { maxX: number; maxY: number } | null {
++  let maxX = -Infinity
++  let maxY = -Infinity
++  for (const tool of tools) {
++    for (const point of tool.points) {
++      maxX = Math.max(maxX, point.x)
++      maxY = Math.max(maxY, point.y)
++    }
++  }
++  for (const channel of channels) {
++    for (const point of cutoutFootprint(channel)) {
++      maxX = Math.max(maxX, point.x)
++      maxY = Math.max(maxY, point.y)
++    }
++  }
++  return maxX === -Infinity ? null : { maxX, maxY }
++}
++
+ export function cutoutFootprint(fh: FingerHole): { x: number; y: number }[] {
+   const shape = fh.shape || 'circle'
+   const r = fh.radius ?? 0
+diff --git a/frontend/src/lib/labels.test.ts b/frontend/src/lib/labels.test.ts
+new file mode 100644
+index 0000000..a22340a
+--- /dev/null
++++ b/frontend/src/lib/labels.test.ts
+@@ -0,0 +1,30 @@
++import { describe, expect, it } from 'vitest'
++import { labelHitBox } from './labels'
++import type { TextLabel } from '@/types'
++
++const label = (over: Partial<TextLabel> = {}): TextLabel => ({
++  id: 'l1', text: 'Wrench', x: 80, y: 40, font_size: 10, rotation: 0, emboss: true, depth: 0.5, ...over,
++})
++
++describe('text label hit box', () => {
++  it('wraps the label text, centred on its anchor', () => {
++    const box = labelHitBox(label(), 2)
++    // width 10 * 6 * 0.7 = 42 mm, height 10 * 1.4 = 14 mm
++    expect(box.maxX - box.minX).toBeCloseTo(42, 6)
++    expect(box.maxY - box.minY).toBeCloseTo(14, 6)
++    expect((box.minX + box.maxX) / 2).toBe(80)
++    expect((box.minY + box.maxY) / 2).toBe(40)
++  })
++
++  it('never gets smaller than the grab target', () => {
++    const box = labelHitBox(label({ text: 'x', font_size: 2 }), 6)
++    expect(box.maxY - box.minY).toBeCloseTo(6, 6)
++    expect(box.maxX - box.minX).toBeCloseTo(12, 6)
++  })
++
++  it('grows with the text length', () => {
++    const short = labelHitBox(label({ text: 'A' }), 2)
++    const long = labelHitBox(label({ text: 'Socket' }), 2)
++    expect(long.maxX - long.minX).toBeGreaterThan(short.maxX - short.minX)
++  })
++})
+diff --git a/frontend/src/lib/labels.ts b/frontend/src/lib/labels.ts
+new file mode 100644
+index 0000000..dff4214
+--- /dev/null
++++ b/frontend/src/lib/labels.ts
+@@ -0,0 +1,23 @@
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { TextLabel } from '@/types'
++
++export interface LabelBox {
++  minX: number
++  minY: number
++  maxX: number
++  maxY: number
++}
++
++/** A text label's box on the bin canvas, in millimetres: its text extent, never smaller than
++ *  the grab target (`minSideMm`, the canvas handle's hit size). The canvas draws the hit rect
++ *  and selection frame from this; the rotation readout hangs off its top-right corner. */
++export function labelHitBox(label: TextLabel, minSideMm: number = (28 * 2) / DISPLAY_SCALE): LabelBox {
++  const height = Math.max(label.font_size * 1.4, minSideMm)
++  const width = Math.max(label.font_size * label.text.length * 0.7, minSideMm * 2)
++  return {
++    minX: label.x - width / 2,
++    minY: label.y - height / 2,
++    maxX: label.x + width / 2,
++    maxY: label.y + height / 2,
++  }
++}
+diff --git a/frontend/src/lib/padding.test.ts b/frontend/src/lib/padding.test.ts
+index 8a2ad0c..0386a64 100644
+--- a/frontend/src/lib/padding.test.ts
++++ b/frontend/src/lib/padding.test.ts
+@@ -1,5 +1,6 @@
+ import { describe, expect, it } from 'vitest'
+ import {
++  clampDeltaToWall,
+   clampTranslation,
+   haloRadiusMm,
+   interiorInsetMm,
+@@ -96,4 +97,28 @@ describe('padding geometry', () => {
+     const broken = square(80, 10, 60)
+     expect(placementIsValid(broken, [fixed], fit, 168, 168)).toBe(false)
+   })
++
++  it('holds a cutout inside the wall keep-out, from inside and from outside it', () => {
++    const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true } // 6.6 mm margin
++    const rect = [{ x: 90, y: 27 }, { x: 150, y: 27 }, { x: 150, y: 53 }, { x: 90, y: 53 }] // 60 x 26
++    // inside: dragging right stops the far edge 6.6 mm from the 126 mm wall -> dx = 126 - 6.6 - 150
++    const pullBack = clampDeltaToWall([rect], fit, 126, 84, { dx: 40, dy: 0 })
++    expect(pullBack.dx).toBeCloseTo(126 - 6.6 - 150, 6)
++    expect(pullBack.dy).toBe(0)
++    // a cutout already past the wall is held at the limit, whether left alone or pushed out
++    expect(clampDeltaToWall([rect], fit, 126, 84, { dx: 0, dy: 0 }).dx).toBeCloseTo(-30.6, 6)
++    expect(clampDeltaToWall([rect], fit, 126, 84, { dx: 40, dy: 0 }).dx).toBeCloseTo(-30.6, 6)
++    // and dragging it back in is allowed as far as the wall on the other side
++    expect(clampDeltaToWall([rect], fit, 126, 84, { dx: -60, dy: 0 }).dx).toBeCloseTo(-60, 6)
++    // and the left wall stops it the same way
++    const left = clampDeltaToWall([[{ x: 40, y: 27 }, { x: 100, y: 27 }, { x: 100, y: 53 }, { x: 40, y: 53 }]], fit, 126, 84, { dx: -80, dy: 0 })
++    expect(left.dx).toBeCloseTo(6.6 - 40, 6)
++  })
++
++  it('centres a body wider than the interior instead of pushing it out one side', () => {
++    const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++    const wide = [{ x: 0, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 60 }, { x: 0, y: 60 }] // 140 > 126 - 13.2
++    const clamped = clampDeltaToWall([wide], fit, 126, 84, { dx: 10, dy: 0 })
++    expect(clamped.dx).toBeCloseTo((6.6 - 0 + 126 - 6.6 - 140) / 2, 6)
++  })
+ })
+diff --git a/frontend/src/lib/padding.ts b/frontend/src/lib/padding.ts
+index 4178525..e0ad94e 100644
+--- a/frontend/src/lib/padding.ts
++++ b/frontend/src/lib/padding.ts
+@@ -253,6 +253,32 @@ export function bodyPlacementIsValid(
+   ))
+ }
+ 
++/** Clamp a translation so every polygon stays inside the wall keep-out. Different from
++ * clampBodyTranslation in that the start need not be valid: a body that already sticks out
++ * (the grid shrank, the padding was raised) is dragged back to the limit, never further out.
++ * A body wider than the interior ends up centred. */
++export function clampDeltaToWall(
++  polys: PadPoint[][],
++  fit: PaddingConfig,
++  binWidthMm: number,
++  binHeightMm: number,
++  to: { dx: number; dy: number },
++): { dx: number; dy: number } {
++  const margin = requiredWallMarginMm(fit)
++  const all = polys.flat()
++  if (all.length === 0) return { dx: to.dx, dy: to.dy }
++  const b = boundsOf(all)
++  const axis = (d: number, min: number, max: number, limit: number) => {
++    const lo = margin - min
++    const hi = limit - margin - max
++    return lo > hi ? (lo + hi) / 2 : Math.min(Math.max(d, lo), hi)
++  }
++  return {
++    dx: axis(to.dx, b.minX, b.maxX, binWidthMm),
++    dy: axis(to.dy, b.minY, b.maxY, binHeightMm),
++  }
++}
++
+ /**
+  * Furthest offset between `from` and `to` that keeps every polygon of the body valid: the drag
+  * stops at the wall keep-out or the padding limit of whichever polygon reaches it first.
+diff --git a/frontend/src/lib/rotation.test.ts b/frontend/src/lib/rotation.test.ts
+index 9024502..5bf2817 100644
+--- a/frontend/src/lib/rotation.test.ts
++++ b/frontend/src/lib/rotation.test.ts
+@@ -1,8 +1,11 @@
+ import { describe, expect, it } from 'vitest'
+ import {
++  dragRotation,
++  dragTargetDegrees,
+   formatRotationDegrees,
+   normaliseDegrees,
+   QUARTER_TURN_SNAP_DEG,
++  rotationReadoutAnchor,
+   snapQuarterTurn,
+   snapRotationDegrees,
+ } from './rotation'
+@@ -40,6 +43,24 @@ describe('quarter-turn rotation snapping', () => {
+     expect(normaliseDegrees(450)).toBe(90)
+   })
+ 
++  it('turns a rotate drag into a snapped quarter turn unless Shift frees it', () => {
++    // 4 degrees off the quarter turn locks on it; 10 degrees away stays free
++    expect(dragTargetDegrees(0, 86, false)).toBe(90)
++    expect(dragTargetDegrees(0, 80, false)).toBe(80)
++    expect(dragRotation(0, -86, false)).toBe(270)
++    expect(dragRotation(0, -80, false)).toBeCloseTo(280, 6)
++    // Shift passes the raw angle through, wrapped into [0, 360)
++    expect(dragRotation(0, -86, true)).toBeCloseTo(274, 6)
++    expect(dragRotation(90, 10, true)).toBe(100)
++    // the magnet works from any starting angle, e.g. 180 + 5 -> 180, 180 + 85 -> 270
++    expect(dragRotation(180, 5, false)).toBe(180)
++    expect(dragRotation(180, 85, false)).toBe(270)
++  })
++
++  it('anchors the rotation badge on the top-right of the box', () => {
++    expect(rotationReadoutAnchor([{ x: 10, y: 20 }, { x: 60, y: 5 }, { x: 30, y: 40 }])).toEqual({ x: 60, y: 5 })
++  })
++
+   it('formats the readout badge in whole degrees', () => {
+     expect(formatRotationDegrees(0)).toBe('0°')
+     expect(formatRotationDegrees(90)).toBe('90°')
+diff --git a/frontend/src/lib/rotation.ts b/frontend/src/lib/rotation.ts
+index 52f6c48..44d84b0 100644
+--- a/frontend/src/lib/rotation.ts
++++ b/frontend/src/lib/rotation.ts
+@@ -25,6 +25,41 @@ export function snapRotationDegrees(deg: number, tolerance: number = QUARTER_TUR
+   return normaliseDegrees(snapQuarterTurn(deg, tolerance))
+ }
+ 
++/** The angle a rotate drag asks for: the start rotation plus the pointer's travel, pulled to
++ *  the nearest quarter turn by the shared magnet unless `free` (Shift) frees the turn. The
++ *  result is unwrapped, for callers that rotate a body and derive their delta from it. */
++export function dragTargetDegrees(
++  origRotation: number,
++  deltaDeg: number,
++  free: boolean,
++  tolerance: number = QUARTER_TURN_SNAP_DEG,
++): number {
++  const raw = origRotation + deltaDeg
++  return free ? raw : snapQuarterTurn(raw, tolerance)
++}
++
++/** A rotatable thing's new angle from a drag: dragTargetDegrees wrapped into [0, 360).
++ *  The one rotate rule behind the tool, cutout and text-label handles. */
++export function dragRotation(
++  origRotation: number,
++  deltaDeg: number,
++  free: boolean,
++  tolerance: number = QUARTER_TURN_SNAP_DEG,
++): number {
++  return normaliseDegrees(dragTargetDegrees(origRotation, deltaDeg, free, tolerance))
++}
++
++/** Where the rotation badge hangs: the top-right corner of the rotated body's box, in mm. */
++export function rotationReadoutAnchor(points: { x: number; y: number }[]): { x: number; y: number } {
++  let maxX = -Infinity
++  let minY = Infinity
++  for (const p of points) {
++    maxX = Math.max(maxX, p.x)
++    minY = Math.min(minY, p.y)
++  }
++  return { x: maxX, y: minY }
++}
++
+ /** Human-readable degree readout for the canvas badge: whole degrees, e.g. "90°". */
+ export function formatRotationDegrees(deg: number): string {
+   const rounded = Math.round(normaliseDegrees(deg))

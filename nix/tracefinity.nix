@@ -53,6 +53,7 @@ let
       ./../patches/tracefinity-side-thickness.patch
       ./../patches/tracefinity-thickness-depth.patch
       ./../patches/tracefinity-core-dedupe.patch
+      ./../patches/tracefinity-label-rotation-channel-limits.patch
     ];
   };
 
@@ -377,6 +378,7 @@ in
           src/lib/thickness.test.ts \
           src/lib/pocketDepth.test.ts \
           src/lib/imageEditor.test.ts \
+          src/lib/labels.test.ts \
           src/components/ThicknessDialog.test.tsx \
           src/lib/cutouts.test.ts \
           src/lib/units.test.ts \
@@ -395,6 +397,7 @@ in
           src/components/BinEditor.holeDrag.test.tsx \
           src/components/BinEditor.cutoutHandles.test.tsx \
           src/components/BinEditor.channels.test.tsx \
+          src/components/BinEditor.rotation.test.tsx \
           src/components/BinEditorToolbar.depth.test.tsx \
           src/components/BinConfigurator.test.ts \
           src/components/BinConfigurator.depth.test.tsx \

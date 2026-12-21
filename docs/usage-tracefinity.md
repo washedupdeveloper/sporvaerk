@@ -135,9 +135,19 @@ turns them into one slot (the finger reaches every tool along it). Its Depth fie
 own cutout depth; **Remove cutout**
 deletes only the channel. Channels are saved with the bin, survive edits to any tool and are
 cut into the STL at the pocket depth. With a cutout chamfer set, the channel's top edge is
-chamfered like the finger holes (clamped to its own depth). (Tracefinity has no foam / DXF
-export: foam cut sheets come from the planner's `outline2tray` -> `tray2foam` flow, which
-never sees a bin or a channel.)
+chamfered like the finger holes (clamped to its own depth). A channel is held inside the bin
+wall like a cutout: the wall keep-out stops its drag and its resize whatever state it starts
+in (one that sticks out after the grid shrank is dragged back in, never further out), it
+counts towards the auto-size grid, and its cut and chamfer are clipped to the bin interior so
+they can never breach the wall. A bin with no tools is cut with its channels too.
+(Tracefinity has no foam / DXF export: foam cut sheets come from the planner's `outline2tray`
+-> `tray2foam` flow, which never sees a bin or a channel.)
+
+**Text labels.** With **Text** click the bin to place a label, type it and press Enter. Select
+a label and drag its box to move it; the four corner handles turn it with the same 7 degree
+quarter-turn magnet as the tools and cutouts (hold Shift to turn freely). While a handle is
+held the angle shows in a badge beside the label, and the toolbar reads the rotation out with
+a pair of 90 degree step buttons.
 
 **Centred cutouts.** A cutout is placed as one cutout, its centre aligned to the tool's
 centre line — the middle of the outline's bounding box, perpendicular to its longer side
