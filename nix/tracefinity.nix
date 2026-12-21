@@ -228,6 +228,8 @@ in
           ${launcher}/bin/tracefinity --help > help.txt
           grep -q -- '--data-dir' help.txt
           grep -q -- '--port' help.txt
+          # birefnet-lite first: it is the primary/default tracer (the best local CPU model)
+          grep -q 'TRACERS="birefnet-lite,isnet"' ${launcher}/bin/tracefinity
           ${launcher}/bin/tracefinity --help --data-dir "$work/never-created" > /dev/null
           test ! -e "$work/never-created"
           ${launcher}/bin/tracefinity --data-dir "$work/never-created" --help > /dev/null
@@ -239,7 +241,7 @@ in
           grep -q 'unknown argument' err.txt
           # the patched editor ships the stadium finger slot (the build compiled the patched TS)
           grep -rq 'Stadium slot' ${frontend}
-          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped" > $out
+          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer" > $out
         '';
 
     # The stadium finger slot patch: schema, capsule profile, cutter, chamfer, bin volume.

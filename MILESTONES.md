@@ -333,6 +333,23 @@ cookie. `native` remains one option away for anyone who wants the login back.
 
 **Size:** XS. **Depends:** M7b (the service).
 
+## M11 — BiRefNet Lite as the default tracer
+
+**Goal:** the default local tracer is the best one packaged for this CPU-only host.
+
+**Deliverables:** `TRACERS="birefnet-lite,isnet"` in `nix/tracefinity-launcher.sh` (order =
+primary tracer); `checks.tracefinity-surface` greps it; `e2e-tracefinity` asserts
+`GET /api/api-keys` reports `BiRefNet Lite` and `tracers[0].id == "birefnet-lite"`; docs and
+`openspec/project.md`.
+
+**Status (done 2026-12-21):** Tracefinity takes its default tracer from
+`settings.available_tracers[0]`, i.e. the first id in `TRACERS`, and the UI preselects the
+same list's first entry (unless the browser has a saved preference). With `birefnet-lite`
+first, a trace request without a `tracer` field — and the UI's default — is BiRefNet Lite;
+`isnet` remains explicitly requestable. The earlier default was `isnet` (the weaker model).
+
+**Size:** XS. **Depends:** M1 (packaging).
+
 ## Dependency graph
 
 ```

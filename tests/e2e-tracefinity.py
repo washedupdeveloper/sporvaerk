@@ -128,6 +128,16 @@ def main() -> int:
     code, st = api.json("GET", "/api/auth/status")
     check("authenticated after setup", st.get("authenticated") is True and st.get("setup_required") is False, str(st))
 
+    # --- the default (primary) tracer is the best packaged local model
+    code, keys = api.json("GET", "/api/api-keys")
+    tracers = keys.get("tracers") or []
+    check(
+        "the default tracer is BiRefNet Lite",
+        code == 200 and keys.get("provider_label") == "BiRefNet Lite"
+        and bool(tracers) and tracers[0].get("id") == "birefnet-lite",
+        str(keys)[:200],
+    )
+
     # --- upload the fixture
     fixture_path = sys.argv[3]
     with open(fixture_path, "rb") as f:

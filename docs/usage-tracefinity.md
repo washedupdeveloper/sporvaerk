@@ -30,11 +30,15 @@ nginx/     generated config and temp directories
 
 ## Tracers
 
-The packaged tracer set is `isnet` (default, ~0.8 s, ~2 GB RAM) and `birefnet-lite` (~3.6 s,
-~13 GB RAM, better on shiny metal). Both run on CPU with ONNX Runtime — upstream supports only
-CPU or CUDA, and the RX 9070 XT has no CUDA path here. `inspyrenet` is not packaged (it needs
-torch and `transparent-background`, neither in this closure). Remote tracers (Gemini, fal,
-Replicate) are not configured; no API keys are read.
+The packaged tracer set is `birefnet-lite` (the default: BiRefNet Lite, the most capable
+local model that runs on CPU, better on shiny metal, ~3.6 s, ~13 GB RAM) followed by `isnet`
+(IS-Net, the fast fallback, ~0.8 s, ~2 GB RAM). Tracefinity's primary tracer is the first
+id in `TRACERS`: the tracer a request without a `tracer` field uses, the one the UI
+preselects, and the one `GET /api/api-keys` reports as `provider_label`. Both run on CPU
+with ONNX Runtime — upstream supports only CPU or CUDA, and the RX 9070 XT has no CUDA path
+here. `inspyrenet` is not packaged (it needs torch and `transparent-background`, neither in
+this closure). Remote tracers (Gemini, fal, Replicate) are not configured; no API keys are
+read.
 
 Model weights are fixed-output derivations, so the first trace needs no network. The pin is
 checked against upstream's md5 table in `nix/tracefinity.nix`.

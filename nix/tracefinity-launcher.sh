@@ -12,7 +12,9 @@ DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sporvaerk"
 PORT=3000
 BACKEND_PORT=8000
 FRONTEND_PORT=3001
-TRACERS="isnet,birefnet-lite"
+# Order matters: Tracefinity's primary/default tracer is the first id (available_tracers[0]),
+# used when a trace request names none and preselected by the UI.
+TRACERS="birefnet-lite,isnet"
 
 usage() {
   cat <<EOF

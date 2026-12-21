@@ -16,7 +16,7 @@ it later as a pinned input.
 - **Reuse over rebuild.** Tracefinity traces; OpenSCAD generates bins; SolidCraft is CAD;
   `andymai/gridfinity-layout-tool` owns layout. This repo owns packaging, glue and the
   outline -> drawer-scale foam sheet.
-- **Tracefinity is CPU-only** (`TRACEFINITY_ONNX_PROVIDER=cpu`, `TRACERS=isnet,birefnet-lite`).
+- **Tracefinity is CPU-only** (`TRACEFINITY_ONNX_PROVIDER=cpu`, `TRACERS=birefnet-lite,isnet`).
   Upstream supports CPU or CUDA only; `inspyrenet` is excluded because it is the one tracer
   needing torch and `transparent-background`, which nixpkgs lacks.
 - **Tracefinity state is JSON, not a database**: one uvicorn worker, everything under
