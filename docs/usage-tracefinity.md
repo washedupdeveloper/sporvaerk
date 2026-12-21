@@ -139,12 +139,17 @@ chamfered like the finger holes (clamped to its own depth). A channel is held in
 wall like a cutout: the wall keep-out stops its drag and its resize whatever state it starts
 in (one that sticks out after the grid shrank is dragged back in, never further out), it
 counts towards the auto-size grid, and its cut and chamfer are clipped to the bin interior so
-they can never breach the wall. A bin with no tools is cut with its channels too.
+they can never breach the wall. **Nest tools** and **Optimise layout** keep the channels too:
+when a layout packs the tools into a smaller grid, every channel is pulled back inside the
+wall keep-out (`inset + clearance + padding`) of the new grid. A bin with no tools is cut with
+its channels too.
 (Tracefinity has no foam / DXF export: foam cut sheets come from the planner's `outline2tray`
 -> `tray2foam` flow, which never sees a bin or a channel.)
 
 **Text labels.** With **Text** click the bin to place a label, type it and press Enter. Select
-a label and drag its box to move it; the four corner handles turn it with the same 7 degree
+a label and drag its box to move it — freely anywhere in the bin, across tool outlines too (a
+label whose anchor lies inside a tool outline sits on the pocket floor, elsewhere on the bin
+surface). The four corner handles turn it with the same 7 degree
 quarter-turn magnet as the tools and cutouts (hold Shift to turn freely). While a handle is
 held the angle shows in a badge beside the label, and the toolbar reads the rotation out with
 a pair of 90 degree step buttons.

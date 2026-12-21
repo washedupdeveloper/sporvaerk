@@ -569,6 +569,41 @@ def main() -> int:
                 check("optimise layout is deterministic", same, f"{code}")
                 print(f"  optimise: wide {wgx:g}x{wgy:g} ({wcells} cells), tall {tgx:g}x{tgy:g} ({tcells} cells) vs nest {gx:g}x{gy:g} ({cells} cells), gap {ogap:.2f} mm")
 
+                # a bin-level finger channel is not carried by the packer: when a layout
+                # shrinks the grid, the channel must be held inside the wall keep-out
+                # (inset + clearance + padding) on both axes
+                ch_margin = inset + clearance + pad
+                ch = {"id": "c1", "x": wgx * 42.0 + 22.0, "y": wgy * 42.0 + 9.0, "radius": 13.0,
+                      "width": 60.0, "height": 26.0, "rotation": 0.0, "shape": "stadium"}
+                code, _ = api.json("PUT", f"/api/bins/{nid}", {"channels": [ch]})
+                check("a finger channel is saved near the far corner", code == 200, str(code))
+                code, kept = api.json("POST", f"/api/bins/{nid}/nest", {"padding": pad})
+                kcfg = (kept.get("bin_config") or {}) if code == 200 else {}
+                kgx, kgy = float(kcfg.get("grid_x", 0)), float(kcfg.get("grid_y", 0))
+                kch = (kept.get("channels") or [{}])[0] if code == 200 else {}
+                kx, ky = float(kch.get("x", -1)), float(kch.get("y", -1))
+                check(
+                    "nest keeps the finger channel inside the wall keep-out",
+                    code == 200
+                    and kx - 30.0 >= ch_margin - 1e-6 and kx + 30.0 <= kgx * 42.0 - ch_margin + 1e-6
+                    and ky - 13.0 >= ch_margin - 1e-6 and ky + 13.0 <= kgy * 42.0 - ch_margin + 1e-6,
+                    f"channel ({kx:.2f}, {ky:.2f}) in {kgx:g}x{kgy:g} grid, margin {ch_margin:g} mm",
+                )
+                code, optch = api.json("POST", f"/api/bins/{nid}/optimise", {"padding": pad, "orientation": "wide"})
+                och = (optch.get("channels") or [{}])[0] if code == 200 else {}
+                ogx = float((optch.get("bin_config") or {}).get("grid_x", 0)) if code == 200 else 0.0
+                ogy = float((optch.get("bin_config") or {}).get("grid_y", 0)) if code == 200 else 0.0
+                check(
+                    "optimise keeps the finger channel inside the wall keep-out",
+                    code == 200
+                    and float(och.get("x", -1)) - 30.0 >= ch_margin - 1e-6
+                    and float(och.get("x", -1)) + 30.0 <= ogx * 42.0 - ch_margin + 1e-6
+                    and float(och.get("y", -1)) - 13.0 >= ch_margin - 1e-6
+                    and float(och.get("y", -1)) + 13.0 <= ogy * 42.0 - ch_margin + 1e-6,
+                    f"channel ({och.get('x')}, {och.get('y')}) in {ogx:g}x{ogy:g} grid, margin {ch_margin:g} mm",
+                )
+                api.json("PUT", f"/api/bins/{nid}", {"channels": []})
+
             code, opt_empty = api.json("POST", f"/api/bins/{empty_bin['id']}/optimise", {})
             check("optimising a bin with no tools is refused with 400", code == 400 and "no tools" in str(opt_empty), f"{code} {str(opt_empty)[:200]}")
 

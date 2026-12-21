@@ -54,6 +54,7 @@ let
       ./../patches/tracefinity-thickness-depth.patch
       ./../patches/tracefinity-core-dedupe.patch
       ./../patches/tracefinity-label-rotation-channel-limits.patch
+      ./../patches/tracefinity-label-drag-channel-keepout.patch
     ];
   };
 
@@ -398,6 +399,7 @@ in
           src/components/BinEditor.cutoutHandles.test.tsx \
           src/components/BinEditor.channels.test.tsx \
           src/components/BinEditor.rotation.test.tsx \
+          src/components/BinEditor.labels.test.tsx \
           src/components/BinEditorToolbar.depth.test.tsx \
           src/components/BinConfigurator.test.ts \
           src/components/BinConfigurator.depth.test.tsx \

@@ -702,3 +702,18 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   `padding.test.ts`, +1 `cutouts.test.ts`, +1 toolbar rotation, +3 `BinEditor.rotation.test.tsx`,
   +2 channels); backend 47 (+1 clipped cutter extents, +1 generated bin removal = clipped area
   x depth).
+
+## M40 — text labels drag freely after a layout; nest and optimise keep finger channels inside the wall keep-out (done)
+
+- Label drag: `BinEditor.tsx` drops the same-zone guard (`wasInCutout !== nowInCutout -> return`)
+  and its `isInsideCutout` / `pointInRing` helpers; a label follows the pointer across tool
+  outlines in either direction and the generator resolves its height from the anchor's zone
+  (pocket floor inside a cutout, bin surface otherwise). The guard trapped a label that
+  **Optimise layout** had left over a tool outline.
+- Channel keep-out after a layout: backend `services/nesting.py` gains `channel_half_extents`
+  (rotated box for the rectangular family, radius for a circle — the backend twin of
+  `cutoutFootprint`) and `clamp_channels_to_wall` (footprint keeps `inset + clearance + padding`
+  from every wall, a channel wider than the keep-out is centred); `_layout_bin` (nest and
+  optimise) clamps the bin's channels into the wall keep-out of the grid it chose.
+- Tests: frontend 33 files / 247 (+1 file, +2 `BinEditor.labels.test.tsx`); backend nesting 26
+  (+5); `tests/e2e-tracefinity.py` nest/optimise channel checks.

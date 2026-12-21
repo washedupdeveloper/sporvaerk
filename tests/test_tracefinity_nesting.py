@@ -13,9 +13,10 @@ import pytest
 from pydantic import ValidationError
 from shapely.geometry import Polygon
 
-from app.models.schemas import BinConfig, BinParams, BinUpdateRequest
+from app.models.schemas import BinConfig, BinParams, BinUpdateRequest, FingerHole
 from app.services.nesting import (
     NestInput,
+    clamp_channels_to_wall,
     grid_for,
     layout_violations,
     nest_placed_tools,
@@ -295,3 +296,51 @@ def test_nest_request_carries_the_container_orientation():
     assert NestBinRequest(padding=2.0, orientation="tall").orientation == "tall"
     with pytest.raises(ValidationError):
         NestBinRequest(orientation="square")
+
+
+def _channel(x: float, y: float, rotation: float = 0.0) -> FingerHole:
+    return FingerHole(id="c1", x=x, y=y, radius=13.0, width=60.0, height=26.0,
+                      rotation=rotation, shape="stadium")
+
+
+def test_a_channel_near_the_wall_is_pulled_inside_the_shrunken_grid():
+    """The grid shrank under a bin-level slot: nest/optimise clamp it to the wall keep-out."""
+    # a 5 x 4 grid is 210 x 168 mm; padding 10, clearance 1, inset 2.6 -> keep-out 13.6 mm
+    ch = _channel(180.0, 42.0)  # spans x 150..210: flush against the wall
+    clamp_channels_to_wall([ch], 5.0, 4.0, 1.0, 10.0, 2.6)
+    assert ch.x == pytest.approx(210.0 - 13.6 - 30.0)
+    assert ch.y == pytest.approx(42.0)
+
+
+def test_a_channel_already_inside_the_keepout_is_left_alone():
+    ch = _channel(100.0, 80.0)
+    clamp_channels_to_wall([ch], 5.0, 4.0, 1.0, 10.0, 2.6)
+    assert (ch.x, ch.y) == (100.0, 80.0)
+
+
+def test_a_channel_wider_than_the_keepout_is_centred():
+    # a 2 x 2 grid is 84 mm: the 60 mm footprint cannot keep 13.6 mm on both sides (14.8 mm
+    # of interior left), so the channel is centred on that axis and clamped on the other
+    ch = _channel(10.0, 10.0)
+    clamp_channels_to_wall([ch], 2.0, 2.0, 1.0, 10.0, 2.6)
+    assert ch.x == pytest.approx(42.0)
+    assert ch.y == pytest.approx(13.6 + 13.0)
+
+
+def test_a_rotated_channel_is_clamped_by_its_rotated_footprint():
+    # a 60 x 26 stadium turned 90 degrees is 26 wide and 60 tall: half extents 13 x 30
+    ch = _channel(58.0, 150.0, rotation=90.0)
+    clamp_channels_to_wall([ch], 5.0, 4.0, 1.0, 10.0, 2.6)
+    assert ch.x == pytest.approx(58.0)
+    assert ch.y == pytest.approx(168.0 - 13.6 - 30.0)
+
+
+def test_nest_pulls_a_finger_channel_inside_the_packed_grid():
+    tools = [_tool("a", 70.0, 50.0), _tool("b", 70.0, 50.0)]
+    results, gx, gy = nest_placed_tools(tools, 1.0, 10.0, 2.6, False)
+    assert layout_violations(results, gx, gy, 1.0, 10.0, 2.6) == []
+    ch = _channel(gx * 42.0 + 20.0, 42.0)  # left over from a wider bin
+    clamp_channels_to_wall([ch], gx, gy, 1.0, 10.0, 2.6)
+    margin = 2.6 + 1.0 + 10.0
+    assert ch.x + 30.0 <= gx * 42.0 - margin + 1e-6
+    assert ch.x - 30.0 >= margin - 1e-6

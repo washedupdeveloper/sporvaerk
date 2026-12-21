@@ -1,0 +1,233 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index edc49db..d3f00b8 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -98,7 +98,7 @@ from app.services.thickness import effective_depth_override as _effective_depth_
+ from app.services.thickness import profile_extremes as _profile_extremes
+ from app.services.thickness import thickness_mm as _thickness_mm
+ from app.services.image_service import generate_tool_thumbnail
+-from app.services.nesting import NestInput, nest_placed_tools, optimise_placed_tools
++from app.services.nesting import NestInput, clamp_channels_to_wall, nest_placed_tools, optimise_placed_tools
+ from shapely.geometry import Polygon as ShapelyPolygon
+ from app.services.photo_checks import check_photo, extract_focal_length_35mm
+ from app.services.photo_station_store import PhotoStationStore
+@@ -2489,6 +2489,16 @@ def _layout_bin(bin_id: str, req_padding, req_orientation, user_id: str, *, opti
+         )
+ 
+     _apply_layout(bin_data, results, grid_x, grid_y)
++    # a finger channel is a bin-level slot the packer does not carry: the grid just chosen
++    # may be smaller than the one it was placed in, so keep it inside the wall keep-out
++    clamp_channels_to_wall(
++        bin_data.channels or [],
++        grid_x,
++        grid_y,
++        bc.cutout_clearance,
++        padding,
++        bin_interior_inset(bc.wall_thickness, bc.stacking_lip),
++    )
+     user_bins.set(bin_id, bin_data)
+     return bin_data
+ 
+diff --git a/backend/app/services/nesting.py b/backend/app/services/nesting.py
+index 8cdadd9..ab9a426 100644
+--- a/backend/app/services/nesting.py
++++ b/backend/app/services/nesting.py
+@@ -208,6 +208,51 @@ def padding_violations(
+     return problems
+ 
+ 
++def channel_half_extents(channel) -> tuple[float, float]:
++    """Half width and height of a finger channel's footprint in the bin plane.
++
++    Mirrors the editor's cutoutFootprint: a circle is its radius; the rectangular family
++    (square, rectangle, filleted rectangle, stadium, rounded square) is the rotated box of
++    width x height, 2 x radius when unset.
++    """
++    shape = getattr(channel, "shape", "circle") or "circle"
++    r = float(getattr(channel, "radius", 0.0) or 0.0)
++    if shape in ("circle", "cylinder"):
++        return r, r
++    w = float(getattr(channel, "width", 0.0) or 0.0) or r * 2.0
++    h = float(getattr(channel, "height", 0.0) or 0.0) or r * 2.0
++    rot = math.radians(float(getattr(channel, "rotation", 0.0) or 0.0))
++    cos, sin = abs(math.cos(rot)), abs(math.sin(rot))
++    return (w / 2.0) * cos + (h / 2.0) * sin, (w / 2.0) * sin + (h / 2.0) * cos
++
++
++def clamp_channels_to_wall(
++    channels,
++    grid_x: float,
++    grid_y: float,
++    clearance: float,
++    padding: float,
++    inset: float,
++):
++    """Keep every bin-level finger channel inside the wall keep-out of the grid.
++
++    Nest and optimise move the tools and may choose a smaller grid, but a channel is a
++    bin-level slot they do not carry: left at its stored millimetres it can end up in the
++    wall margin (inset + clearance + padding) or past the wall. Each centre is clamped the
++    way the editor clamps a dragged cutout; a channel larger than the keep-out is centred.
++    """
++    margin = inset + clearance + padding
++    width = grid_x * GF_GRID
++    height = grid_y * GF_GRID
++    for ch in channels:
++        hw, hh = channel_half_extents(ch)
++        lo_x, hi_x = margin + hw, width - margin - hw
++        ch.x = (lo_x + hi_x) / 2.0 if lo_x > hi_x else min(max(float(ch.x), lo_x), hi_x)
++        lo_y, hi_y = margin + hh, height - margin - hh
++        ch.y = (lo_y + hi_y) / 2.0 if lo_y > hi_y else min(max(float(ch.y), lo_y), hi_y)
++    return channels
++
++
+ def layout_violations(
+     results: list[NestResult],
+     grid_x: float,
+diff --git a/frontend/src/components/BinEditor.labels.test.tsx b/frontend/src/components/BinEditor.labels.test.tsx
+new file mode 100644
+index 0000000..6f86536
+--- /dev/null
++++ b/frontend/src/components/BinEditor.labels.test.tsx
+@@ -0,0 +1,84 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { PlacedTool, TextLabel } from '@/types'
++
++const baseProps = {
++  placedTools: [] as PlacedTool[],
++  onPlacedToolsChange: () => {},
++  textLabels: [] as TextLabel[],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++// the tool outline covers x 10..50, y 10..50 mm of the 126 x 84 mm bin
++const tool: PlacedTool = {
++  id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
++  points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 50 }, { x: 10, y: 50 }],
++  interior_rings: [], finger_holes: [],
++}
++
++const label = (x: number, y: number): TextLabel =>
++  ({ id: 'l1', text: 'Wrench', x, y, font_size: 10, rotation: 0, emboss: true, depth: 0.5 })
++
++describe('BinEditor text label drag', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup(start: TextLabel) {
++    const onTextLabelsChange = vi.fn()
++    const { container } = render(
++      <BinEditor {...baseProps} placedTools={[tool]} textLabels={[start]}
++        onTextLabelsChange={onTextLabelsChange} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    const hit = Array.from(container.querySelectorAll('svg rect')).find(
++      r => r.getAttribute('fill') === 'transparent' && (r.getAttribute('class') || '').includes('cursor-move')
++    )!
++    return { onTextLabelsChange, at, hit }
++  }
++
++  it('drags a label whose anchor sits inside a tool outline out of it', () => {
++    // "Optimise layout" can leave the label over a tool outline: the drag must still leave it
++    const { onTextLabelsChange, at, hit } = setup(label(30, 30))
++    fireEvent.mouseDown(hit, at(30, 30))
++    fireEvent.mouseMove(window, at(90, 70))
++    fireEvent.mouseUp(window)
++    const next = onTextLabelsChange.mock.calls.at(-1)![0] as TextLabel[]
++    expect(next[0].x).toBeCloseTo(90, 5)
++    expect(next[0].y).toBeCloseTo(70, 5)
++  })
++
++  it('drags a label from the bin surface into a tool outline in one move', () => {
++    const { onTextLabelsChange, at, hit } = setup(label(90, 70))
++    fireEvent.mouseDown(hit, at(90, 70))
++    fireEvent.mouseMove(window, at(30, 30))
++    fireEvent.mouseUp(window)
++    const next = onTextLabelsChange.mock.calls.at(-1)![0] as TextLabel[]
++    expect(next[0].x).toBeCloseTo(30, 5)
++    expect(next[0].y).toBeCloseTo(30, 5)
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 7f6303e..9ba77fa 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -272,30 +272,6 @@ export function BinEditor({
+     }
+   }, [editingLabelId])
+ 
+-  const pointInRing = useCallback((px: number, py: number, ring: { x: number; y: number }[]) => {
+-    let inside = false
+-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+-      const xi = ring[i].x, yi = ring[i].y
+-      const xj = ring[j].x, yj = ring[j].y
+-      if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) {
+-        inside = !inside
+-      }
+-    }
+-    return inside
+-  }, [])
+-
+-  const isInsideCutout = useCallback((px: number, py: number) => {
+-    for (const tool of toolsRef.current) {
+-      if (!pointInRing(px, py, tool.points)) continue
+-      let inIsland = false
+-      for (const ring of (tool.interior_rings ?? [])) {
+-        if (pointInRing(px, py, ring)) { inIsland = true; break }
+-      }
+-      if (!inIsland) return true
+-    }
+-    return false
+-  }, [pointInRing])
+-
+   const handleMouseMove = useCallback((e: MouseEvent) => {
+     if (!dragging) return
+     const clientX = e.clientX
+@@ -512,10 +488,8 @@ export function BinEditor({
+         const dy = pos.y - dragging.startY
+         const newX = snapToGrid(dragging.origX + dx)
+         const newY = snapToGrid(dragging.origY + dy)
+-        // prevent straddling: label must stay in the same zone it started in
+-        const wasInCutout = isInsideCutout(dragging.origX, dragging.origY)
+-        const nowInCutout = isInsideCutout(newX, newY)
+-        if (wasInCutout !== nowInCutout) return
++        // a label drags freely across tool outlines: where its anchor lands decides whether
++        // the generator sets it on the pocket floor (inside a cutout) or on the bin surface
+         const updated = currentLabels.map(l => {
+           if (l.id !== dragging.labelId) return l
+           return { ...l, x: newX, y: newY }
+@@ -538,7 +512,7 @@ export function BinEditor({
+         onLabelsChange(updated)
+       }
+     })
+-  }, [dragging, screenToMm, snapToGrid, isInsideCutout, paddingFit, binWidthMm, binHeightMm, handleR])
++  }, [dragging, screenToMm, snapToGrid, paddingFit, binWidthMm, binHeightMm, handleR])
+ 
+   const handleMouseUp = useCallback(() => {
+     if (rafRef.current) {
