@@ -15,4 +15,5 @@
 | --- | --- | --- |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 22 files / 168 tests passed (`BinEditor.holeDrag.test.tsx` 2 tests: h1 60,40 -> 70,45 with h2 and the outline unchanged; Remove cutout leaves only the tool) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks); `openspec validate --all --strict` 10 passed |
-| Live | deploy | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> 4dd570e, `sudo nixos-rebuild switch --flake .#workstation` (commit 3b10494) | service active; `/health` 200 |
+| Live bundle | served chunk `/_next/static/chunks/37eh6j5te5p6w.js` (HTTP 200, 64,697 B) byte-identical to the store's | carries the `Remove cutout` button and the hole drag (`type: 'hole'` move branch) |
