@@ -15,8 +15,9 @@ let
   # The upstream tag plus our local patches: a stadium (capsule) finger slot -- the finger
   # pocket tooltrace draws, a tube with rounded ends (tooltrace-vs-tracefinity.md) -- the
   # bin-layout helpers (quarter-turn rotation snapping with a degree readout, Nest tools
-  # with a parametric padding, Optimise layout), and the brand rename that makes the HTML
-  # title, header and setup/login copy say sporvaerk. They apply in order.
+  # with a parametric padding, Optimise layout), the brand rename that makes the HTML
+  # title, header and setup/login copy say sporvaerk, and the sporvaerk logo (icons in
+  # public/ come from assets/logo/). They apply in order.
   src = pkgs.applyPatches {
     name = "tracefinity-${version}-src";
     src = pkgs.fetchFromGitHub {
@@ -29,6 +30,7 @@ let
       ./../patches/tracefinity-stadium-finger-slot.patch
       ./../patches/tracefinity-bin-layout.patch
       ./../patches/tracefinity-brand-sporvaerk.patch
+      ./../patches/tracefinity-logo-sporvaerk.patch
     ];
   };
 
@@ -37,6 +39,12 @@ let
     mkdir -p $out
     cp -r ${src}/frontend/. $out/
     chmod -R u+w $out
+    # the sporvaerk logo set (assets/logo): browser icons and the header mark; the upstream
+    # favicon.svg is deleted by the logo patch
+    install -m 0644 ${../assets/logo}/favicon.ico $out/public/favicon.ico
+    install -m 0644 ${../assets/logo}/favicon-32.png $out/public/favicon-32.png
+    install -m 0644 ${../assets/logo}/icon-96.png $out/public/icon-96.png
+    install -m 0644 ${../assets/logo}/apple-touch-icon.png $out/public/apple-touch-icon.png
   '';
 
   # Shared by the frontend build and the frontend unit-test check.
@@ -263,7 +271,13 @@ in
           if grep -rq 'Tracefinity' ${frontend}; then
             echo "the Tracefinity brand is still in the frontend" >&2; exit 1
           fi
-          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer, nest, optimise layout, rotation readout and the sporvaerk brand shipped" > $out
+          # the sporvaerk logo set: header mark, tab icon and touch icon in the static dir
+          grep -rq 'icon-96.png' ${frontend}
+          test -f ${frontend}/public/favicon.ico
+          test -f ${frontend}/public/favicon-32.png
+          test -f ${frontend}/public/apple-touch-icon.png
+          test ! -e ${frontend}/public/favicon.svg
+          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer, nest, optimise layout, rotation readout, the sporvaerk brand and logo shipped" > $out
         '';
 
     # The stadium finger slot patch: schema, capsule profile, cutter, chamfer, bin volume.

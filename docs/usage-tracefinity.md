@@ -5,7 +5,10 @@ library, and Gridfinity bins. This flake builds it from source at tag `0.12.0` a
 loopback from the WSL2 NixOS guest. The program is presented as **sporvaerk**: the HTML title,
 the header brand, the setup and login copy and the unreachable-server notice all say sporvaerk
 (internal names — storage keys, the drag MIME type, download file names and the upstream docs
-URL — keep the tracefinity name so saved state keeps working).
+URL — keep the tracefinity name so saved state keeps working). The header mark and browser tab
+icon are the sporvaerk wrench logo: the icons in `assets/logo/` (`favicon.ico`, `favicon-32.png`,
+`icon-96.png`, `apple-touch-icon.png`) are copied into the built frontend's `public/`, and the
+original supplied artwork is kept as `assets/logo/logo-source.jpg`.
 
 ## Start it
 

@@ -429,3 +429,15 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   surface check greps `Welcome to sporvaerk` and fails if any `Tracefinity` is left in the
   built frontend; `AuthGate.test.tsx` runs in `unit-tracefinity-frontend`; e2e checks the
   served `/setup` and `/login` HTML.
+
+## M17 — The app carries the sporvaerk logo (done)
+
+- Header brand and browser icons are now the supplied sporvaerk wrench logo: `icon-96.png` in
+  the header, `favicon.ico` (16/32/48) + `favicon-32.png` for the tab, `apple-touch-icon.png`
+  for touch devices; the upstream `favicon.svg` is deleted.
+- `assets/logo/` holds the derived icons and the supplied original (`logo-source.jpg`);
+  `frontendSrc` installs the four icons into `public/`; new patch
+  `patches/tracefinity-logo-sporvaerk.patch` edits `layout.tsx` and removes `favicon.svg`.
+- Checks: `tracefinity-surface` asserts the icon files exist, `icon-96.png` is referenced and
+  `favicon.svg` is gone; e2e checks the served HTML links, PNG/ICO magic bytes, and
+  `/favicon.svg` → 404.

@@ -134,6 +134,20 @@ def main() -> int:
         code == 200 and b"Sign in to your sporvaerk account." in login_page and b"Tracefinity" not in login_page,
         f"{code}",
     )
+    check(
+        "the page carries the sporvaerk logo",
+        b'src="/icon-96.png"' in page and b'href="/favicon.ico"' in page
+        and b'rel="apple-touch-icon"' in page and b"favicon.svg" not in page,
+        f"{code}",
+    )
+    code, ico, _ = api.raw("GET", "/favicon.ico")
+    check("the favicon is served", code == 200 and ico[:4] == b"\x00\x00\x01\x00", f"{code}")
+    code, png96, _ = api.raw("GET", "/icon-96.png")
+    check("the header logo is served", code == 200 and png96[:8] == b"\x89PNG\r\n\x1a\n", f"{code}")
+    code, touch, _ = api.raw("GET", "/apple-touch-icon.png")
+    check("the touch icon is served", code == 200 and touch[:8] == b"\x89PNG\r\n\x1a\n", f"{code}")
+    code, old_icon, _ = api.raw("GET", "/favicon.svg")
+    check("the old favicon is gone", code == 404, f"{code}")
 
     # --- first-run setup creates the single admin (the launcher does not provision one)
     code, acct = api.json("POST", "/api/auth/setup", {"email": EMAIL, "password": PASSWORD})
