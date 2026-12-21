@@ -513,3 +513,12 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   (`aria-current="step"`, accent) or pending, from `placedTools.length`, `!!stlUrl`,
   `hasExports`. A reading of the state, not a gate.
 - New `patches/tracefinity-flow-strip.patch`; `FlowStrip.test.tsx` (3 states).
+
+## M24 — Undo and redo in the bin editor (done)
+
+- `hooks/useBinHistory.ts`: snapshot stack (MAX_HISTORY 50) with `commit`, `beginDrag`,
+  `endDrag`, `undo`, `redo`, `reset`; a drag's many moves become one entry on release.
+- The bin page tracks `{ placedTools, textLabels, config }`: placed-tool and text-label
+  changes, Add tool, Nest and Optimise commit; the load resets; Undo/Redo buttons beside the
+  flow strip; Ctrl+Z / Ctrl+Shift+Z outside inputs.
+- New `patches/tracefinity-bin-undo.patch`; `useBinHistory.test.ts` (4 tests).

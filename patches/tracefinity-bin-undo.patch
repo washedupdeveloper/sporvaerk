@@ -1,0 +1,331 @@
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 26ff62e..84be61e 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -11,10 +11,11 @@ import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefa
+ import { binExportLabels } from '@/lib/binExports'
+ import { downloadExport } from '@/lib/download'
+ import type { BinConfig, BinData, PlacedTool, TextLabel } from '@/types'
+-import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert } from 'lucide-react'
++import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert, Undo2, Redo2 } from 'lucide-react'
+ import { Breadcrumb } from '@/components/Breadcrumb'
+ import { PlacedToolsCard } from '@/components/PlacedToolsCard'
+ import { FlowStrip } from '@/components/FlowStrip'
++import { useBinHistory } from '@/hooks/useBinHistory'
+ import { Alert } from '@/components/Alert'
+ import { useDebouncedSave } from '@/hooks/useDebouncedSave'
+ import { useProjectSource } from '@/hooks/useProjectSource'
+@@ -50,6 +51,9 @@ export default function BinPage() {
+   const [binData, setBinData] = useState<BinData | null>(null)
+   const [placedTools, setPlacedTools] = useState<PlacedTool[]>([])
+   const [textLabels, setTextLabels] = useState<TextLabel[]>([])
++  type BinHistoryState = { placedTools: PlacedTool[]; textLabels: TextLabel[]; config: BinConfig }
++  const binHistory = useBinHistory<BinHistoryState>()
++  const historyBaseRef = useRef<BinHistoryState | null>(null)
+   const [config, setConfig] = useState<BinConfig>(() => getDefaultBinConfig())
+   const [name, setName] = useState('')
+   const [stlUrl, setStlUrl] = useState<string | null>(null)
+@@ -146,10 +150,12 @@ export default function BinPage() {
+         setBinData(data)
+         setAutoSize(data.auto_size)
+         // the server has already synced placed tools with their library versions
++        const loadedConfig = buildBinConfig(data.bin_config)
+         setPlacedTools(data.placed_tools)
+         setTextLabels(data.text_labels)
+         setName(data.name || '')
+-        setConfig(buildBinConfig(data.bin_config));
++        setConfig(loadedConfig)
++        binHistory.reset({ placedTools: data.placed_tools, textLabels: data.text_labels, config: loadedConfig })
+         setSmoothedToolIds(new Set(tools.filter(t => t.smoothed).map(t => t.id)))
+         setSmoothLevels(new Map(tools.map(t => [t.id, t.smooth_level])))
+       } catch {
+@@ -280,10 +286,55 @@ export default function BinPage() {
+     }
+   }, [binData, placedTools, config, textLabels, smoothedToolIds, smoothLevels, doGenerate])
+ 
++  // every state that the bin history tracks, for the commit calls below
++  const historyBase: BinHistoryState = { placedTools, textLabels, config }
++  historyBaseRef.current = historyBase
++
+   const handlePlacedToolsChange = useCallback((updated: PlacedTool[]) => {
+     setPlacedTools(updated)
++    binHistory.commit({ ...(historyBaseRef.current as BinHistoryState), placedTools: updated })
++  }, [])  // history callbacks are stable (useBinHistory)
++
++  const handleTextLabelsChange = useCallback((labels: TextLabel[]) => {
++    setTextLabels(labels)
++    binHistory.commit({ ...(historyBaseRef.current as BinHistoryState), textLabels: labels })
++  }, [])  // history callbacks are stable (useBinHistory)
++
++  const handleDraggingChange = useCallback((draggingNow: boolean) => {
++    setIsDragging(draggingNow)
++    if (draggingNow) binHistory.beginDrag()
++    else binHistory.endDrag()
++  }, [])  // history callbacks are stable (useBinHistory)
++
++  const applyHistory = useCallback((s: BinHistoryState) => {
++    setPlacedTools(s.placedTools)
++    setTextLabels(s.textLabels)
++    setConfig(s.config)
+   }, [])
+ 
++  const handleUndo = useCallback(() => {
++    const prev = binHistory.undo()
++    if (prev) applyHistory(prev)
++  }, [applyHistory])
++
++  const handleRedo = useCallback(() => {
++    const next = binHistory.redo()
++    if (next) applyHistory(next)
++  }, [applyHistory])
++
++  useEffect(() => {
++    const onKey = (e: KeyboardEvent) => {
++      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return
++      const target = e.target as HTMLElement | null
++      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
++      e.preventDefault()
++      if (e.shiftKey) handleRedo()
++      else handleUndo()
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  }, [handleUndo, handleRedo])
++
+   const handleToolDepthOverride = useCallback((placedToolId: string, depth: number | null) => {
+     handlePlacedToolsChange(placedTools.map(t => t.id === placedToolId ? { ...t, depth_override: depth } : t))
+   }, [placedTools, handlePlacedToolsChange])
+@@ -332,10 +383,12 @@ export default function BinPage() {
+     try {
+       await flushSave({ force: true })
+       const updated = await nestBin(binId, config.nest_padding ?? 0)
++      const nextConfig = buildBinConfig(updated.bin_config)
+       setPlacedTools(updated.placed_tools)
+-      setConfig(buildBinConfig(updated.bin_config))
++      setConfig(nextConfig)
+       setTextLabels(updated.text_labels)
+       setAutoSize(updated.auto_size)
++      binHistory.commit({ placedTools: updated.placed_tools, textLabels: updated.text_labels, config: nextConfig })
+     } catch (err) {
+       setError(err instanceof Error ? err.message : 'nest failed')
+     } finally {
+@@ -352,10 +405,12 @@ export default function BinPage() {
+     try {
+       await flushSave({ force: true })
+       const updated = await optimiseBin(binId, config.nest_padding ?? 0, orientation)
++      const nextConfig = buildBinConfig(updated.bin_config)
+       setPlacedTools(updated.placed_tools)
+-      setConfig(buildBinConfig(updated.bin_config))
++      setConfig(nextConfig)
+       setTextLabels(updated.text_labels)
+       setAutoSize(updated.auto_size)
++      binHistory.commit({ placedTools: updated.placed_tools, textLabels: updated.text_labels, config: nextConfig })
+     } catch (err) {
+       setError(err instanceof Error ? err.message : 'optimise failed')
+     } finally {
+@@ -430,7 +485,8 @@ export default function BinPage() {
+     }
+ 
+     setPlacedTools(prev => [...prev, placed])
+-  }, [config.grid_x, config.grid_y, fitMargin, config.half_grid_base])
++    binHistory.commit({ ...(historyBaseRef.current as BinHistoryState), placedTools: [...placedTools, placed] })
++  }, [config.grid_x, config.grid_y, fitMargin, config.half_grid_base, placedTools])
+ 
+   // the retention sweep purges exports, so a stale tab's file may be gone;
+   // downloadExport regenerates from saved state and retries before failing
+@@ -648,8 +704,30 @@ export default function BinPage() {
+       {/* right of sidebar: library on top, then canvas + 3D preview below */}
+       <div className="flex-1 min-w-0 flex flex-col">
+         {/* flow strip - where the bin is in Tools -> Layout -> 3D -> Export */}
+-        <div className="flex-shrink-0 bg-surface border-b border-border px-3 py-1.5">
++        <div className="flex-shrink-0 bg-surface border-b border-border px-3 py-1.5 flex items-center justify-between gap-2">
+           <FlowStrip placedCount={placedTools.length} generated={!!stlUrl} canExport={!!hasExports} />
++          <div className="flex items-center gap-1">
++            <button
++              type="button"
++              onClick={handleUndo}
++              disabled={!binHistory.canUndo}
++              aria-label="Undo"
++              title="Undo (Ctrl+Z)"
++              className="p-1 rounded-[6px] text-text-muted hover:text-text-primary hover:bg-[rgba(255,255,255,0.04)] disabled:opacity-30 disabled:cursor-not-allowed"
++            >
++              <Undo2 className="w-3.5 h-3.5" />
++            </button>
++            <button
++              type="button"
++              onClick={handleRedo}
++              disabled={!binHistory.canRedo}
++              aria-label="Redo"
++              title="Redo (Ctrl+Shift+Z)"
++              className="p-1 rounded-[6px] text-text-muted hover:text-text-primary hover:bg-[rgba(255,255,255,0.04)] disabled:opacity-30 disabled:cursor-not-allowed"
++            >
++              <Redo2 className="w-3.5 h-3.5" />
++            </button>
++          </div>
+         </div>
+         {/* library strip - full width */}
+         <div className="flex-shrink-0 bg-surface border-b border-border px-3 py-2">
+@@ -672,7 +750,7 @@ export default function BinPage() {
+                 placedTools={placedTools}
+                 onPlacedToolsChange={handlePlacedToolsChange}
+                 textLabels={textLabels}
+-                onTextLabelsChange={setTextLabels}
++                onTextLabelsChange={handleTextLabelsChange}
+                 gridX={config.grid_x}
+                 gridY={config.grid_y}
+                 partialBins={config.partial_bins}
+@@ -687,7 +765,7 @@ export default function BinPage() {
+                 onToggleSmoothed={handleToggleSmoothed}
+                 smoothLevels={smoothLevels}
+                 onSmoothLevelChange={handleSmoothLevelChange}
+-                onDraggingChange={setIsDragging}
++                onDraggingChange={handleDraggingChange}
+               />
+             </div>
+ 
+diff --git a/frontend/src/hooks/useBinHistory.test.ts b/frontend/src/hooks/useBinHistory.test.ts
+new file mode 100644
+index 0000000..13658c8
+--- /dev/null
++++ b/frontend/src/hooks/useBinHistory.test.ts
+@@ -0,0 +1,62 @@
++// @vitest-environment jsdom
++import { describe, expect, it } from 'vitest'
++import { renderHook, act } from '@testing-library/react'
++import { useBinHistory } from './useBinHistory'
++
++describe('bin history', () => {
++  it('undoes and redoes committed states', () => {
++    const { result } = renderHook(() => useBinHistory<{ n: number }>())
++    act(() => result.current.reset({ n: 0 }))
++    expect(result.current.canUndo).toBe(false)
++    act(() => result.current.commit({ n: 1 }))
++    act(() => result.current.commit({ n: 2 }))
++    expect(result.current.canUndo).toBe(true)
++    let back: { n: number } | null = null
++    act(() => { back = result.current.undo() })
++    expect(back).toEqual({ n: 1 })
++    act(() => { back = result.current.undo() })
++    expect(back).toEqual({ n: 0 })
++    act(() => { back = result.current.undo() })
++    expect(back).toBeNull()
++    act(() => { back = result.current.redo() })
++    expect(back).toEqual({ n: 1 })
++    act(() => { back = result.current.redo() })
++    expect(back).toEqual({ n: 2 })
++    act(() => { back = result.current.redo() })
++    expect(back).toBeNull()
++  })
++
++  it('records one entry per drag, not one per move', () => {
++    const { result } = renderHook(() => useBinHistory<{ x: number }>())
++    act(() => result.current.reset({ x: 0 }))
++    act(() => result.current.beginDrag())
++    act(() => { result.current.commit({ x: 1 }); result.current.commit({ x: 2 }); result.current.commit({ x: 3 }) })
++    expect(result.current.canUndo).toBe(false)
++    act(() => result.current.endDrag())
++    expect(result.current.canUndo).toBe(true)
++    let back: { x: number } | null = null
++    act(() => { back = result.current.undo() })
++    expect(back).toEqual({ x: 0 })
++  })
++
++  it('drops the redo branch after a new commit', () => {
++    const { result } = renderHook(() => useBinHistory<{ n: number }>())
++    act(() => result.current.reset({ n: 0 }))
++    act(() => result.current.commit({ n: 1 }))
++    act(() => result.current.undo())
++    expect(result.current.canRedo).toBe(true)
++    act(() => result.current.commit({ n: 5 }))
++    expect(result.current.canRedo).toBe(false)
++  })
++
++  it('forgets everything before the reset', () => {
++    const { result } = renderHook(() => useBinHistory<{ n: number }>())
++    act(() => result.current.reset({ n: 0 }))
++    act(() => result.current.commit({ n: 1 }))
++    act(() => result.current.reset({ n: 9 }))
++    expect(result.current.canUndo).toBe(false)
++    let back: { n: number } | null = null
++    act(() => { back = result.current.undo() })
++    expect(back).toBeNull()
++  })
++})
+diff --git a/frontend/src/hooks/useBinHistory.ts b/frontend/src/hooks/useBinHistory.ts
+new file mode 100644
+index 0000000..ef9fa21
+--- /dev/null
++++ b/frontend/src/hooks/useBinHistory.ts
+@@ -0,0 +1,72 @@
++import { useCallback, useRef, useState } from 'react'
++import { MAX_HISTORY } from '@/lib/constants'
++
++// Undo/redo for the bin editor. Every committed state is one entry. A change made while the
++// pointer is down (a drag, a rotation) is deferred and recorded as a single entry when the
++// drag ends, so one gesture is one undo step. Undo/redo return the state to apply (null at
++// the ends of the stack) — the caller writes it back into placedTools / textLabels / config.
++export function useBinHistory<T>() {
++  const entries = useRef<T[]>([])
++  const index = useRef(-1)
++  const dragging = useRef(false)
++  const pending = useRef<{ value: T } | null>(null)
++  const [state, setState] = useState({ canUndo: false, canRedo: false })
++
++  const sync = () => setState({
++    canUndo: index.current > 0,
++    canRedo: index.current >= 0 && index.current < entries.current.length - 1,
++  })
++
++  const push = (value: T) => {
++    entries.current = entries.current.slice(0, index.current + 1)
++    entries.current.push(value)
++    if (entries.current.length > MAX_HISTORY) entries.current.shift()
++    index.current = entries.current.length - 1
++    sync()
++  }
++
++  const commit = useCallback((value: T) => {
++    if (dragging.current) {
++      pending.current = { value }
++      return
++    }
++    push(value)
++  }, [])
++
++  const beginDrag = useCallback(() => {
++    dragging.current = true
++    pending.current = null
++  }, [])
++
++  const endDrag = useCallback(() => {
++    dragging.current = false
++    const p = pending.current
++    pending.current = null
++    if (p) push(p.value)
++  }, [])
++
++  const undo = useCallback((): T | null => {
++    if (index.current <= 0) return null
++    index.current -= 1
++    sync()
++    return entries.current[index.current]
++  }, [])
++
++  const redo = useCallback((): T | null => {
++    if (index.current < 0 || index.current >= entries.current.length - 1) return null
++    index.current += 1
++    sync()
++    return entries.current[index.current]
++  }, [])
++
++  // the bin loaded (or reloaded): the loaded state becomes the only entry
++  const reset = useCallback((value: T) => {
++    entries.current = [value]
++    index.current = 0
++    dragging.current = false
++    pending.current = null
++    sync()
++  }, [])
++
++  return { commit, beginDrag, endDrag, undo, redo, reset, canUndo: state.canUndo, canRedo: state.canRedo }
++}

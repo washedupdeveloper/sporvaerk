@@ -40,6 +40,7 @@ let
       ./../patches/tracefinity-editor-chips.patch
       ./../patches/tracefinity-depth-card.patch
       ./../patches/tracefinity-flow-strip.patch
+      ./../patches/tracefinity-bin-undo.patch
     ];
   };
 
@@ -367,6 +368,7 @@ in
           src/components/BinConfigurator.clearance.test.tsx \
           src/components/PlacedToolsCard.test.tsx \
           src/components/FlowStrip.test.tsx \
+          src/hooks/useBinHistory.test.ts \
           src/components/BinConfigurator.optimise.test.tsx \
           src/components/AuthGate.test.tsx \
           src/components/BinEditorToolbar.rotation.test.tsx \

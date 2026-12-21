@@ -1,0 +1,7 @@
+# Design — m24-bin-undo
+
+| # | Decision | Options rejected | Falsifier |
+| --- | --- | --- | --- |
+| D1 | A dedicated `useBinHistory` hook: an array of snapshots with an index, `MAX_HISTORY` 50, stable callbacks; `undo()` / `redo()` return the state to apply. | Reusing `useHistory` (it takes an initial value, cannot reset on load, and stores the current value twice); storing diffs (the states are small and JSON-clean). | `useBinHistory.test.ts` 4 tests (walk back/forward, one entry per drag, drop redo branch, reset). |
+| D2 | **One drag is one entry**: `beginDrag` on `onDraggingChange(true)`; commits while dragging are held in `pending`; `endDrag` pushes the last one. Discrete gestures (Add tool, Nest, Optimise, depth fields, deletes) commit directly. | One entry per mousemove (a drag would fill the 50 entries and undo would crawl back); no drag coalescing (same). | `useBinHistory.test.ts` `records one entry per drag, not one per move` (canUndo false until endDrag, one undo returns to 0). |
+| D3 | History covers `{ placedTools, textLabels, config }`; the loaded bin is `reset()` (no undo across a load); Undo/Redo buttons sit beside the flow strip; Ctrl+Z / Ctrl+Shift+Z are ignored while an input, textarea or select has focus. | History over tools only (Nest and Optimise change the grid as well); binding Ctrl+Z inside text fields (breaks typing). | Live bin page buttons; hook tests. |

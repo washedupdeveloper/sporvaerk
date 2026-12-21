@@ -166,6 +166,11 @@ printer), **Standard** (1.0 mm, the default), **Loose** (2.0 mm, easy drop-in) a
 (3.0 mm, foam or a rough printer). A click writes the value; the slider stays for anything in
 between and the active preset is highlighted.
 
+**Undo / Redo.** The bin editor keeps a history of the bin's state (placed tools, text
+labels, bin config): Ctrl+Z undoes, Ctrl+Shift+Z redoes (outside text fields), and the two
+buttons beside the flow strip do the same. One drag is one undo step, and Add tool, Nest and
+Optimise each make one; loading the bin starts a fresh history.
+
 **Flow strip.** Above the library a thin strip reads **Tools › Layout › 3D › Export** with
 each step ticked, highlighted or dimmed: Tools until the first tool is placed, Layout until
 the STL exists, then Export once it does. It is a reading of the state — the bin stays freely
