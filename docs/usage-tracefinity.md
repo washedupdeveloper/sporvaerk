@@ -72,6 +72,13 @@ cutout moves by dragging, resizes from its handles and — for the pill and the 
 — rotates from the handle above it. The handles are a small fixed size (6 px corner grips, a
 10 px rotation button) whatever the zoom or window size.
 
+**Cutouts in the bin view.** In the bin editor each finger hole is its own body: click it
+to select it (the toolbar shows its depth field and a **Remove cutout** button), drag it to
+move just that cutout — the tool outline and the other cutouts stay put, and the move snaps
+to the grid when Snap is on. Padding applies to the tool outlines, not to a cutout's
+position. Moving the tool still carries its cutouts with it; a cutout that has been moved
+independently keeps its new place when the tool moves.
+
 **Centred cutouts.** A cutout is placed as one cutout, its centre aligned to the tool's
 centre line — the middle of the outline's bounding box, perpendicular to its longer side
 (vertical for a wide tool, horizontal for a tall one); the position along the tool stays where

@@ -565,3 +565,15 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   M26; that is the only place a twin is created.
 - New `patches/tracefinity-cutout-centering.patch`; test suite reworked for the aligned
   behaviour (21 files / 170 tests).
+
+## M29 — Cutouts are independent bodies in the bin editor (done)
+
+- Press a cutout in the bin view → it is selected and starts its own drag: the move changes
+  only that cutout's centre (snapped to the grid when Snap is on), leaving the tool outline
+  and every other cutout where they are; no padding clamp.
+- The selected cutout's toolbar row keeps the depth field and gains **Remove cutout**
+  (deletes only that cutout from its tool).
+- New `patches/tracefinity-bin-independent-cutouts.patch`; NEW `BinEditor.holeDrag.test.tsx`
+  (drag one cutout alone; remove only the selected cutout).
+- Not in this stage: resize/rotate handles for a cutout in the bin view (size stays in the
+  tool editor), and the bin-level shared channel (M30).

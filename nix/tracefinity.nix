@@ -45,6 +45,7 @@ let
       ./../patches/tracefinity-notch-symmetry.patch
       ./../patches/tracefinity-pinch-notch.patch
       ./../patches/tracefinity-cutout-centering.patch
+      ./../patches/tracefinity-bin-independent-cutouts.patch
     ];
   };
 
@@ -379,6 +380,7 @@ in
           src/components/AuthGate.test.tsx \
           src/components/BinEditorToolbar.rotation.test.tsx \
           src/components/BinEditor.test.tsx \
+          src/components/BinEditor.holeDrag.test.tsx \
           src/components/BinEditorToolbar.depth.test.tsx \
           src/components/BinConfigurator.test.ts \
           src/components/BinConfigurator.depth.test.tsx \

@@ -1,0 +1,252 @@
+diff --git a/frontend/src/components/BinEditor.holeDrag.test.tsx b/frontend/src/components/BinEditor.holeDrag.test.tsx
+new file mode 100644
+index 0000000..fb2189e
+--- /dev/null
++++ b/frontend/src/components/BinEditor.holeDrag.test.tsx
+@@ -0,0 +1,87 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { PlacedTool } from '@/types'
++
++const baseProps = {
++  placedTools: [] as PlacedTool[],
++  onPlacedToolsChange: () => {},
++  textLabels: [],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++const tool: PlacedTool = {
++  id: 'p1', tool_id: 't1', name: 'Cutter', rotation: 0,
++  points: [{ x: 20, y: 20 }, { x: 100, y: 20 }, { x: 100, y: 60 }, { x: 20, y: 60 }],
++  interior_rings: [],
++  finger_holes: [
++    { id: 'h1', x: 60, y: 40, radius: 13, width: 44, height: 26, rotation: 0, shape: 'stadium' },
++    { id: 'h2', x: 90, y: 50, radius: 13, width: 44, height: 26, rotation: 0, shape: 'stadium' },
++  ],
++}
++
++describe('BinEditor independent cutouts', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup() {
++    const onPlacedToolsChange = vi.fn()
++    const { container } = render(
++      <BinEditor {...baseProps} placedTools={[tool]} onPlacedToolsChange={onPlacedToolsChange} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    // the two unselected cutout shapes, in hole order
++    const shapes = container.querySelectorAll('svg rect[fill="rgb(51, 65, 85)"]')
++    return { onPlacedToolsChange, shapes, at }
++  }
++
++  it('drags one cutout alone: the tool outline and the other cutout stay put', () => {
++    const { onPlacedToolsChange, shapes, at } = setup()
++    expect(shapes).toHaveLength(2)
++    fireEvent.mouseDown(shapes[0], at(60, 40))
++    fireEvent.mouseMove(window, at(70, 45))
++    fireEvent.mouseUp(window)
++    const updated = onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[]
++    expect(updated).toHaveLength(1)
++    const holes = updated[0].finger_holes
++    expect(holes.find(h => h.id === 'h1')).toMatchObject({ x: 70, y: 45 })
++    expect(holes.find(h => h.id === 'h2')).toMatchObject({ x: 90, y: 50 })
++    // the tool outline did not move
++    expect(updated[0].points).toEqual(tool.points)
++  })
++
++  it('selects the cutout and removes only it — the tool stays', () => {
++    const { onPlacedToolsChange, shapes, at } = setup()
++    fireEvent.mouseDown(shapes[0], at(60, 40))
++    fireEvent.mouseUp(window)
++    fireEvent.click(screen.getByLabelText('Remove cutout'))
++    const updated = onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[]
++    expect(updated).toHaveLength(1)
++    expect(updated[0].finger_holes.map(h => h.id)).toEqual(['h2'])
++    expect(updated[0].points).toEqual(tool.points)
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 0c251a3..6ae94ab 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -42,6 +42,7 @@ type Selection =
+ type DragState =
+   | { type: 'tool'; toolId: string; startX: number; startY: number; origPoints: { x: number; y: number }[]; origHoles: { id: string; x: number; y: number }[]; origInteriorRings: { x: number; y: number }[][] }
+   | { type: 'rotate'; toolId: string; centerX: number; centerY: number; startAngle: number; origRotation: number; origPoints: { x: number; y: number }[]; origHoles: { id: string; x: number; y: number }[]; origInteriorRings: { x: number; y: number }[][] }
++  | { type: 'hole'; toolId: string; holeId: string; startX: number; startY: number; origX: number; origY: number }
+   | { type: 'label'; labelId: string; startX: number; startY: number; origX: number; origY: number }
+   | { type: 'rotate-label'; labelId: string; centerX: number; centerY: number; startAngle: number; origRotation: number }
+   | null
+@@ -379,6 +380,23 @@ export function BinEditor({
+           }
+         })
+         onChange(updated)
++      } else if (dragging.type === 'hole') {
++        // move this cutout only — no padding clamp (a cutout may straddle the pocket edge and
++        // the padding is about the tool outlines), no movement of the tool
++        const dx = pos.x - dragging.startX
++        const dy = pos.y - dragging.startY
++        const newX = snapToGrid(dragging.origX + dx)
++        const newY = snapToGrid(dragging.origY + dy)
++        const updated = currentTools.map(tool => {
++          if (tool.id !== dragging.toolId) return tool
++          return {
++            ...tool,
++            finger_holes: tool.finger_holes.map(fh =>
++              fh.id === dragging.holeId ? { ...fh, x: newX, y: newY } : fh
++            ),
++          }
++        })
++        onChange(updated)
+       } else if (dragging.type === 'label') {
+         const dx = pos.x - dragging.startX
+         const dy = pos.y - dragging.startY
+@@ -536,6 +554,17 @@ export function BinEditor({
+     ))
+   }
+ 
++  // remove only the selected cutout from its tool (the tool outline stays)
++  const handleDeleteHole = () => {
++    if (selection?.type !== 'hole') return
++    onPlacedToolsChange(placedTools.map(t =>
++      t.id === selection.toolId
++        ? { ...t, finger_holes: t.finger_holes.filter(fh => fh.id !== selection.holeId) }
++        : t
++    ))
++    setSelection(null)
++  }
++
+   const setHoleDepthOverride = (toolId: string, holeId: string, depth: number | null) => {
+     onPlacedToolsChange(placedTools.map(t => {
+       if (t.id !== toolId) return t
+@@ -548,9 +577,17 @@ export function BinEditor({
+     }))
+   }
+ 
+-  const handleHoleClick = (toolId: string, holeId: string, e: React.MouseEvent) => {
++  // a cutout is its own body in the bin view: pressing it selects it and starts a drag that
++  // moves the cutout alone (the tool outline and every other cutout stay put)
++  const handleHoleMouseDown = (toolId: string, holeId: string, e: React.MouseEvent) => {
+     e.stopPropagation()
++    if (activeTool === 'text') return
++    const tool = placedTools.find(t => t.id === toolId)
++    const hole = tool?.finger_holes.find(fh => fh.id === holeId)
++    if (!tool || !hole) return
+     setSelection({ type: 'hole', toolId, holeId })
++    const pos = screenToMm(e.clientX, e.clientY)
++    setDragging({ type: 'hole', toolId, holeId, startX: pos.x, startY: pos.y, origX: hole.x, origY: hole.y })
+   }
+ 
+   const handleEditingLabelKeyDown = (e: React.KeyboardEvent) => {
+@@ -591,6 +628,7 @@ export function BinEditor({
+           maxCutoutDepth={maxCutoutDepth}
+           onSetCutoutDepthOverride={setCutoutDepthOverride}
+           onSetHoleDepthOverride={setHoleDepthOverride}
++          onRemoveHole={handleDeleteHole}
+           onRotateTool={handleRotateToolBy}
+         />
+       </div>
+@@ -609,7 +647,7 @@ export function BinEditor({
+         clearance={paddingFit?.clearance ?? 0}
+         padding={paddingFit?.padding ?? 0}
+         stackingLip={paddingFit?.stackingLip ?? true}
+-        onHoleClick={handleHoleClick}
++        onHoleMouseDown={handleHoleMouseDown}
+         textLabels={textLabels}
+         editingLabelId={editingLabelId}
+         editingText={editingText}
+diff --git a/frontend/src/components/BinEditorCanvas.tsx b/frontend/src/components/BinEditorCanvas.tsx
+index 51921ec..8bd172b 100644
+--- a/frontend/src/components/BinEditorCanvas.tsx
++++ b/frontend/src/components/BinEditorCanvas.tsx
+@@ -56,7 +56,7 @@ interface Props {
+   handleLabelMouseDown: (labelId: string) => (e: React.MouseEvent) => void
+   handleLabelRotateMouseDown: (labelId: string) => (e: React.MouseEvent) => void
+   handleLabelDoubleClick: (labelId: string) => (e: React.MouseEvent) => void
+-  onHoleClick: (toolId: string, holeId: string, e: React.MouseEvent) => void
++  onHoleMouseDown: (toolId: string, holeId: string, e: React.MouseEvent) => void
+   handleBackgroundClick: (e: React.MouseEvent) => void
+   stopClick: (e: React.MouseEvent) => void
+   stopClickUnlessText: (e: React.MouseEvent) => void
+@@ -105,7 +105,7 @@ export function BinEditorCanvas({
+   handleLabelMouseDown,
+   handleLabelRotateMouseDown,
+   handleLabelDoubleClick,
+-  onHoleClick,
++  onHoleMouseDown,
+   handleBackgroundClick,
+   stopClick,
+   stopClickUnlessText,
+@@ -271,7 +271,7 @@ export function BinEditorCanvas({
+                   interactive={activeTool === 'select'}
+                   selectedId={selection?.type === 'hole' && selection.toolId === tool.id ? selection.holeId : undefined}
+                   defaultCutoutDepth={tool.depth_override ?? defaultCutoutDepth}
+-                  onMouseDown={(holeId, e) => onHoleClick(tool.id, holeId, e)}
++                  onMouseDown={(holeId, e) => onHoleMouseDown(tool.id, holeId, e)}
+                 />
+               </g>
+             )
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index e2ee9b0..67a4d89 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -109,6 +109,7 @@ interface Props {
+   maxCutoutDepth: number
+   onSetCutoutDepthOverride: (toolId: string, depth: number | null) => void
+   onSetHoleDepthOverride: (toolId: string, holeId: string, depth: number | null) => void
++  onRemoveHole?: () => void
+   onRotateTool?: (toolId: string, deltaDeg: number) => void
+ }
+ 
+@@ -140,6 +141,7 @@ export function BinEditorToolbar({
+   maxCutoutDepth,
+   onSetCutoutDepthOverride,
+   onSetHoleDepthOverride,
++  onRemoveHole,
+   onRotateTool,
+ }: Props) {
+   return (
+@@ -352,6 +354,17 @@ export function BinEditorToolbar({
+               resetKey={`hole:${selectedHoleToolId}:${selectedHole.id}`}
+             />
+           </div>
++          {onRemoveHole && (
++            <button
++              type="button"
++              onClick={onRemoveHole}
++              className="p-1 rounded-[6px] text-red-400 hover:bg-red-900/20"
++              aria-label="Remove cutout"
++              title="Remove this cutout only — the tool outline stays"
++            >
++              <Trash2 className="w-3 h-3" />
++            </button>
++          )}
+         </>
+       )}
+     </>
