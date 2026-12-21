@@ -53,18 +53,29 @@ checked against upstream's md5 table in `nix/tracefinity.nix`.
 
 The tool editor's cutout menu offers three shapes, all placed by dragging:
 
-- **Pill** — the capsule finger slot (a stadium, 40 x 20 mm by default): press at one end and
-  drag to the other; the length and the angle come from the drag, the thickness is 20 mm.
-  (`width` is the overall length, `height` the diameter of the rounded ends.)
+- **Pill** — the finger slot (a stadium, 40 x 24 mm by default): press at one end and
+  drag to the other; the length and the angle come from the drag, the thickness is 24 mm.
+  (`width` is the overall length, `height` the diameter of the rounded ends.) The 24 mm
+  thickness is chosen for bare hands and work gloves: it clears a 95th-percentile adult
+  finger (about 18 mm) with a glove on (about +4 mm) and still hooks a bare finger; the
+  parameters let you size it to your own hand.
 - **Rounded square** — a rounded-corner pocket (20 x 20 mm by default, corner radius a fifth
   of the short side): press at a corner and drag to the opposite one.
 - **Sphere** — a ball dish (15 mm radius by default): press on one edge and drag to the
   other; the drag is the diameter.
 
-A press without a drag (under 2 mm) is a click and places the default size at that point. The
-cutout is committed when the button is released, and the click that follows a release does
-not add a second one. In Select mode a cutout moves by dragging, resizes from its handles and
-— for the pill and the rounded square — rotates from the handle above it.
+Nothing is drawn on the press: the draft cutout appears from the drag (past 2 mm) and is
+exactly the size the release places. A press released without a drag (under 2 mm) is a click
+and places the default size at that point. The cutout is committed when the button is
+released, and the click that follows a release does not add a second one. In Select mode a
+cutout moves by dragging, resizes from its handles and — for the pill and the rounded square
+— rotates from the handle above it. The handles are a small fixed size (6 px corner grips, a
+10 px rotation button) whatever the zoom or window size.
+
+A selected cutout has a **parameter panel** (right edge): Length and Thickness for the pill,
+Width, Height and Corner radius for the rounded square, Radius for the sphere, Side for a
+square, and Rotation for the rectangular shapes. Type a value and press Enter; it is
+clamped like the drag handles and mirrored onto the partner when symmetric editing is on.
 
 Every cutout cuts to the bin's **Cutout Depth** (or the per-cutout Depth override). The pill
 and the rounded square cut flat-bottomed pockets at that depth; the ball dish is lowered so

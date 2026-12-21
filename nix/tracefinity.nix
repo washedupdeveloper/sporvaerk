@@ -17,9 +17,10 @@ let
   # bin-layout helpers (quarter-turn rotation snapping with a degree readout, Nest tools
   # with a parametric padding, Optimise layout), the brand rename that makes the HTML
   # title, header and setup/login copy say sporvaerk, the sporvaerk logo (icons in
-  # public/ come from assets/logo/), and the three-cutout palette (pill, rounded square,
-  # sphere) drawn by dragging, with the ball dish reaching the cutout depth. They apply in
-  # order.
+  # public/ come from assets/logo/), the three-cutout palette (pill, rounded square,
+  # sphere) drawn by dragging, with the ball dish reaching the cutout depth, and the cutout
+  # parameter inspector (typed length/thickness/corner/rotation, glove-ready finger slot
+  # defaults, a pixel-sized gizmo). They apply in order.
   src = pkgs.applyPatches {
     name = "tracefinity-${version}-src";
     src = pkgs.fetchFromGitHub {
@@ -34,6 +35,7 @@ let
       ./../patches/tracefinity-brand-sporvaerk.patch
       ./../patches/tracefinity-logo-sporvaerk.patch
       ./../patches/tracefinity-cutouts.patch
+      ./../patches/tracefinity-cutout-params.patch
     ];
   };
 

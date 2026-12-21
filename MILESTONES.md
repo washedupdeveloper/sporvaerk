@@ -458,3 +458,20 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - New `patches/tracefinity-cutouts.patch` (applied last), `unit-tracefinity-cutouts`
   (`tests/test_tracefinity_cutouts.py`, 10 passed), `src/lib/cutouts.test.ts` + `ToolEditor`
   drag tests in `unit-tracefinity-frontend`, surface greps the three labels.
+
+## M19 — Cutout parameters, a pixel-sized gizmo, glove-ready defaults (done)
+
+- The cutout selection gizmo is sized in CSS pixels from the measured canvas (`unitsPerPx`,
+  ResizeObserver): corner handles 6 px, rotation handle 10 px, stem 16 px, outline rotation
+  zones 16 px with 6 px padding — instead of `10 x zvbW / 800` units, which was 30-47 px
+  across on a wide window next to a 20 mm pill.
+- No draft is drawn on the press: the preview appears from the drag and is the size the
+  release places; a press released without a drag places the default at that point.
+- A selected cutout has a parameter panel: Length/Thickness, Width/Height, Corner radius
+  (`FingerHole.corner_radius`, mm, 20 % default, clamped to half the short side, in the
+  schema, `ScaledFingerHole`, cutter and chamfer), Radius, Side, Rotation — Enter commits,
+  mirrored under symmetry.
+- Glove-ready finger slot default: 24 mm thick x 40 mm long (a 95th-percentile finger ~18.3 mm
+  + ~4 mm of glove), parameters to tweak it.
+- New `patches/tracefinity-cutout-params.patch` (applied last); backend tests 2 new cases,
+  frontend 6 new tests.

@@ -1,0 +1,653 @@
+diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
+index 616782d..758b692 100644
+--- a/backend/app/models/schemas.py
++++ b/backend/app/models/schemas.py
+@@ -69,6 +69,7 @@ class FingerHole(BaseModel):
+     height: float | None = None  # for rectangles
+     rotation: float = 0.0  # degrees
+     shape: Literal["circle", "cylinder", "square", "rectangle", "filleted_rectangle", "stadium", "rounded_square"] = "circle"
++    corner_radius: float | None = None  # rounded_square: plan corner radius in mm; None = 20 % of the short side
+     depth_override: float | None = None  # mm; None = use bin_config.cutout_depth
+ 
+ 
+diff --git a/backend/app/services/polygon_scaler.py b/backend/app/services/polygon_scaler.py
+index 1c78960..69c4a7e 100644
+--- a/backend/app/services/polygon_scaler.py
++++ b/backend/app/services/polygon_scaler.py
+@@ -75,6 +75,7 @@ class ScaledFingerHole:
+         height_mm: float | None = None,
+         rotation: float = 0.0,
+         depth_override: float | None = None,
++        corner_radius: float | None = None,
+     ):
+         self.id = id
+         self.x_mm = x_mm
+@@ -85,6 +86,7 @@ class ScaledFingerHole:
+         self.height_mm = height_mm
+         self.rotation = rotation
+         self.depth_override = depth_override
++        self.corner_radius = corner_radius
+ 
+     @classmethod
+     def from_finger_hole(cls, fh: FingerHole, scale: float = 1.0) -> "ScaledFingerHole":
+@@ -94,6 +96,7 @@ class ScaledFingerHole:
+             fh.id, fh.x * scale, fh.y * scale, fh.radius,
+             shape=fh.shape, width_mm=fh.width, height_mm=fh.height,
+             rotation=fh.rotation, depth_override=fh.depth_override,
++            corner_radius=fh.corner_radius,
+         )
+ 
+ 
+diff --git a/backend/app/services/stl_generator_manifold.py b/backend/app/services/stl_generator_manifold.py
+index 9d5e873..994f20e 100644
+--- a/backend/app/services/stl_generator_manifold.py
++++ b/backend/app/services/stl_generator_manifold.py
+@@ -635,9 +635,12 @@ def _stadium_profile_pts(
+     return _ensure_ccw(np.array(pts, dtype=np.float64))
+ 
+ 
+-def _rounded_square_radius(width: float, height: float) -> float:
+-    """Plan-view corner radius of a rounded square: 20 % of the short side."""
+-    return 0.2 * min(max(width, 0.01), max(height, 0.01))
++def _rounded_square_radius(width: float, height: float, corner_radius: float | None = None) -> float:
++    """Plan-view corner radius of a rounded square: the given radius (clamped to half
++    the short side), or 20 % of the short side when none is given."""
++    short = min(max(width, 0.01), max(height, 0.01))
++    r = 0.2 * short if corner_radius is None else corner_radius
++    return max(0.0, min(r, short / 2.0))
+ 
+ 
+ def _sphere_dish_depth(radius: float, pocket_depth: float) -> float:
+@@ -1097,7 +1100,7 @@ def _make_finger_holes(
+                 elif shape == 'rounded_square':
+                     w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
+                     h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
+-                    cs = _cs(_rounded_rect_pts(w, h, _rounded_square_radius(w, h)))
++                    cs = _cs(_rounded_rect_pts(w, h, _rounded_square_radius(w, h, getattr(fh, 'corner_radius', None))))
+                     if rotation:
+                         cs = cs.rotate(-rotation)
+                     cutter = (
+@@ -1162,7 +1165,7 @@ def _make_finger_hole_chamfers(
+                     if shape == 'stadium':
+                         cs = _cs(_stadium_profile_pts(w, h))
+                     elif shape == 'rounded_square':
+-                        cs = _cs(_rounded_rect_pts(w, h, _rounded_square_radius(w, h)))
++                        cs = _cs(_rounded_rect_pts(w, h, _rounded_square_radius(w, h, getattr(fh, 'corner_radius', None))))
+                     else:
+                         cs = mf.CrossSection.square((w, h), center=True)
+                     if rotation:
+diff --git a/frontend/src/components/CutoutOverlay.tsx b/frontend/src/components/CutoutOverlay.tsx
+index f3b6fb2..ac0f340 100644
+--- a/frontend/src/components/CutoutOverlay.tsx
++++ b/frontend/src/components/CutoutOverlay.tsx
+@@ -81,7 +81,8 @@ export function CutoutOverlay({ holes, zoom = 1, interactive, selectedId, editMo
+             {isRoundedSquare && (
+               <rect
+                 x={left} y={top} width={w} height={h}
+-                rx={roundedSquareRadius(w, h)} ry={roundedSquareRadius(w, h)}
++                rx={roundedSquareRadius(w, h, fh.corner_radius != null ? fh.corner_radius * DISPLAY_SCALE : undefined)}
++                ry={roundedSquareRadius(w, h, fh.corner_radius != null ? fh.corner_radius * DISPLAY_SCALE : undefined)}
+                 fill={fill} stroke={stroke} strokeWidth={strokeWidth}
+                 className={cursor}
+                 onMouseDown={interactive && onMouseDown ? (e) => onMouseDown(fh.id, e) : undefined}
+diff --git a/frontend/src/components/ToolEditor.test.tsx b/frontend/src/components/ToolEditor.test.tsx
+index 6d2fc13..0267df2 100644
+--- a/frontend/src/components/ToolEditor.test.tsx
++++ b/frontend/src/components/ToolEditor.test.tsx
+@@ -494,7 +494,7 @@ describe('ToolEditor cutout drawing', () => {
+     const [hole] = e.holes()!
+     expect(hole.shape).toBe('stadium')
+     expect(hole.width).toBeCloseTo(320 * MM_PER_PX, 2)
+-    expect(hole.height).toBeCloseTo(20)
++    expect(hole.height).toBeCloseTo(24)
+     expect(hole.rotation).toBeCloseTo(0)
+     expect(hole.x).toBeCloseTo(10 + 160 * MM_PER_PX, 2)
+     expect(hole.y).toBeCloseTo(10, 2)
+@@ -514,11 +514,26 @@ describe('ToolEditor cutout drawing', () => {
+     e.pick(/Pill/)
+     e.click([480, 280])
+     const [hole] = e.holes()!
+-    expect(hole).toMatchObject({ shape: 'stadium', width: 40, height: 20 })
++    expect(hole).toMatchObject({ shape: 'stadium', width: 40, height: 24 })
+     expect(hole.x).toBeCloseTo(10, 2)
+     expect(hole.y).toBeCloseTo(10, 2)
+   })
+ 
++  it('shows no draft cutout on the press, only from the drag', () => {
++    const e = setup()
++    e.pick(/Pill/)
++    fireEvent.mouseDown(e.svg, { button: 0, clientX: 480, clientY: 280 })
++    expect(e.svg.querySelectorAll('rect[rx]').length).toBe(0)
++    fireEvent.mouseMove(window, { clientX: 800, clientY: 280 })
++    const drafts = e.svg.querySelectorAll('rect[rx]')
++    expect(drafts.length).toBe(1)
++    expect(Number(drafts[0].getAttribute('width'))).toBeCloseTo(320 * MM_PER_PX * 8, 0)
++    expect(Number(drafts[0].getAttribute('height'))).toBeCloseTo(24 * 8, 0)
++    fireEvent.mouseUp(window)
++    const [hole] = e.holes()!
++    expect(hole.width).toBeCloseTo(320 * MM_PER_PX, 2)
++  })
++
+   it('does not place a second cutout on the click that follows the release', () => {
+     const e = setup()
+     e.pick(/Rounded square/)
+@@ -542,3 +557,79 @@ describe('ToolEditor cutout drawing', () => {
+     expect(hole.x).toBeCloseTo(10 + 80 * MM_PER_PX, 2)
+   })
+ })
++
++// the selected cutout's parameters can be typed in, not only dragged
++describe('ToolEditor cutout inspector', () => {
++  afterEach(() => { cleanup(); vi.restoreAllMocks() })
++
++  const outline = [
++    { x: 0, y: 0 },
++    { x: 20, y: 0 },
++    { x: 20, y: 20 },
++    { x: 0, y: 20 },
++  ]
++  const cutout: FingerHole = { id: 'fh-1', x: 10, y: 10, radius: 12, width: 40, height: 24, rotation: 0, shape: 'stadium' }
++
++  function setup(hole: FingerHole = cutout) {
++    const onFingerHolesChange = vi.fn()
++    const result = render(
++      <ToolEditor points={outline} fingerHoles={[hole]} smoothed={false} smoothLevel={0.5}
++        onPointsChange={() => {}} onFingerHolesChange={onFingerHolesChange}
++        onSmoothedChange={() => {}} onSmoothLevelChange={() => {}} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 960, bottom: 560,
++      width: 960, height: 560, toJSON: () => ({}),
++    })
++    const shape = result.container.querySelector('svg[viewBox] [fill="rgb(51, 65, 85)"]')!
++    fireEvent.mouseDown(shape, { clientX: 480, clientY: 280 })
++    fireEvent.mouseUp(window)
++    const type = (title: RegExp, value: string) => {
++      const input = screen.getByTitle(title)
++      fireEvent.change(input, { target: { value } })
++      fireEvent.keyDown(input, { key: 'Enter' })
++    }
++    return { onFingerHolesChange, type }
++  }
++
++  it('shows the pill parameters once it is selected', () => {
++    setup()
++    expect(screen.getByTitle(/Cutout length/)).toBeTruthy()
++    expect(screen.getByTitle(/Cutout thickness/)).toBeTruthy()
++    expect(screen.getByTitle(/Cutout rotation/)).toBeTruthy()
++  })
++
++  it('types a new length and thickness', () => {
++    const e = setup()
++    e.type(/Cutout length/, '55')
++    let [holes] = e.onFingerHolesChange.mock.lastCall as [FingerHole[]]
++    expect(holes[0].width).toBeCloseTo(55)
++    expect(holes[0].radius).toBeCloseTo(27.5)   // half the long side, as a drag resize sets it
++    e.type(/Cutout thickness/, '30')
++    ;[holes] = e.onFingerHolesChange.mock.lastCall as [FingerHole[]]
++    expect(holes[0].height).toBeCloseTo(30)
++  })
++
++  it('types a rotation', () => {
++    const e = setup()
++    e.type(/Cutout rotation/, '45')
++    const [holes] = e.onFingerHolesChange.mock.lastCall as [FingerHole[]]
++    expect(holes[0].rotation).toBeCloseTo(45)
++  })
++
++  it('types a corner radius on a rounded square', () => {
++    const e = setup({ id: 'fh-2', x: 10, y: 10, radius: 10, width: 20, height: 20, rotation: 0, shape: 'rounded_square' })
++    expect(Number((screen.getByTitle(/Corner radius/) as HTMLInputElement).value)).toBeCloseTo(4)  // 20 % default
++    e.type(/Corner radius/, '7')
++    const [holes] = e.onFingerHolesChange.mock.lastCall as [FingerHole[]]
++    expect(holes[0].corner_radius).toBeCloseTo(7)
++  })
++
++  it('types a radius on a sphere', () => {
++    const e = setup({ id: 'fh-3', x: 10, y: 10, radius: 15, rotation: 0, shape: 'circle' })
++    expect(screen.queryByTitle(/Cutout length/)).toBeNull()
++    e.type(/Cutout radius/, '18')
++    const [holes] = e.onFingerHolesChange.mock.lastCall as [FingerHole[]]
++    expect(holes[0].radius).toBeCloseTo(18)
++  })
++})
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index 06c1f94..f74163b 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -13,7 +13,8 @@ import {
+   type SymmetryAxis, type KeepSide,
+ } from '@/lib/symmetry'
+ import { DISPLAY_SCALE, SNAP_GRID, ZOOM_FACTOR, OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX } from '@/lib/constants'
+-import { cutoutShapeLabel, cutoutFromDrag, isRectangularCutout, resizeRectCutout, resizeRoundCutout, DRAG_DRAW_MIN_MM, type DrawCutoutMode } from '@/lib/cutouts'
++import { cutoutShapeLabel, cutoutFromDrag, isRectangularCutout, resizeRectCutout, resizeRoundCutout, roundedSquareRadius, DRAG_DRAW_MIN_MM, FINGER_SLOT_LENGTH_MM, FINGER_SLOT_THICKNESS_MM, type DrawCutoutMode } from '@/lib/cutouts'
++import { NumericInput } from '@/components/NumericInput'
+ import { useHistory } from '@/hooks/useHistory'
+ import { ToolEditorToolbar } from '@/components/ToolEditorToolbar'
+ import { ToolEditorCanvas } from '@/components/ToolEditorCanvas'
+@@ -44,6 +45,35 @@ interface Props {
+ 
+ const PADDING_MM = 20
+ 
++const holeInput = 'w-full px-1 py-1 bg-elevated border border-border-subtle rounded-[6px] text-text-primary text-[11px] text-center outline-none focus:border-accent'
++
++// one numeric parameter of the selected cutout; commits on Enter (NumericInput)
++function HoleField({ label, value, min, max, step, title, onCommit }: {
++  label: string
++  value: number
++  min: number
++  max: number
++  step: number
++  title: string
++  onCommit: (v: number) => void
++}) {
++  return (
++    <label className="flex flex-col gap-0.5 text-[9px] uppercase tracking-wide text-text-muted">
++      {label}
++      <NumericInput
++        value={Number(value.toFixed(1))}
++        min={min}
++        max={Math.max(max, min)}
++        step={step}
++        onChange={onCommit}
++        commitOnBlur={false}
++        title={title}
++        className={holeInput}
++      />
++    </label>
++  )
++}
++
+ type DragState =
+   | { type: 'vertex'; pointIdx: number }
+   | { type: 'hole'; holeId: string; startX: number; startY: number; origX: number; origY: number; mirrorId?: string; onAxis?: boolean }
+@@ -504,7 +534,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     switch (editMode) {
+       case 'sphere': return { ...base, radius: 15, shape: 'circle' as const }
+       case 'rounded_square': return { ...base, radius: 10, width: 20, height: 20, shape: 'rounded_square' as const }
+-      case 'pill': return { ...base, radius: 10, width: 40, height: 20, shape: 'stadium' as const }
++      case 'pill': return { ...base, radius: FINGER_SLOT_THICKNESS_MM / 2, width: FINGER_SLOT_LENGTH_MM, height: FINGER_SLOT_THICKNESS_MM, shape: 'stadium' as const }
+       default: return null
+     }
+   }
+@@ -529,8 +559,10 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     const pos = screenToMm(clientX, clientY)
+     const draft = createCutout(snapToGrid(pos.x), snapToGrid(pos.y))
+     if (!draft) return
++    // no draft cutout is drawn on the press: the preview appears with the drag and
++    // is always the size of the cutout the release will place; a click places the
++    // default at the press point on mouseup
+     setSelection(null)
+-    setDragHoles(withCutout(draft))
+     setDragging({ type: 'draw', mode, draftId: draft.id, startX: pos.x, startY: pos.y })
+   }
+ 
+@@ -783,11 +815,16 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         if (axis) applySymmetrizeRef.current(axis, keepSideRef.current)
+         return
+       }
++      // a cutout press released without a drag places the default at the press point
++      const clickHole = dragging.type === 'draw' && !dragHolesRef.current
++        ? createCutout(snapRef.current(dragging.startX), snapRef.current(dragging.startY))
++        : null
++      const drawHoles = dragHolesRef.current ?? (clickHole ? withCutout(clickHole) : null)
+       const finalPoints = dragPointsRef.current ?? pointsRef.current
+-      const finalHoles = dragHolesRef.current ?? holesRef.current
++      const finalHoles = drawHoles ?? holesRef.current
+       const finalRings = dragRingsRef.current ?? currentRingsRef.current
+       if (dragPointsRef.current) onPointsRef.current(finalPoints)
+-      if (dragHolesRef.current) onHolesRef.current(finalHoles)
++      if (drawHoles) onHolesRef.current(finalHoles)
+       if (dragRingsRef.current) onRingsRef.current?.(finalRings)
+       // rotate-polygon drags carry the photo with them
+       const m = imageTransformRef.current
+@@ -844,6 +881,28 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     ? displayHoles.find(fh => fh.id === selection.holeId)
+     : null
+ 
++  // a parameter edit from the inspector: the selected cutout (and its mirror partner
++  // when symmetric editing is on) is replaced, one history step
++  const editHole = (patch: Partial<FingerHole>) => {
++    if (selection?.type !== 'hole') return
++    const target = fingerHoles.find(fh => fh.id === selection.holeId)
++    if (!target) return
++    const next = { ...target, ...patch }
++    const axis = axisRef.current
++    const partner = mirrorModeRef.current && axis ? findHolePartner(target, fingerHoles, axis) : undefined
++    const updated = fingerHoles.map(fh => {
++      if (fh.id === target.id) return next
++      if (partner && fh.id === partner.id && axis) {
++        const c = reflectPoint({ x: next.x, y: next.y }, axis)
++        const rot = ((360 - (((next.rotation || 0) % 360) + 360) % 360) % 360)
++        return { ...fh, x: c.x, y: c.y, radius: next.radius, width: next.width, height: next.height, rotation: rot, corner_radius: next.corner_radius }
++      }
++      return fh
++    })
++    pushHistory({ points, fingerHoles: updated, interiorRings: currentRings })
++    onFingerHolesChange(updated)
++  }
++
+   const handleFillRing = useCallback((ringIndex: number) => {
+     if (!onInteriorRingsChange) return
+     const updated = currentRings.filter((_, i) => i !== ringIndex)
+@@ -969,22 +1028,86 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         </div>
+       )}
+ 
+-      {/* floating properties panel: right edge, shown when hole selected */}
+-      {selectedHole && (
+-        <div className="absolute top-[70px] right-3.5 z-20 w-[200px] glass-toolbar px-3 py-2 text-[11px] text-text-secondary">
+-          <div className="font-medium text-text-primary text-[12px] mb-1">Selection</div>
+-          <div>
+-            {cutoutShapeLabel(selectedHole.shape)}
+-            {isRectangularCutout(selectedHole.shape) && selectedHole.width && selectedHole.height
+-              ? ` ${selectedHole.width.toFixed(0)}x${selectedHole.height.toFixed(0)}mm`
+-              : selectedHole.shape === 'square'
+-              ? ` ${(selectedHole.radius * 2).toFixed(0)}mm`
+-              : ` r=${selectedHole.radius.toFixed(1)}mm`
+-            }
++      {/* floating properties panel: right edge, the selected cutout's parameters */}
++      {selectedHole && (() => {
++        const shape = selectedHole.shape
++        const rect = isRectangularCutout(shape) && !!selectedHole.width && !!selectedHole.height
++        const h = selectedHole.height || selectedHole.radius * 2
++        const w = selectedHole.width || selectedHole.radius * 2
++        return (
++          <div className="absolute top-[70px] right-3.5 z-20 w-[196px] glass-toolbar px-3 py-2 text-[11px] text-text-secondary">
++            <div className="font-medium text-text-primary text-[12px] mb-1.5">{cutoutShapeLabel(shape)}</div>
++            <div className="grid grid-cols-2 gap-1.5">
++              {rect && (
++                <>
++                  <HoleField
++                    label={shape === 'stadium' ? 'Length' : 'Width'}
++                    value={w}
++                    min={1}
++                    max={400}
++                    step={0.5}
++                    title="Cutout length (mm). Type a size and press Enter."
++                    onCommit={v => editHole({ width: v, radius: Math.max(v, h) / 2 })}
++                  />
++                  <HoleField
++                    label={shape === 'stadium' ? 'Thickness' : 'Height'}
++                    value={h}
++                    min={1}
++                    max={400}
++                    step={0.5}
++                    title="Cutout thickness (mm). Type a size and press Enter."
++                    onCommit={v => editHole({ height: v, radius: Math.max(v, w) / 2 })}
++                  />
++                </>
++              )}
++              {shape === 'rounded_square' && (
++                <HoleField
++                  label="Corner"
++                  value={roundedSquareRadius(w, h, selectedHole.corner_radius)}
++                  min={0}
++                  max={Math.min(w, h) / 2}
++                  step={0.5}
++                  title="Corner radius (mm). Defaults to 20 % of the short side; type a size and press Enter."
++                  onCommit={v => editHole({ corner_radius: v })}
++                />
++              )}
++              {!rect && shape === 'square' && (
++                <HoleField
++                  label="Side"
++                  value={selectedHole.radius * 2}
++                  min={1}
++                  max={400}
++                  step={0.5}
++                  title="Cutout side (mm). Type a size and press Enter."
++                  onCommit={v => editHole({ radius: v / 2 })}
++                />
++              )}
++              {!rect && shape !== 'square' && (
++                <HoleField
++                  label="Radius"
++                  value={selectedHole.radius}
++                  min={0.5}
++                  max={200}
++                  step={0.5}
++                  title="Cutout radius (mm). Type a size and press Enter."
++                  onCommit={v => editHole({ radius: v })}
++                />
++              )}
++              {(rect || shape === 'square') && (
++                <HoleField
++                  label="Rotation"
++                  value={selectedHole.rotation || 0}
++                  min={-360}
++                  max={360}
++                  step={1}
++                  title="Cutout rotation (degrees). Type an angle and press Enter."
++                  onCommit={v => editHole({ rotation: v })}
++                />
++              )}
++            </div>
+           </div>
+-          {selectedHole.rotation ? <div>rotation: {selectedHole.rotation.toFixed(0)}deg</div> : null}
+-        </div>
+-      )}
++        )
++      })()}
+ 
+       {/* floating info pill: bottom left */}
+       <div className="absolute bottom-3.5 left-3.5 z-20 glass-toolbar px-3 py-1.5 text-[11px] text-text-secondary">
+diff --git a/frontend/src/components/ToolEditorCanvas.tsx b/frontend/src/components/ToolEditorCanvas.tsx
+index b0f0fe6..4fe468b 100644
+--- a/frontend/src/components/ToolEditorCanvas.tsx
++++ b/frontend/src/components/ToolEditorCanvas.tsx
+@@ -1,6 +1,6 @@
+ 'use client'
+ 
+-import { RefObject, useState } from 'react'
++import { RefObject, useEffect, useState } from 'react'
+ import type { Point, FingerHole, ToolImageContext } from '@/types'
+ import type { SymmetryAxis } from '@/lib/symmetry'
+ import { polygonPathData, smoothPathData } from '@/lib/svg'
+@@ -68,6 +68,23 @@ export function ToolEditorCanvas({
+   symmetryAxis, onAxisMouseDown,
+ }: Props) {
+   const stopClick = (e: React.MouseEvent) => e.stopPropagation()
++
++  // svg units per CSS pixel: the selection gizmo keeps one physical size at any zoom
++  // or window size instead of scaling with the viewBox
++  const [unitsPerPx, setUnitsPerPx] = useState(1)
++  useEffect(() => {
++    const el = svgRef.current
++    if (!el) return
++    const measure = () => {
++      const r = el.getBoundingClientRect()
++      if (r.width > 0 && r.height > 0) setUnitsPerPx(Math.max(zvbW / r.width, zvbH / r.height))
++    }
++    measure()
++    if (typeof ResizeObserver === 'undefined') return
++    const ro = new ResizeObserver(measure)
++    ro.observe(el)
++    return () => ro.disconnect()
++  }, [svgRef, zvbW, zvbH])
+   const [hoveredRing, setHoveredRing] = useState<number | null>(null)
+   const sourceImage = sourceImageContext && showSourceImage ? (() => {
+     const [a, b, c, d, e, f] = sourceImageContext.transform
+@@ -236,8 +253,8 @@ export function ToolEditorCanvas({
+ 
+           {/* bounding box with corner rotation zones */}
+           {editMode === 'select' && displayPoints.length > 0 && (() => {
+-            const s = zvbW / 800
+-            const pad = 8 * s
++            const s = unitsPerPx
++            const pad = 6 * s
+             let bMinX = Infinity, bMinY = Infinity, bMaxX = -Infinity, bMaxY = -Infinity
+             for (const p of displayPoints) {
+               bMinX = Math.min(bMinX, p.x); bMinY = Math.min(bMinY, p.y)
+@@ -252,7 +269,7 @@ export function ToolEditorCanvas({
+             const dMinY = bMinY * DISPLAY_SCALE - pad
+             const dMaxX = bMaxX * DISPLAY_SCALE + pad
+             const dMaxY = bMaxY * DISPLAY_SCALE + pad
+-            const cornerSize = 28 * s
++            const cornerSize = 16 * s
+             const corners = [
+               { x: dMinX, y: dMinY },
+               { x: dMaxX, y: dMinY },
+@@ -317,10 +334,10 @@ export function ToolEditorCanvas({
+             const isRectangular = isRectangularCutout(shape)
+             const w = isRectangular && fh.width ? fh.width * DISPLAY_SCALE : r * 2
+             const h = isRectangular && fh.height ? fh.height * DISPLAY_SCALE : r * 2
+-            const s = zvbW / 800
+-            const handleR = 10 * s
++            const s = unitsPerPx
++            const handleR = 6 * s
+             const topEdge = shape === 'circle' || shape === 'cylinder' ? r : h / 2
+-            const hr = 18 * s
++            const hr = 10 * s
+ 
+             if (isRectangular) {
+               const hw = w / 2, hh = h / 2
+@@ -336,7 +353,7 @@ export function ToolEditorCanvas({
+                     <circle
+                       key={i}
+                       cx={c.x} cy={c.y} r={handleR}
+-                      fill="#1e293b" stroke="rgb(90, 180, 222)" strokeWidth={2 * s}
++                      fill="#1e293b" stroke="rgb(90, 180, 222)" strokeWidth={1.5 * s}
+                       className="cursor-nwse-resize"
+                       onMouseDown={handleResizeMouseDown(fh.id, i)}
+                       onClick={stopClick}
+@@ -344,19 +361,19 @@ export function ToolEditorCanvas({
+                   ))}
+                   <line
+                     x1={0} y1={0}
+-                    x2={0} y2={-hh - 20 * s}
+-                    stroke="rgba(90, 180, 222, 0.6)" strokeWidth={2 * s} strokeDasharray={`${6 * s},${5 * s}`}
++                    x2={0} y2={-hh - 16 * s}
++                    stroke="rgba(90, 180, 222, 0.6)" strokeWidth={1.5 * s} strokeDasharray={`${4 * s},${3 * s}`}
+                   />
+                   <circle
+-                    cx={0} cy={-hh - 20 * s - hr}
++                    cx={0} cy={-hh - 16 * s - hr}
+                     r={hr}
+-                    fill="rgb(90, 180, 222)" stroke="white" strokeWidth={2 * s}
++                    fill="rgb(90, 180, 222)" stroke="white" strokeWidth={1.5 * s}
+                     className="cursor-rotate"
+                     onMouseDown={handleHoleRotateMouseDown(fh.id)}
+                     onClick={stopClick}
+                   />
+                   <text
+-                    x={0} y={-hh - 20 * s - hr * 0.4}
++                    x={0} y={-hh - 16 * s - hr * 0.4}
+                     textAnchor="middle" fill="white" fontSize={hr * 1.3}
+                     className="pointer-events-none select-none"
+                   >&#x21BB;</text>
+@@ -369,8 +386,8 @@ export function ToolEditorCanvas({
+             return (
+               <g transform={rotation !== 0 ? `rotate(${rotation} ${x} ${y})` : undefined}>
+                 <circle
+-                  cx={x + resizeOffset} cy={y} r={12 * s}
+-                  fill="rgb(90, 180, 222)" stroke="white" strokeWidth={2 * s}
++                  cx={x + resizeOffset} cy={y} r={6 * s}
++                  fill="rgb(90, 180, 222)" stroke="white" strokeWidth={1.5 * s}
+                   className="cursor-ew-resize"
+                   onMouseDown={handleResizeMouseDown(fh.id)}
+                   onClick={stopClick}
+@@ -378,19 +395,19 @@ export function ToolEditorCanvas({
+                 {shape === 'square' && <>
+                   <line
+                     x1={x} y1={y}
+-                    x2={x} y2={y - topEdge - 20 * s}
+-                    stroke="rgba(90, 180, 222, 0.6)" strokeWidth={2 * s} strokeDasharray={`${6 * s},${5 * s}`}
++                    x2={x} y2={y - topEdge - 16 * s}
++                    stroke="rgba(90, 180, 222, 0.6)" strokeWidth={1.5 * s} strokeDasharray={`${4 * s},${3 * s}`}
+                   />
+                   <circle
+-                    cx={x} cy={y - topEdge - 20 * s - hr}
++                    cx={x} cy={y - topEdge - 16 * s - hr}
+                     r={hr}
+-                    fill="rgb(90, 180, 222)" stroke="white" strokeWidth={2 * s}
++                    fill="rgb(90, 180, 222)" stroke="white" strokeWidth={1.5 * s}
+                     className="cursor-rotate"
+                     onMouseDown={handleHoleRotateMouseDown(fh.id)}
+                     onClick={stopClick}
+                   />
+                   <text
+-                    x={x} y={y - topEdge - 20 * s - hr * 0.4}
++                    x={x} y={y - topEdge - 16 * s - hr * 0.4}
+                     textAnchor="middle" fill="white" fontSize={hr * 1.3}
+                     className="pointer-events-none select-none"
+                   >&#x21BB;</text>
+diff --git a/frontend/src/lib/cutouts.test.ts b/frontend/src/lib/cutouts.test.ts
+index aeea81c..db5b77e 100644
+--- a/frontend/src/lib/cutouts.test.ts
++++ b/frontend/src/lib/cutouts.test.ts
+@@ -70,7 +70,7 @@ describe('cutoutFromDrag', () => {
+     expect(c.x).toBeCloseTo(15)
+     expect(c.y).toBeCloseTo(0)
+     expect(c.width).toBeCloseTo(30)
+-    expect(c.height).toBeCloseTo(20)
++    expect(c.height).toBeCloseTo(24)
+     expect(c.rotation).toBeCloseTo(0)
+   })
+ 
+@@ -82,7 +82,7 @@ describe('cutoutFromDrag', () => {
+ 
+   it('never makes the pill shorter than its thickness', () => {
+     const c = cutoutFromDrag('pill', 0, 0, 5, 0)!
+-    expect(c.width).toBeCloseTo(20)
++    expect(c.width).toBeCloseTo(24)
+   })
+ 
+   it('spans the rounded square corner to corner', () => {
+@@ -109,6 +109,12 @@ describe('roundedSquareRadius', () => {
+     expect(roundedSquareRadius(20, 20)).toBeCloseTo(4)
+     expect(roundedSquareRadius(40, 20)).toBeCloseTo(4)
+   })
++
++  it('takes an explicit corner radius and clamps it to half the short side', () => {
++    expect(roundedSquareRadius(20, 20, 6)).toBeCloseTo(6)
++    expect(roundedSquareRadius(20, 20, 30)).toBeCloseTo(10)
++    expect(roundedSquareRadius(20, 20, 0)).toBe(0)
++  })
+ })
+ 
+ describe('isRectangularCutout', () => {
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index d5395dc..9e56d3f 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -27,8 +27,10 @@ export function isRoundedSquareCutout(shape?: CutoutShape): boolean {
+ // _rounded_square_radius keeps the same proportion)
+ export const ROUNDED_SQUARE_CORNER_FRACTION = 0.2
+ 
+-export function roundedSquareRadius(width: number, height: number): number {
+-  return ROUNDED_SQUARE_CORNER_FRACTION * Math.min(width, height)
++export function roundedSquareRadius(width: number, height: number, cornerRadius?: number | null): number {
++  const short = Math.min(width, height)
++  const r = cornerRadius == null ? ROUNDED_SQUARE_CORNER_FRACTION * short : cornerRadius
++  return Math.max(0, Math.min(r, short / 2))
+ }
+ 
+ // the three cutout modes. A drag spans the whole shape: the pill end to end,
+@@ -36,7 +38,13 @@ export function roundedSquareRadius(width: number, height: number): number {
+ // are a click and place the default size at the press point.
+ export type DrawCutoutMode = 'sphere' | 'rounded_square' | 'pill'
+ 
+-export const PILL_THICKNESS_MM = 20
++// the finger slot, sized to suit bare hands and work gloves: 24 mm clears a
++// 95th-percentile adult finger (index/middle ~18.3 mm) with a work glove on
++// (~+4 mm of leather + clearance), and a bare finger still hooks it comfortably;
++// 40 mm of length leaves room for the fingertip pad to pull up and under.
++export const FINGER_SLOT_THICKNESS_MM = 24
++export const FINGER_SLOT_LENGTH_MM = 40
++export const PILL_THICKNESS_MM = FINGER_SLOT_THICKNESS_MM
+ export const DRAG_DRAW_MIN_MM = 2
+ 
+ export interface CutoutDraft {
+diff --git a/frontend/src/types/index.ts b/frontend/src/types/index.ts
+index 2f87962..80270dc 100644
+--- a/frontend/src/types/index.ts
++++ b/frontend/src/types/index.ts
+@@ -21,6 +21,7 @@ export interface FingerHole {
+   shape?: CutoutShape
+   width?: number
+   height?: number
++  corner_radius?: number | null
+   depth_override?: number | null
+ }
+ 

@@ -25,10 +25,11 @@ from app.services.stl_generator_manifold import (
 
 
 def _hole(shape: str, radius: float = 10.0, width: float | None = None, height: float | None = None,
-          rotation: float = 0.0, x: float = 42.0, y: float = 42.0, id: str = "fh1") -> ScaledFingerHole:
+          rotation: float = 0.0, x: float = 42.0, y: float = 42.0, id: str = "fh1",
+          corner_radius: float | None = None) -> ScaledFingerHole:
     return ScaledFingerHole(
         id=id, x_mm=x, y_mm=y, radius_mm=radius, shape=shape,
-        width_mm=width, height_mm=height, rotation=rotation,
+        width_mm=width, height_mm=height, rotation=rotation, corner_radius=corner_radius,
     )
 
 
@@ -53,8 +54,10 @@ def _chamfer_extent(holes: list[ScaledFingerHole], depth: float, wall_top: float
 
 
 def test_schema_accepts_a_rounded_square_and_still_refuses_unknown():
-    fh = FingerHole(id="fh1", x=1.0, y=2.0, radius=10.0, shape="rounded_square", width=20.0, height=20.0)
+    fh = FingerHole(id="fh1", x=1.0, y=2.0, radius=10.0, shape="rounded_square", width=20.0, height=20.0,
+                    corner_radius=6.0)
     assert fh.shape == "rounded_square"
+    assert fh.corner_radius == 6.0
     with pytest.raises(ValidationError):
         FingerHole(id="fh1", x=0.0, y=0.0, radius=10.0, shape="pill")
 
@@ -79,6 +82,21 @@ def test_rounded_square_cutter_has_the_extents_a_flat_floor_and_round_corners():
     verts = [(float(v[0]), float(v[1])) for v in cutter.to_mesh().vert_properties]
     corner = (42.0 + 10.0, -(42.0 + 10.0))  # hole at (42, 42) -> stl y is flipped
     assert not any(abs(x - corner[0]) < 0.2 and abs(y - corner[1]) < 0.2 for x, y in verts)
+
+
+def test_rounded_square_corner_radius_is_parametric():
+    # a 20 x 20 rounded square with 10 mm corners is a circle of radius 10
+    cutter = _cutters([_hole("rounded_square", width=20.0, height=20.0, corner_radius=10.0)], 10.0)
+    assert cutter.volume() == pytest.approx(math.pi * 10.0 ** 2 * 10.01, rel=0.01)
+    # corner 0 is a square again
+    cutter = _cutters([_hole("rounded_square", width=20.0, height=20.0, corner_radius=0.0)], 10.0)
+    assert cutter.volume() == pytest.approx(20.0 * 20.0 * 10.01, rel=0.01)
+
+
+def test_rounded_square_corner_radius_is_clamped_to_half_the_short_side():
+    assert _rounded_square_radius(20.0, 20.0, 40.0) == pytest.approx(10.0)
+    assert _rounded_square_radius(20.0, 20.0, -3.0) == 0.0
+    assert _rounded_square_radius(40.0, 20.0, 25.0) == pytest.approx(10.0)
 
 
 def test_rounded_square_rotates_quarter_turn_like_a_rectangle():
