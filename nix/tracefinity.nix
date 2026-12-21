@@ -44,6 +44,7 @@ let
       ./../patches/tracefinity-units.patch
       ./../patches/tracefinity-notch-symmetry.patch
       ./../patches/tracefinity-pinch-notch.patch
+      ./../patches/tracefinity-cutout-centering.patch
     ];
   };
 

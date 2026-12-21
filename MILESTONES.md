@@ -555,3 +555,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - New `patches/tracefinity-pinch-notch.patch`; chip tests for the wide and tall outlines.
 - Not in this stage: the **shared channel** across several aligned tools (a bin-level cutout,
   held for the wrenches photo).
+
+## M28 — Cutouts centred on the tool instead of mirrored (done)
+
+- Supersedes M26's mirror pairs: a new cutout is **one** cutout, its centre aligned to the
+  tool's centre line (Shift keeps where it was dropped); dragging moves it alone and magnets
+  onto the line within 3 mm; Delete removes only what is selected.
+- Mirror (symmetric editing) still mirrors cutouts across its own axis as a pair, as before
+  M26; that is the only place a twin is created.
+- New `patches/tracefinity-cutout-centering.patch`; test suite reworked for the aligned
+  behaviour (21 files / 170 tests).

@@ -1,0 +1,395 @@
+diff --git a/frontend/src/components/ToolEditor.test.tsx b/frontend/src/components/ToolEditor.test.tsx
+index a13d617..07f4460 100644
+--- a/frontend/src/components/ToolEditor.test.tsx
++++ b/frontend/src/components/ToolEditor.test.tsx
+@@ -496,8 +496,10 @@ describe('ToolEditor cutout drawing', () => {
+     expect(hole.width).toBeCloseTo(320 * MM_PER_PX, 2)
+     expect(hole.height).toBeCloseTo(24)
+     expect(hole.rotation).toBeCloseTo(0)
+-    expect(hole.x).toBeCloseTo(10 + 160 * MM_PER_PX, 2)
++    // the centre is aligned to the tool's centre line x = 10
++    expect(hole.x).toBeCloseTo(10, 2)
+     expect(hole.y).toBeCloseTo(10, 2)
++    expect(e.holes()).toHaveLength(1)
+   })
+ 
+   it('rotates the pill along a diagonal drag', () => {
+@@ -507,6 +509,8 @@ describe('ToolEditor cutout drawing', () => {
+     const [hole] = e.holes()!
+     expect(hole.rotation).toBeCloseTo(45, 2)
+     expect(hole.width).toBeCloseTo(Math.hypot(160, 160) * MM_PER_PX, 2)
++    expect(hole.x).toBeCloseTo(10, 2)
++    expect(e.holes()).toHaveLength(1)
+   })
+ 
+   it('places the default pill on a click without a drag', () => {
+@@ -567,8 +571,7 @@ describe('ToolEditor cutout drawing', () => {
+     expect(e.svg.querySelectorAll('rect[rx]').length).toBe(0)
+     fireEvent.mouseMove(window, { clientX: 800, clientY: 280 })
+     const drafts = e.svg.querySelectorAll('rect[rx]')
+-    // the draft and its mirror twin across the tool's centre line
+-    expect(drafts.length).toBe(2)
++    expect(drafts.length).toBe(1)
+     expect(Number(drafts[0].getAttribute('width'))).toBeCloseTo(320 * MM_PER_PX * 8, 0)
+     expect(Number(drafts[0].getAttribute('height'))).toBeCloseTo(24 * 8, 0)
+     fireEvent.mouseUp(window)
+@@ -576,24 +579,17 @@ describe('ToolEditor cutout drawing', () => {
+     expect(hole.width).toBeCloseTo(320 * MM_PER_PX, 2)
+   })
+ 
+-  it('mirrors a notch placed off the centre line across the tool', () => {
++  it('aligns a notch dropped off the centre line onto it — one notch, no twin', () => {
+     const e = setup()
+     e.pick(/Pill/)
+     e.drag([160, 280], [320, 280])
+     const holes = e.holes()!
+-    expect(holes).toHaveLength(2)
++    expect(holes).toHaveLength(1)
+     const drawn = holes[0]
+-    // midpoint of the drag at client 240: 10 + (240 - 480) * MM_PER_PX = 10 - 25.714
+-    expect(drawn.x).toBeCloseTo(10 - 240 * MM_PER_PX, 2)
++    // the drag midpoint at client 240 is 25.7 mm left of the centre line x = 10: it is moved onto it
++    expect(drawn.x).toBeCloseTo(10, 2)
+     expect(drawn.y).toBeCloseTo(10, 2)
+     expect(drawn.width).toBeCloseTo(24)          // the 17.1 mm drag is shorter than the 24 mm slot
+-    // the twin is the reflection about the tool's vertical centre line x = 10
+-    const twin = holes[1]
+-    expect(twin.x).toBeCloseTo(2 * 10 - drawn.x, 2)
+-    expect(twin.y).toBeCloseTo(drawn.y, 2)
+-    expect(twin.width).toBeCloseTo(drawn.width!, 2)
+-    expect(twin.height).toBeCloseTo(drawn.height!, 2)
+-    expect(twin.id).not.toBe(drawn.id)
+   })
+ 
+   it('centres a notch placed near the centre line and keeps one', () => {
+@@ -628,6 +624,7 @@ describe('ToolEditor cutout drawing', () => {
+     expect(hole.width).toBeCloseTo(320 * MM_PER_PX, 2)
+     expect(hole.height).toBeCloseTo(160 * MM_PER_PX, 2)
+     expect(hole.rotation).toBe(0)
++    expect(e.holes()).toHaveLength(1)
+   })
+ 
+   it('draws the sphere from edge to edge', () => {
+@@ -637,7 +634,8 @@ describe('ToolEditor cutout drawing', () => {
+     const [hole] = e.holes()!
+     expect(hole.shape).toBe('circle')
+     expect(hole.radius).toBeCloseTo(Math.hypot(160, 120) * MM_PER_PX / 2, 2)
+-    expect(hole.x).toBeCloseTo(10 + 80 * MM_PER_PX, 2)
++    expect(hole.x).toBeCloseTo(10, 2)
++    expect(e.holes()).toHaveLength(1)
+   })
+ })
+ 
+@@ -749,8 +747,8 @@ describe('ToolEditor cutout inspector', () => {
+   })
+ })
+ 
+-// the finger notch stays symmetric across the tool when it is moved
+-describe('ToolEditor notch symmetry on move', () => {
++// a cutout moves alone (no twin is made), and magnets onto the centre line when close
++describe('ToolEditor cutout alignment on move', () => {
+   afterEach(() => { cleanup(); vi.restoreAllMocks() })
+ 
+   const outline = [
+@@ -759,11 +757,8 @@ describe('ToolEditor notch symmetry on move', () => {
+     { x: 20, y: 20 },
+     { x: 0, y: 20 },
+   ]
+-  // two 40 x24 notches mirrored about x = 10: at -15 and at 35
+-  const pair: FingerHole[] = [
+-    { id: 'a', x: -15, y: 10, radius: 12, width: 40, height: 24, rotation: 0, shape: 'stadium' },
+-    { id: 'b', x: 35, y: 10, radius: 12, width: 40, height: 24, rotation: 0, shape: 'stadium' },
+-  ]
++  const solo: FingerHole = { id: 'a', x: -15, y: 10, radius: 12, width: 40, height: 24, rotation: 0, shape: 'stadium' }
++
+   function setup(holes: FingerHole[]) {
+     const onFingerHolesChange = vi.fn()
+     const result = render(
+@@ -791,55 +786,38 @@ describe('ToolEditor notch symmetry on move', () => {
+     return { onFingerHolesChange, shapes, at }
+   }
+ 
+-  it('moves the mirrored twin with its notch', () => {
+-    const { onFingerHolesChange, shapes, at } = setup(pair)
++  it('moves the notch alone — no twin is created or moved', () => {
++    const { onFingerHolesChange, shapes, at } = setup([solo])
+     fireEvent.mouseDown(shapes[0], at(-15, 10))
+-    fireEvent.mouseMove(window, at(-7, 10))
++    fireEvent.mouseMove(window, at(-7, 14))
+     fireEvent.mouseUp(window)
+     const holes = onFingerHolesChange.mock.calls.at(-1)![0] as FingerHole[]
+-    expect(holes).toHaveLength(2)
+-    const a = holes.find(h => h.id === 'a')!
+-    const b = holes.find(h => h.id === 'b')!
+-    expect(a.x).toBeCloseTo(-7, 1)
+-    expect(b.x).toBeCloseTo(2 * 10 - a.x, 2)
+-    expect(b.y).toBeCloseTo(10, 2)
++    expect(holes).toHaveLength(1)
++    expect(holes[0].x).toBeCloseTo(-7, 1)
++    expect(holes[0].y).toBeCloseTo(14, 1)
+   })
+ 
+-  it('collapses the pair onto the axis when the notch is dragged to the middle', () => {
+-    const { onFingerHolesChange, shapes, at } = setup(pair)
++  it('magnets the centre onto the centre line when the drag comes within 3 mm', () => {
++    const { onFingerHolesChange, shapes, at } = setup([solo])
+     fireEvent.mouseDown(shapes[0], at(-15, 10))
+-    // 9.5 mm is inside the 3 mm magnet of the axis at 10
+-    fireEvent.mouseMove(window, at(9.5, 10))
++    fireEvent.mouseMove(window, at(9.5, 12))
+     fireEvent.mouseUp(window)
+     const holes = onFingerHolesChange.mock.calls.at(-1)![0] as FingerHole[]
+     expect(holes).toHaveLength(1)
+-    expect(holes[0].id).toBe('a')
+     expect(holes[0].x).toBeCloseTo(10, 2)
+-    expect(holes[0].y).toBeCloseTo(10, 2)
++    expect(holes[0].y).toBeCloseTo(12, 1)
+   })
+ 
+-  it('gives a lone off-axis notch a twin when it is dragged', () => {
+-    const lone: FingerHole[] = [
+-      { id: 'solo', x: -15, y: 10, radius: 12, width: 40, height: 24, rotation: 0, shape: 'stadium' },
++  it('deletes only the selected notch, never a partner', () => {
++    const pair: FingerHole[] = [
++      solo,
++      { ...solo, id: 'b', x: 35 },
+     ]
+-    const { onFingerHolesChange, shapes, at } = setup(lone)
+-    fireEvent.mouseDown(shapes[0], at(-15, 10))
+-    fireEvent.mouseMove(window, at(-12, 10))
+-    fireEvent.mouseUp(window)
+-    const holes = onFingerHolesChange.mock.calls.at(-1)![0] as FingerHole[]
+-    expect(holes).toHaveLength(2)
+-    const moved = holes.find(h => h.id === 'solo')!
+-    const twin = holes.find(h => h.id !== 'solo')!
+-    expect(moved.x).toBeCloseTo(-12, 1)
+-    expect(twin.x).toBeCloseTo(2 * 10 - moved.x, 2)
+-  })
+-
+-  it('deletes the twin with its notch', () => {
+     const { onFingerHolesChange, shapes, at } = setup(pair)
+     fireEvent.mouseDown(shapes[0], at(-15, 10))
+     fireEvent.mouseUp(window)
+     fireEvent.click(screen.getByRole('button', { name: /^Delete$/ }))
+     const holes = onFingerHolesChange.mock.calls.at(-1)![0] as FingerHole[]
+-    expect(holes).toHaveLength(0)
++    expect(holes.map(h => h.id)).toEqual(['b'])
+   })
+ })
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index f922924..7f83a3d 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -77,7 +77,7 @@ function HoleField({ label, value, min, max, step, title, onCommit }: {
+ 
+ type DragState =
+   | { type: 'vertex'; pointIdx: number }
+-  | { type: 'hole'; holeId: string; startX: number; startY: number; origX: number; origY: number; mirrorId?: string; twinExists?: boolean }
++  | { type: 'hole'; holeId: string; startX: number; startY: number; origX: number; origY: number; mirrorId?: string; onAxis?: boolean }
+   | { type: 'resize'; holeId: string; startX: number; startY: number; origRadius: number; origWidth?: number; origHeight?: number; centerX: number; centerY: number; anchorX?: number; anchorY?: number; rotation?: number; mirrorId?: string }
+   | { type: 'rotate-hole'; holeId: string; centerX: number; centerY: number; startAngle: number; origRotation: number; mirrorId?: string }
+   | { type: 'draw'; mode: DrawCutoutMode; draftId: string; startX: number; startY: number }
+@@ -540,29 +540,22 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     }
+   }
+ 
+-  // the axis a finger notch mirrors across: the user's mirror axis while symmetric
+-  // editing is on, otherwise the tool's own centre line
+-  const notchAxis = (): SymmetryAxis | null =>
+-    mirrorModeRef.current && axisRef.current ? axisRef.current : centreAxis(pointsRef.current)
+-
+-  // a notch whose centre lands within the magnet of the axis is centred on it
+-  const snapToNotchAxis = (hole: FingerHole, axis: SymmetryAxis): { hole: FingerHole; onAxis: boolean } => {
+-    const off = axis.orientation === 'vertical' ? hole.x - axis.pos : hole.y - axis.pos
+-    if (Math.abs(off) <= NOTCH_AXIS_MAGNET_MM || isHoleOnAxis(hole, axis)) {
+-      return { hole: { ...hole, ...constrainToAxis({ x: hole.x, y: hole.y }, axis) }, onAxis: true }
+-    }
+-    return { hole, onAxis: false }
+-  }
+-
+-  // the cutout list with the new cutout: on the axis it is centred (one notch), otherwise
+-  // it is placed together with its mirror twin across the tool (Shift places it alone)
+-  const withCutout = (cutout: FingerHole, opts: { noMirror?: boolean } = {}): FingerHole[] => {
+-    const axis = notchAxis()
+-    if (!opts.noMirror && axis) {
+-      const snapped = snapToNotchAxis(cutout, axis)
+-      if (snapped.onAxis) return [...fingerHoles, snapped.hole]
++  // the cutout list with the new cutout: one cutout, its centre aligned to the tool's own
++  // centre line (perpendicular to its longer side) so it sits symmetric across the tool —
++  // Shift keeps the spot it was placed at. While Mirror (symmetric editing) is on, the
++  // cutout is mirrored across the mirror axis instead, as before.
++  const withCutout = (cutout: FingerHole, opts: { noAlign?: boolean } = {}): FingerHole[] => {
++    if (mirrorModeRef.current && axisRef.current) {
++      const axis = axisRef.current
++      if (isHoleOnAxis(cutout, axis)) {
++        return [...fingerHoles, { ...cutout, ...constrainToAxis({ x: cutout.x, y: cutout.y }, axis) }]
++      }
+       return [...fingerHoles, cutout, reflectHole(cutout, axis, newHoleId(cutout.id))]
+     }
++    const axis = centreAxis(pointsRef.current)
++    if (axis && !opts.noAlign) {
++      return [...fingerHoles, { ...cutout, ...constrainToAxis({ x: cutout.x, y: cutout.y }, axis) }]
++    }
+     return [...fingerHoles, cutout]
+   }
+ 
+@@ -626,12 +619,10 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     if (!hole) return
+     setSelection({ type: 'hole', holeId })
+     const pos = screenToMm(e.clientX, e.clientY)
+-    const axis = notchAxis()
+-    const mirror = axis ? findHolePartner(hole, fingerHoles, axis) : undefined
+-    setDragging({
+-      type: 'hole', holeId, startX: pos.x, startY: pos.y, origX: hole.x, origY: hole.y,
+-      mirrorId: axis ? mirror?.id ?? newHoleId(hole.id) : undefined, twinExists: !!mirror,
+-    })
++    const axis = axisRef.current
++    const mirror = mirrorModeRef.current && axis ? findHolePartner(hole, fingerHoles, axis) : undefined
++    const onAxis = !!(mirrorModeRef.current && axis && isHoleOnAxis(hole, axis))
++    setDragging({ type: 'hole', holeId, startX: pos.x, startY: pos.y, origX: hole.x, origY: hole.y, mirrorId: mirror?.id, onAxis })
+   }
+ 
+   const handleResizeMouseDown = (holeId: string, cornerIndex?: number) => (e: React.MouseEvent) => {
+@@ -652,8 +643,8 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       anchorX = hole.x + lx * cosR - ly * sinR
+       anchorY = hole.y + lx * sinR + ly * cosR
+     }
+-    const axisR = notchAxis()
+-    const mirrorR = axisR ? findHolePartner(hole, fingerHoles, axisR) : undefined
++    const axisR = axisRef.current
++    const mirrorR = mirrorModeRef.current && axisR ? findHolePartner(hole, fingerHoles, axisR) : undefined
+     setDragging({
+       type: 'resize', holeId, startX: pos.x, startY: pos.y,
+       origRadius: hole.radius, origWidth: hole.width, origHeight: hole.height,
+@@ -668,8 +659,8 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     if (!hole) return
+     const pos = screenToMm(e.clientX, e.clientY)
+     const startAngle = Math.atan2(pos.y - hole.y, pos.x - hole.x)
+-    const axisRo = notchAxis()
+-    const mirrorRo = axisRo ? findHolePartner(hole, fingerHoles, axisRo) : undefined
++    const axisRo = axisRef.current
++    const mirrorRo = mirrorModeRef.current && axisRo ? findHolePartner(hole, fingerHoles, axisRo) : undefined
+     setDragging({ type: 'rotate-hole', holeId, centerX: hole.x, centerY: hole.y, startAngle, origRotation: hole.rotation || 0, mirrorId: mirrorRo?.id })
+   }
+ 
+@@ -721,7 +712,6 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+ 
+     const axis = axisRef.current
+     const mirror = mirrorModeRef.current && axis
+-    const holeAxis = notchAxis()
+ 
+     if (dragging.type === 'vertex') {
+       const updated = [...currentPoints]
+@@ -741,33 +731,26 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       const dy = pos.y - dragging.startY
+       let nx = snap(dragging.origX + dx)
+       let ny = snap(dragging.origY + dy)
+-      // a notch stays symmetric across the tool: on the axis it is centred and alone,
+-      // off the axis it keeps one mirrored twin (made on the way out, dropped on the way in)
+-      const own = currentHoles.find(fh => fh.id === dragging.holeId)
+-      const twinId = dragging.mirrorId
+-      let updated: FingerHole[]
+-      if (holeAxis && twinId && own) {
+-        const off = holeAxis.orientation === 'vertical' ? nx - holeAxis.pos : ny - holeAxis.pos
+-        if (Math.abs(off) <= NOTCH_AXIS_MAGNET_MM) {
+-          const c = constrainToAxis({ x: nx, y: ny }, holeAxis)
+-          nx = c.x
+-          ny = c.y
+-          updated = currentHoles
+-            .filter(fh => fh.id !== twinId)
+-            .map(fh => fh.id === dragging.holeId ? { ...fh, x: nx, y: ny } : fh)
+-        } else {
+-          const twin = reflectPoint({ x: nx, y: ny }, holeAxis)
+-          const hasTwin = currentHoles.some(fh => fh.id === twinId)
+-          const moved = currentHoles.map(fh => {
+-            if (fh.id === dragging.holeId) return { ...fh, x: nx, y: ny }
+-            if (fh.id === twinId) return { ...fh, x: twin.x, y: twin.y }
+-            return fh
+-          })
+-          updated = hasTwin ? moved : [...moved, reflectHole({ ...own, x: nx, y: ny }, holeAxis, twinId)]
+-        }
++      if (mirror && axis) {
++        if (dragging.onAxis) { const c = constrainToAxis({ x: nx, y: ny }, axis); nx = c.x; ny = c.y }
+       } else {
+-        updated = currentHoles.map(fh => fh.id === dragging.holeId ? { ...fh, x: nx, y: ny } : fh)
++        // the cutout is aligned to the tool's centre line: the drag magnets onto it when close
++        const cAxis = centreAxis(currentPoints)
++        if (cAxis) {
++          const off = cAxis.orientation === 'vertical' ? nx - cAxis.pos : ny - cAxis.pos
++          if (Math.abs(off) <= NOTCH_AXIS_MAGNET_MM) {
++            const c = constrainToAxis({ x: nx, y: ny }, cAxis)
++            nx = c.x
++            ny = c.y
++          }
++        }
+       }
++      const twin = mirror && axis && dragging.mirrorId ? reflectPoint({ x: nx, y: ny }, axis) : null
++      const updated = currentHoles.map(fh => {
++        if (fh.id === dragging.holeId) return { ...fh, x: nx, y: ny }
++        if (twin && fh.id === dragging.mirrorId) return { ...fh, x: twin.x, y: twin.y }
++        return fh
++      })
+       setDragHoles(updated)
+     } else if (dragging.type === 'resize') {
+       let resized: FingerHole | null = null
+@@ -781,9 +764,9 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         resized = { ...fh, radius: resizeRoundCutout(dragging.centerX, dragging.centerY, pos.x, pos.y) }
+         return resized
+       })
+-      if (holeAxis && dragging.mirrorId && resized) {
++      if (mirror && axis && dragging.mirrorId && resized) {
+         const r = resized as FingerHole
+-        const c = reflectPoint({ x: r.x, y: r.y }, holeAxis)
++        const c = reflectPoint({ x: r.x, y: r.y }, axis)
+         updated = updated.map(fh => fh.id === dragging.mirrorId
+           ? { ...fh, x: c.x, y: c.y, radius: r.radius, width: r.width, height: r.height }
+           : fh)
+@@ -796,7 +779,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       const ey = snap(pos.y)
+       if (Math.sqrt((ex - sx) ** 2 + (ey - sy) ** 2) >= DRAG_DRAW_MIN_MM) {
+         const draft = cutoutFromDrag(dragging.mode, sx, sy, ex, ey, { snapAngle: !e.shiftKey })
+-        if (draft) setDragHoles(withCutout({ id: dragging.draftId, ...draft }, { noMirror: e.shiftKey }))
++        if (draft) setDragHoles(withCutout({ id: dragging.draftId, ...draft }, { noAlign: e.shiftKey }))
+       }
+     } else if (dragging.type === 'rotate-hole') {
+       const currentAngle = Math.atan2(pos.y - dragging.centerY, pos.x - dragging.centerX)
+@@ -807,7 +790,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       const mirrorRot = ((-newRot % 360) + 360) % 360
+       const updated = currentHoles.map(fh => {
+         if (fh.id === dragging.holeId) return { ...fh, rotation: newRot }
+-        if (holeAxis && fh.id === dragging.mirrorId) return { ...fh, rotation: mirrorRot }
++        if (mirror && fh.id === dragging.mirrorId) return { ...fh, rotation: mirrorRot }
+         return fh
+       })
+       setDragHoles(updated)
+@@ -860,7 +843,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         ? createCutout(snapRef.current(dragging.startX), snapRef.current(dragging.startY))
+         : null
+       const drawHoles = dragHolesRef.current
+-        ?? (clickHole ? withCutout(clickHole, { noMirror: !!e?.shiftKey }) : null)
++        ?? (clickHole ? withCutout(clickHole, { noAlign: !!e?.shiftKey }) : null)
+       const finalPoints = dragPointsRef.current ?? pointsRef.current
+       const finalHoles = drawHoles ?? holesRef.current
+       const finalRings = dragRingsRef.current ?? currentRingsRef.current
+@@ -904,8 +887,8 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+   const handleDeleteHole = () => {
+     if (selection?.type !== 'hole') return
+     const target = fingerHoles.find(fh => fh.id === selection.holeId)
+-    const axis = notchAxis()
+-    const partner = axis && target ? findHolePartner(target, fingerHoles, axis) : undefined
++    const axis = axisRef.current
++    const partner = mirrorModeRef.current && axis && target ? findHolePartner(target, fingerHoles, axis) : undefined
+     const remove = new Set([selection.holeId, ...(partner ? [partner.id] : [])])
+     const updated = fingerHoles.filter(fh => !remove.has(fh.id))
+     pushHistory({ points, fingerHoles: updated, interiorRings: currentRings })
+@@ -956,8 +939,8 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     const target = fingerHoles.find(fh => fh.id === selection.holeId)
+     if (!target) return
+     const next = { ...target, ...patch }
+-    const axis = notchAxis()
+-    const partner = axis ? findHolePartner(target, fingerHoles, axis) : undefined
++    const axis = axisRef.current
++    const partner = mirrorModeRef.current && axis ? findHolePartner(target, fingerHoles, axis) : undefined
+     const updated = fingerHoles.map(fh => {
+       if (fh.id === target.id) return next
+       if (partner && fh.id === partner.id && axis) {

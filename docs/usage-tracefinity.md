@@ -72,13 +72,13 @@ cutout moves by dragging, resizes from its handles and — for the pill and the 
 — rotates from the handle above it. The handles are a small fixed size (6 px corner grips, a
 10 px rotation button) whatever the zoom or window size.
 
-**Symmetric notches.** A finger notch is symmetric across the tool by default: the centre
-line is the middle of the outline's bounding box, perpendicular to its longer side (left/right
-for a wide tool, top/bottom for a tall one). Put a notch down near that line (within 3 mm) and
-it snaps onto it as one centred notch; put it down anywhere else and its mirror twin appears
-on the other side. Dragging a notch drags the twin with it, and dragging it back onto the
-centre line collapses the pair to one centred notch. Resizing, rotating, the parameter fields
-and Delete all act on the pair. Hold **Shift** on release to place a single notch.
+**Centred cutouts.** A cutout is placed as one cutout, its centre aligned to the tool's
+centre line — the middle of the outline's bounding box, perpendicular to its longer side
+(vertical for a wide tool, horizontal for a tall one); the position along the tool stays where
+you put it. Dragging moves it alone and magnets its centre onto that line within 3 mm. Hold
+**Shift** on release to keep the spot you dropped it at. For a mirrored pair of cutouts, turn
+on **Mirror** (symmetric editing): cutouts are then mirrored across the mirror axis and move
+as a pair.
 
 **Finger notch** in the toolbar drops a 44 x 26 mm pinch notch (thumb and index pads side
 by side: 95th percentile 24 + 18 mm, plus clearance) straddling the middle of the tool's long
