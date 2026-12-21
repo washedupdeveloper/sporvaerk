@@ -141,6 +141,16 @@ Two helpers sit in the bin editor (upstream has neither; they come from
   moves the tools. A tool dropped against the padding boundary stays there, and dragging
   one tool leaves every other tool where it was.
 
+  **Optimise layout** goes further than Nest: pick **Wide** or **Tall**, then press it and
+  the server searches container sizes from the fewest grid cells up and keeps the smallest
+  one the tools fit into with the current padding, clearance and wall inset — a wide
+  container is at least as wide as tall and a tall one at least as tall as wide. Measured
+  cases: three 100×100 / 100×50 / 50×50 mm tools that Nest leaves in a 4×4 (16 cells) bin
+  optimise to 5×3 (15 cells); the 2101G + 4130 pair keeps the same cell counts as Nest but
+  lets you choose 4×3 or 3×4 (padding 0), 5×3 or 3×5 (padding 2) and 5×4 or 4×5
+  (clearance 5 / padding 5). The call is `POST /api/bins/{id}/optimise` with
+  `{"padding": 2, "orientation": "wide"|"tall"}`.
+
 The padding is also a constraint while you edit. The canvas draws each tool's pocket band
 and keep-out halo and a dashed boundary the outline may not cross
 (`inset + clearance + padding` from the bin edge); a drag stops at the padding limit; a gap

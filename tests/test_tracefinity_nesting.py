@@ -19,6 +19,7 @@ from app.services.nesting import (
     grid_for,
     layout_violations,
     nest_placed_tools,
+    optimise_placed_tools,
     reset_orientation,
 )
 
@@ -208,3 +209,89 @@ def test_clearance_is_kept_to_the_wall_without_padding():
 def test_empty_input_is_rejected():
     with pytest.raises(ValueError):
         nest_placed_tools([], 1.0, 0.0, 2.6)
+
+
+# --- the container optimiser: smallest container, wide or tall -------------------------
+
+
+def _optimise(tools, padding, orientation="wide", clearance=1.0, inset=2.6, half=False):
+    results, gx, gy = optimise_placed_tools(tools, clearance, padding, inset, half, orientation)
+    assert layout_violations(results, gx, gy, clearance, padding, inset) == []
+    return results, gx, gy
+
+
+def test_optimise_finds_a_smaller_container_than_nest():
+    """Three tools the greedy packer leaves in 4x4 (16 cells) fit a 5x3 (15 cells) bin."""
+    tools = [_tool("a", 100.0, 100.0), _tool("b", 100.0, 50.0), _tool("c", 50.0, 50.0)]
+    _nr, ngx, ngy = nest_placed_tools(tools, 1.0, 0.0, 2.6, False)
+    assert int(ngx * ngy) == 16
+    results, gx, gy = _optimise(tools, padding=0.0, orientation="wide")
+    assert (gx, gy) == (5.0, 3.0)
+    assert int(gx * gy) < int(ngx * ngy)
+    assert all(r.rotation % 90.0 == 0.0 for r in results)
+
+
+def test_optimise_keeps_the_requested_container_shape():
+    tools = [_tool("a", 100.0, 100.0), _tool("b", 100.0, 50.0), _tool("c", 50.0, 50.0)]
+    wide, wgx, wgy = _optimise(tools, padding=0.0, orientation="wide")
+    tall, tgx, tgy = _optimise(tools, padding=0.0, orientation="tall")
+    assert wgx >= wgy, (wgx, wgy)
+    assert tgy >= tgx, (tgx, tgy)
+    # the shape is a choice, not a cost: wide and tall hold the tools in the same cells
+    assert int(wgx * wgy) == int(tgx * tgy)
+
+
+def test_optimise_keeps_the_padding_as_a_rib_and_from_the_wall():
+    tools = [_tool("a", 160.0, 40.0), _tool("b", 120.0, 50.0)]
+    for padding in (0.0, 1.0, 2.0, 5.0):
+        results, gx, gy = _optimise(tools, padding=padding)
+        pockets = [Polygon(r.points).buffer(1.0, join_style=2) for r in results]
+        assert pockets[0].distance(pockets[1]) >= padding - 1e-6, (padding, pockets[0].distance(pockets[1]))
+        for pk in pockets:
+            b = pk.bounds
+            assert b[0] >= 2.6 + padding - 1e-6
+            assert b[1] >= 2.6 + padding - 1e-6
+            assert b[2] <= gx * 42.0 - 2.6 - padding + 1e-6
+            assert b[3] <= gy * 42.0 - 2.6 - padding + 1e-6
+
+
+def test_optimise_is_deterministic_and_never_worse_than_nest():
+    tools = [_tool("a", 160.0, 40.0), _tool("b", 120.0, 50.0)]
+    first = _optimise(tools, padding=2.0)
+    second = _optimise(tools, padding=2.0)
+    assert first[1:] == second[1:]
+    for r1, r2 in zip(first[0], second[0]):
+        assert r1.rotation == r2.rotation
+        assert r1.points == pytest.approx(r2.points, abs=1e-9)
+    _nr, ngx, ngy = nest_placed_tools(tools, 1.0, 2.0, 2.6, False)
+    assert int(first[1] * first[2]) <= int(ngx * ngy)
+
+
+def test_optimise_snaps_to_half_grid_steps_when_the_base_is_half_grid():
+    tools = [_tool("a", 60.0, 60.0)]
+    _r, gx, gy = _optimise(tools, padding=0.0, half=True)
+    assert abs(gx * 2 - round(gx * 2)) < 1e-9 and abs(gy * 2 - round(gy * 2)) < 1e-9
+
+
+def test_optimise_falls_back_to_the_nest_layout_in_the_requested_shape():
+    """With no search budget the optimiser still answers in the requested orientation."""
+    tools = [_tool("a", 160.0, 40.0), _tool("b", 120.0, 50.0)]
+    results, gx, gy = optimise_placed_tools(tools, 1.0, 2.0, 2.6, False, "tall", node_budget=0)
+    assert gy >= gx, (gx, gy)
+    assert int(gx * gy) == 15
+    assert layout_violations(results, gx, gy, 1.0, 2.0, 2.6) == []
+    assert all(r.rotation % 90.0 == 0.0 for r in results)
+
+
+def test_optimise_rejects_an_unknown_orientation():
+    with pytest.raises(ValueError):
+        optimise_placed_tools([_tool("a", 60.0, 60.0)], 1.0, 0.0, 2.6, False, "square")
+
+
+def test_nest_request_carries_the_container_orientation():
+    from app.models.schemas import NestBinRequest
+
+    assert NestBinRequest().orientation is None
+    assert NestBinRequest(padding=2.0, orientation="tall").orientation == "tall"
+    with pytest.raises(ValidationError):
+        NestBinRequest(orientation="square")

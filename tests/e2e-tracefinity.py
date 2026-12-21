@@ -387,6 +387,48 @@ def main() -> int:
             check("nested bin STL is watertight", wt, f"faces={nstl}")
             print(f"  nest: grid {gx:g}x{gy:g} ({cells} cells), gap {gap:.2f} mm, volume {nvol:.1f} mm3")
 
+            # --- most efficient layout: the smallest container, as a wide or a tall bin
+            code, opt_w = api.json("POST", f"/api/bins/{nid}/optimise", {"padding": pad, "orientation": "wide"})
+            check("optimise layout answers with a layout", code == 200 and len(opt_w.get("placed_tools", [])) == 2, f"{code} {str(opt_w)[:200]}")
+            if code == 200:
+                ocfg = opt_w["bin_config"]
+                wgx, wgy = float(ocfg["grid_x"]), float(ocfg["grid_y"])
+                wcells = math.ceil(wgx) * math.ceil(wgy)
+                check("optimise layout keeps the container wide", wgx >= wgy, f"{wgx}x{wgy}")
+                check("optimise layout needs no more cells than Nest", wcells <= cells, f"{wcells} cells vs Nest {cells}")
+                check(
+                    "optimise layout stores the padding and quarter turns",
+                    abs(float(ocfg.get("nest_padding", -1)) - pad) < 1e-9
+                    and all(abs(round(float(pt["rotation"])) % 90) < 1e-9 for pt in opt_w["placed_tools"]),
+                    f"padding {ocfg.get('nest_padding')} rotations {[pt['rotation'] for pt in opt_w['placed_tools']]}",
+                )
+                opockets = [Polygon([(p["x"], p["y"]) for p in pt["points"]]).buffer(float(ocfg.get("cutout_clearance", 1.0)), join_style=2) for pt in opt_w["placed_tools"]]
+                ogap = opockets[0].distance(opockets[1]) if len(opockets) > 1 else 0.0
+                check("optimise layout keeps the padding between the pockets", ogap >= pad - 1e-6, f"gap {ogap:.3f} mm at {pad} mm padding")
+                owalls = all(
+                    b[0] >= inset + pad - 1e-6 and b[1] >= inset + pad - 1e-6 and b[2] <= wgx * 42.0 - inset - pad + 1e-6 and b[3] <= wgy * 42.0 - inset - pad + 1e-6
+                    for b in (pk.bounds for pk in opockets)
+                )
+                check("optimise layout keeps the padding from the wall", owalls, f"{[tuple(round(v, 2) for v in pk.bounds) for pk in opockets]} in {wgx*42:.1f}x{wgy*42:.1f}")
+
+                code, opt_t = api.json("POST", f"/api/bins/{nid}/optimise", {"padding": pad, "orientation": "tall"})
+                tcfg = (opt_t.get("bin_config") or {}) if code == 200 else {}
+                tgx, tgy = float(tcfg.get("grid_x", 0)), float(tcfg.get("grid_y", 0))
+                tcells = math.ceil(tgx) * math.ceil(tgy)
+                check("optimise layout offers a tall container", code == 200 and tgy >= tgx, f"{code} {tgx}x{tgy}")
+                check("wide and tall hold the tools in the same number of cells", code == 200 and tcells == wcells, f"wide {wcells}, tall {tcells}")
+
+                code, opt_w2 = api.json("POST", f"/api/bins/{nid}/optimise", {"padding": pad, "orientation": "wide"})
+                same = code == 200 and len(opt_w2.get("placed_tools", [])) == 2 and all(
+                    max(abs(a["x"] - b["x"]) + abs(a["y"] - b["y"]) for a, b in zip(pa["points"], pb["points"])) < 1e-6
+                    for pa, pb in zip(opt_w2["placed_tools"], opt_w["placed_tools"])
+                )
+                check("optimise layout is deterministic", same, f"{code}")
+                print(f"  optimise: wide {wgx:g}x{wgy:g} ({wcells} cells), tall {tgx:g}x{tgy:g} ({tcells} cells) vs nest {gx:g}x{gy:g} ({cells} cells), gap {ogap:.2f} mm")
+
+            code, opt_empty = api.json("POST", f"/api/bins/{empty_bin['id']}/optimise", {})
+            check("optimising a bin with no tools is refused with 400", code == 400 and "no tools" in str(opt_empty), f"{code} {str(opt_empty)[:200]}")
+
     if failures:
         print(f"\n{len(failures)} scenario(s) FAILED: " + "; ".join(failures))
         return 1

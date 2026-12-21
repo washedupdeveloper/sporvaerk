@@ -254,8 +254,9 @@ in
           # the bin-layout patch is in the bundle: the Nest button, the Padding control and
           # the live rotation readout
           grep -rq 'Nest tools' ${frontend}
+          grep -rq 'Optimise layout' ${frontend}
           grep -rq 'rotate-readout' ${frontend}
-          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer, nest and rotation readout shipped" > $out
+          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer, nest, optimise layout and rotation readout shipped" > $out
         '';
 
     # The stadium finger slot patch: schema, capsule profile, cutter, chamfer, bin volume.
@@ -313,6 +314,7 @@ in
           src/lib/binPadding.test.ts \
         src/lib/padding.test.ts \
           src/components/BinConfigurator.padding.test.tsx \
+          src/components/BinConfigurator.optimise.test.tsx \
           src/components/BinEditorToolbar.rotation.test.tsx \
           src/components/BinEditor.test.tsx \
           src/components/BinEditorToolbar.depth.test.tsx \

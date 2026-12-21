@@ -1,5 +1,5 @@
 diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
-index 85b1846..987bff9 100644
+index 85b1846..10e4264 100644
 --- a/backend/app/api/routes.py
 +++ b/backend/app/api/routes.py
 @@ -47,6 +47,7 @@ from app.models.schemas import (
@@ -14,7 +14,7 @@ index 85b1846..987bff9 100644
  from app.services.image_ingest import ImageTooLargeError, ingest_image
  from app.services.image_processor import ImageProcessor
  from app.services.image_service import generate_tool_thumbnail
-+from app.services.nesting import NestInput, nest_placed_tools
++from app.services.nesting import NestInput, nest_placed_tools, optimise_placed_tools
 +from shapely.geometry import Polygon as ShapelyPolygon
  from app.services.photo_checks import check_photo, extract_focal_length_35mm
  from app.services.photo_station_store import PhotoStationStore
@@ -30,40 +30,23 @@ index 85b1846..987bff9 100644
  
          # snap to 0.5 units when half-grid is on, whole units otherwise
          if bc.half_grid_base:
-@@ -2264,6 +2267,90 @@ async def update_bin(request: Request, bin_id: str, req: BinUpdateRequest, user_
+@@ -2264,6 +2267,142 @@ async def update_bin(request: Request, bin_id: str, req: BinUpdateRequest, user_
      return StatusResponse(status="ok")
  
  
-+@router.post("/bins/{bin_id}/nest", response_model=BinModel)
-+async def nest_bin(request: Request, bin_id: str, req: NestBinRequest | None = None, user_id: str = Depends(get_user_id)):
-+    """Space-efficient layout: rotate tools in quarter turns and slide them together.
++def _layout_inputs(bin_data, user_tools) -> list[NestInput]:
++    """The placed tools as packer inputs, built from the library outlines at angle 0.
 +
-+    Packs the placed tools into the smallest grid that keeps `padding` mm of material
-+    between every pocket and the bin wall and between pockets, then centres the group.
++    Packing the library shape (not the placed snapshot) makes the packers idempotent: the
++    stored rotation then reproduces the points exactly through sync_placed_tools. Each
++    pocket is the smoothed/simplified outline plus the cutout clearance, because that is
++    the shape the STL generator cuts (smoothing moves the edge by up to a millimetre).
 +    """
-+    _, user_tools, user_bins = get_stores(user_id)
-+    bin_data = user_bins.get(bin_id)
-+    if not bin_data:
-+        raise HTTPException(status_code=404, detail="bin not found")
-+    if not bin_data.placed_tools:
-+        raise HTTPException(status_code=400, detail="bin has no tools placed")
-+    sync_placed_tools(bin_data, user_tools)
-+
 +    bc = bin_data.bin_config
-+    padding = req.padding if req is not None and req.padding is not None else bc.nest_padding
-+    padding = max(0.0, min(20.0, float(padding)))
-+    bc.nest_padding = padding
-+
 +    inputs = []
 +    for pt in bin_data.placed_tools:
-+        # pack the library outline, not the placed snapshot: the placement's points are the
-+        # library outline rotated by `rotation` about its vertex mean, so packing the library
-+        # shape (angle 0) makes Nest idempotent (same tools + padding -> same layout) and
-+        # makes the stored rotation reproduce the points exactly through sync_placed_tools
 +        source_tool = user_tools.get(pt.tool_id)
 +        base_points = [(p.x, p.y) for p in source_tool.points] if source_tool and source_tool.points else [(p.x, p.y) for p in pt.points]
-+        # the pocket the generator cuts is the smoothed/simplified outline plus clearance:
-+        # smoothing moves the edge by up to a millimetre, so the packer must pack that shape
 +        sp = ScaledPolygon(pt.id, base_points, pt.name, [], [])
 +        sp = polygon_scaler.prepare_for_generation(
 +            sp,
@@ -83,27 +66,12 @@ index 85b1846..987bff9 100644
 +            rotation=0.0,
 +            pocket=ShapelyPolygon(sp.points_mm) if len(sp.points_mm) >= 3 else None,
 +        ))
-+    try:
-+        results, grid_x, grid_y = nest_placed_tools(
-+            inputs,
-+            bc.cutout_clearance,
-+            padding,
-+            bin_interior_inset(bc.wall_thickness, bc.stacking_lip),
-+            bc.half_grid_base,
-+        )
-+    except ValueError as exc:
-+        raise HTTPException(status_code=422, detail=str(exc))
-+    cells = math.ceil(grid_x) * math.ceil(grid_y)
-+    if grid_x > MAX_BIN_GRID_UNITS or grid_y > MAX_BIN_GRID_UNITS or cells > MAX_BIN_GRID_CELLS:
-+        raise HTTPException(
-+            status_code=422,
-+            detail=(
-+                f"nesting these tools at {padding:g}mm padding needs a {grid_x:g}x{grid_y:g} grid "
-+                f"({cells} cells); bins support up to {MAX_BIN_GRID_UNITS:g} units per axis and "
-+                f"{MAX_BIN_GRID_CELLS} cells total"
-+            ),
-+        )
++    return inputs
 +
++
++def _apply_layout(bin_data, results, grid_x: float, grid_y: float) -> None:
++    """Write a packer result back onto the bin: points, cutouts, rotation and grid."""
++    cells = math.ceil(grid_x) * math.ceil(grid_y)
 +    by_id = {r.id: r for r in results}
 +    for pt in bin_data.placed_tools:
 +        r = by_id[pt.id]
@@ -111,18 +79,102 @@ index 85b1846..987bff9 100644
 +        pt.finger_holes = [FingerHole(**fh) for fh in r.finger_holes]
 +        pt.interior_rings = [[Point(x=x, y=y) for x, y in ring] for ring in r.interior_rings]
 +        pt.rotation = r.rotation
++    bc = bin_data.bin_config
 +    bc.grid_x = grid_x
 +    bc.grid_y = grid_y
 +    bc.partial_bins_values = [True] * cells
++
++
++def _layout_bin(bin_id: str, req_padding, req_orientation, user_id: str, *, optimise: bool):
++    """Shared body of the nest and optimise endpoints.
++
++    Both pack the same inputs with the constraints in force at the moment of the call:
++    the padding (the request's, else the bin's `nest_padding`, clamped to 0-20), the
++    cutout clearance, the wall inset, the half-grid base, the grid limits and the
++    orientation. The padding is stored on the bin either way.
++    """
++    _, user_tools, user_bins = get_stores(user_id)
++    bin_data = user_bins.get(bin_id)
++    if not bin_data:
++        raise HTTPException(status_code=404, detail="bin not found")
++    if not bin_data.placed_tools:
++        raise HTTPException(status_code=400, detail="bin has no tools placed")
++    sync_placed_tools(bin_data, user_tools)
++
++    bc = bin_data.bin_config
++    padding = req_padding if req_padding is not None else bc.nest_padding
++    padding = max(0.0, min(20.0, float(padding)))
++    bc.nest_padding = padding
++
++    inputs = _layout_inputs(bin_data, user_tools)
++    try:
++        if optimise:
++            results, grid_x, grid_y = optimise_placed_tools(
++                inputs,
++                bc.cutout_clearance,
++                padding,
++                bin_interior_inset(bc.wall_thickness, bc.stacking_lip),
++                bc.half_grid_base,
++                req_orientation or "wide",
++                MAX_BIN_GRID_UNITS,
++                MAX_BIN_GRID_CELLS,
++            )
++        else:
++            results, grid_x, grid_y = nest_placed_tools(
++                inputs,
++                bc.cutout_clearance,
++                padding,
++                bin_interior_inset(bc.wall_thickness, bc.stacking_lip),
++                bc.half_grid_base,
++            )
++    except ValueError as exc:
++        raise HTTPException(status_code=422, detail=str(exc))
++    cells = math.ceil(grid_x) * math.ceil(grid_y)
++    if grid_x > MAX_BIN_GRID_UNITS or grid_y > MAX_BIN_GRID_UNITS or cells > MAX_BIN_GRID_CELLS:
++        verb = "optimising" if optimise else "nesting"
++        raise HTTPException(
++            status_code=422,
++            detail=(
++                f"{verb} these tools at {padding:g}mm padding needs a {grid_x:g}x{grid_y:g} grid "
++                f"({cells} cells); bins support up to {MAX_BIN_GRID_UNITS:g} units per axis and "
++                f"{MAX_BIN_GRID_CELLS} cells total"
++            ),
++        )
++
++    _apply_layout(bin_data, results, grid_x, grid_y)
 +    user_bins.set(bin_id, bin_data)
 +    return bin_data
++
++
++@router.post("/bins/{bin_id}/nest", response_model=BinModel)
++async def nest_bin(request: Request, bin_id: str, req: NestBinRequest | None = None, user_id: str = Depends(get_user_id)):
++    """Space-efficient layout: rotate tools in quarter turns and slide them together.
++
++    Packs the placed tools into the smallest grid that keeps `padding` mm of material
++    between every pocket and the bin wall and between pockets, then centres the group.
++    """
++    return _layout_bin(bin_id, req.padding if req is not None else None, None, user_id, optimise=False)
++
++
++@router.post("/bins/{bin_id}/optimise", response_model=BinModel)
++async def optimise_bin(request: Request, bin_id: str, req: NestBinRequest | None = None, user_id: str = Depends(get_user_id)):
++    """Most efficient layout: the smallest container the tools fit into.
++
++    Scans container sizes from the fewest grid cells up and keeps the first one the
++    pockets fit into with the padding kept as a rib between the pockets and from the
++    pockets to the wall. `orientation` picks the container's shape: "wide" (default)
++    only grids at least as wide as tall, "tall" only grids at least as tall as wide.
++    """
++    padding = req.padding if req is not None else None
++    orientation = (req.orientation if req is not None else None) or "wide"
++    return _layout_bin(bin_id, padding, orientation, user_id, optimise=True)
 +
 +
  @router.delete("/bins/{bin_id}", response_model=StatusResponse)
  async def delete_bin(request: Request, bin_id: str, user_id: str = Depends(get_user_id)):
      _, _, user_bins = get_stores(user_id)
 diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
-index 5d1d2f6..bdfc047 100644
+index 5d1d2f6..e1d7b83 100644
 --- a/backend/app/models/schemas.py
 +++ b/backend/app/models/schemas.py
 @@ -148,6 +148,7 @@ class BinParams(BaseModel):
@@ -147,7 +199,7 @@ index 5d1d2f6..bdfc047 100644
      @field_validator("insert_height")
      @classmethod
      def validate_insert_height(cls, v: float) -> float:
-@@ -784,3 +792,7 @@ class CreateBinRequest(BaseModel):
+@@ -784,3 +792,10 @@ class CreateBinRequest(BaseModel):
      project_id: str | None = None
      tool_ids: list[str] = []  # pre-place these tools
      bin_config: BinDefaults | None = None
@@ -155,12 +207,15 @@ index 5d1d2f6..bdfc047 100644
 +
 +class NestBinRequest(BaseModel):
 +    padding: float | None = None  # mm; None keeps the bin's nest_padding
++    # the container's shape for the optimise layout: wide (at least as wide as tall) or
++    # tall (at least as tall as wide); ignored by Nest
++    orientation: Literal["wide", "tall"] | None = None
 diff --git a/backend/app/services/nesting.py b/backend/app/services/nesting.py
 new file mode 100644
-index 0000000..5559204
+index 0000000..8cdadd9
 --- /dev/null
 +++ b/backend/app/services/nesting.py
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,582 @@
 +"""Space-efficient bin layout: rotate tools in quarter turns and slide them together.
 +
 +The packer works on the pocket polygons the STL generator will cut (the tool outline after
@@ -177,6 +232,11 @@ index 0000000..5559204
 +cells, then each further tool tries all four quarter turns and the translations on a 2 mm
 +lattice plus the exact contact positions (refined on a 0.1 mm lattice), keeping the best
 +non-overlapping candidate scored by (grid cells, bounding-box area).
++
++`optimise_placed_tools` is the container-size optimiser behind the Optimise layout button:
++it scans container sizes from the fewest grid cells up and keeps the first box the pockets
++fit into, constrained to a wide or a tall container, so its answer is the smallest bin that
++packer can find instead of the grid the greedy pass happened to land on.
 +"""
 +from __future__ import annotations
 +
@@ -386,6 +446,26 @@ index 0000000..5559204
 +    return problems
 +
 +
++def _centred_results(
++    final_tools: list[NestInput],
++    order: list[int],
++    count: int,
++    clearance: float,
++    gx: float,
++    gy: float,
++) -> list[NestResult]:
++    """Centre the placed pocket box in the grid and build the results in input order."""
++    minx, miny, maxx, maxy = _pocket_bounds(final_tools, clearance)
++    off_x = gx * GF_GRID / 2.0 - (minx + maxx) / 2.0
++    off_y = gy * GF_GRID / 2.0 - (miny + maxy) / 2.0
++    results: list[NestResult | None] = [None] * count
++    for i, tool in zip(order, final_tools):
++        final = _translate(tool, off_x, off_y)
++        results[i] = NestResult(final.id, final.points, final.finger_holes,
++                                final.interior_rings, final.rotation % 360.0)
++    return [r for r in results if r is not None]
++
++
 +def nest_placed_tools(
 +    tools: list[NestInput],
 +    clearance: float,
@@ -499,19 +579,230 @@ index 0000000..5559204
 +    final_tools = [_translate(t, x, y) for t, _pk, _f, x, y in placed]
 +    minx, miny, maxx, maxy = _pocket_bounds(final_tools, clearance)
 +    gx, gy = grid_for(maxx - minx, maxy - miny, padding, inset, half_grid_base)
-+    off_x = gx * GF_GRID / 2.0 - (minx + maxx) / 2.0
-+    off_y = gy * GF_GRID / 2.0 - (miny + maxy) / 2.0
-+    results: list[NestResult | None] = [None] * len(tools)
-+    for i, tool in zip(order, final_tools):
-+        final = _translate(tool, off_x, off_y)
-+        results[i] = NestResult(final.id, final.points, final.finger_holes,
-+                                final.interior_rings, final.rotation % 360.0)
-+    return [r for r in results if r is not None], gx, gy
++    return _centred_results(final_tools, order, len(tools), clearance, gx, gy), gx, gy
++
++
++# --------------------------------------------------------------------------------------
++# container-size optimiser: the smallest wide or tall bin that holds the tools
++# --------------------------------------------------------------------------------------
++
++ORIENTATIONS = ("wide", "tall")
++OPTIMISE_BOX_BUDGET = 4000  # placements tried per candidate box
++OPTIMISE_TOTAL_BUDGET = 60000  # placements tried across the whole scan
++
++
++def _footprint_of(pocket: Polygon, padding: float) -> Polygon:
++    """The keep-out footprint of a pocket: the pocket grown by half the padding."""
++    if padding <= 0:
++        return pocket
++    return pocket.buffer(padding / 2.0, join_style=2, mitre_limit=5)
++
++
++def _constraint_shape(tool: NestInput, clearance: float) -> Polygon:
++    """What the padding is measured on: the cut pocket plus the outline grown by clearance.
++
++    The generator cuts the smoothed outline grown by the clearance; the editor and the
++    spec measure the outline grown by the clearance. Smoothing moves the edge by up to a
++    millimetre, so a layout has to satisfy the bigger of the two on every side.
++    """
++    pocket = _pocket_of(tool, clearance)
++    grown = _valid(Polygon(tool.points)).buffer(clearance, join_style=2, mitre_limit=5)
++    return _valid(pocket.union(grown))
++
++
++def _quarter_turns(tool: NestInput, clearance: float, padding: float):
++    """(angle, placed tool, constraint shape, footprint) for each quarter turn."""
++    row = []
++    for angle in ANGLES:
++        cand = _normalise(_rotate_tool(tool, angle))
++        shape = _constraint_shape(cand, clearance)
++        row.append((angle, cand, shape, _footprint_of(shape, padding)))
++    return row
++
++
++def _pack_in_box(rows, order, padding: float, inset: float, gx: float, gy: float, budget):
++    """Place every tool inside a gx x gy grid with the padding kept, or return None.
++
++    Bottom-left backtracking: each tool tries its quarter turns at the contact positions
++    of the box and of the placed pockets (touching, and edge-aligned), lowest then
++    leftmost first. `budget` is a one-item list of placements left for this box, so a
++    search that cannot finish stops deterministically instead of running forever.
++    """
++    bx0 = by0 = inset + padding
++    bx1 = gx * GF_GRID - inset - padding - AUTOSIZE_MARGIN_MM
++    by1 = gy * GF_GRID - inset - padding - AUTOSIZE_MARGIN_MM
++    gap = padding + 0.01
++    placed: list[tuple[float, NestInput, Polygon, Polygon, float, float]] = []
++    bounds: list[tuple[float, float, float, float]] = []
++    prepped: list[object] = []
++
++    def options(i: int):
++        out = []
++        for angle, cand, pocket, footprint in rows[i]:
++            pb = pocket.bounds
++            cw, ch = pb[2] - pb[0], pb[3] - pb[1]
++            if cw > bx1 - bx0 + 1e-9 or ch > by1 - by0 + 1e-9:
++                continue
++            xs = {bx0, bx1 - cw}
++            ys = {by0, by1 - ch}
++            for b in bounds:
++                xs.update((b[0], b[2] - cw, b[2] + gap, b[0] - gap - cw))
++                ys.update((b[1], b[3] - ch, b[3] + gap, b[1] - gap - ch))
++            xs = sorted(x for x in xs if bx0 - 1e-9 <= x <= bx1 - cw + 1e-9)
++            ys = sorted(y for y in ys if by0 - 1e-9 <= y <= by1 - ch + 1e-9)
++            for y in ys:
++                for x in xs:
++                    out.append((round(y, 6), round(x, 6), angle, cand, pocket, footprint,
++                                x - pb[0], y - pb[1]))
++        out.sort(key=lambda o: (o[0], o[1], o[2]))
++        return out
++
++    def place(k: int) -> bool:
++        if k == len(order):
++            return True
++        for _y, _x, angle, cand, pocket, footprint, dx, dy in options(order[k]):
++            if budget[0] <= 0:
++                return False
++            budget[0] -= 1
++            moved = _translate_poly(footprint, dx, dy)
++            if any(pg.intersects(moved) for pg in prepped):
++                continue
++            pb = pocket.bounds
++            placed.append((angle, cand, pocket, footprint, dx, dy))
++            bounds.append((dx + pb[0], dy + pb[1], dx + pb[2], dy + pb[3]))
++            prepped.append(prep(moved))
++            if place(k + 1):
++                return True
++            placed.pop()
++            bounds.pop()
++            prepped.pop()
++        return False
++
++    return list(placed) if place(0) else None
++
++
++def _quarter_turn_input(tool: NestInput) -> NestInput:
++    """The same tool turned a quarter turn about the origin, pocket included."""
++    holes = []
++    for h in tool.finger_holes:
++        h2 = dict(h)
++        if "x" in h2 and "y" in h2:
++            h2["x"], h2["y"] = -float(h2["y"]), float(h2["x"])
++        if "rotation" in h2:
++            h2["rotation"] = (float(h2["rotation"]) + 90.0) % 360.0
++        holes.append(h2)
++    pocket = _rotate_poly(tool.pocket, 90.0, origin=(0.0, 0.0)) if tool.pocket is not None else None
++    return NestInput(
++        tool.id,
++        [(-y, x) for x, y in tool.points],
++        holes,
++        [[(-y, x) for x, y in ring] for ring in tool.interior_rings],
++        (tool.rotation + 90.0) % 360.0,
++        pocket,
++    )
++
++
++def _result_inputs(tools: list[NestInput], results: list[NestResult]) -> list[NestInput]:
++    """Rebuild each nest result as a NestInput carrying its placed pocket."""
++    by_id = {t.id: t for t in tools}
++    out = []
++    for r in results:
++        t = by_id[r.id]
++        rotated = _rotate_tool(t, r.rotation)
++        dx = r.points[0][0] - rotated.points[0][0]
++        dy = r.points[0][1] - rotated.points[0][1]
++        out.append(_translate(rotated, dx, dy))
++    return out
++
++
++def optimise_placed_tools(
++    tools: list[NestInput],
++    clearance: float,
++    padding: float,
++    inset: float,
++    half_grid_base: bool = False,
++    orientation: str = "wide",
++    max_units: float = 25.0,
++    max_cells: int = 100,
++    node_budget: int = OPTIMISE_TOTAL_BUDGET,
++) -> tuple[list[NestResult], float, float]:
++    """The most efficient layout: the smallest container that holds the tools.
++
++    Scans container sizes in the order (grid cells, grid_x + grid_y, grid_x, grid_y) and
++    keeps the first box the pockets pack into with the padding kept as a rib between the
++    pockets and from the pockets to the wall. `orientation` is the container's shape:
++    "wide" accepts only grids at least as wide as tall, "tall" only grids at least as
++    tall as wide. The scan is bounded by the grid limits (`max_units`, `max_cells`) and a
++    deterministic placement budget; when the budget runs out or no box fits, the nest
++    layout is returned instead (turned a quarter turn when its grid is the other shape).
++    """
++    if not tools:
++        raise ValueError("nothing to nest")
++    if orientation not in ORIENTATIONS:
++        raise ValueError(f"orientation must be one of {', '.join(ORIENTATIONS)}")
++    padding = max(0.0, padding)
++    tools = [reset_orientation(t) for t in tools]
++    rows = [_quarter_turns(t, clearance, padding) for t in tools]
++    order = sorted(range(len(tools)), key=lambda i: -max(v[3].area for v in rows[i]))
++
++    snap = 0.5 if half_grid_base else 1.0
++    steps = int(round(max_units / snap))
++    total_area = sum(max(v[3].area for v in rows[i]) for i in order)
++    boxes = []
++    for a in range(1, steps + 1):
++        gx = a * snap
++        for b in range(1, steps + 1):
++            gy = b * snap
++            cells = math.ceil(gx) * math.ceil(gy)
++            if cells > max_cells:
++                continue
++            if orientation == "wide" and gx < gy:
++                continue
++            if orientation == "tall" and gy < gx:
++                continue
++            w = gx * GF_GRID - 2.0 * inset - 2.0 * padding - AUTOSIZE_MARGIN_MM
++            h = gy * GF_GRID - 2.0 * inset - 2.0 * padding - AUTOSIZE_MARGIN_MM
++            if w <= 0.0 or h <= 0.0:
++                continue
++            # a footprint reaches padding/2 beyond the pocket box on every side
++            if total_area > (w + padding) * (h + padding):
++                continue
++            if not all(
++                any((v[2].bounds[2] - v[2].bounds[0]) <= w + 1e-9
++                    and (v[2].bounds[3] - v[2].bounds[1]) <= h + 1e-9 for v in rows[i])
++                for i in order
++            ):
++                continue
++            boxes.append((cells, round(gx + gy, 6), gx, gy))
++    boxes.sort()
++
++    remaining = node_budget
++    for _cells, _per, gx, gy in boxes:
++        if remaining <= 0:
++            break
++        box_budget = [min(OPTIMISE_BOX_BUDGET, remaining)]
++        start = box_budget[0]
++        placed = _pack_in_box(rows, order, padding, inset, gx, gy, box_budget)
++        remaining -= start - max(0, box_budget[0])
++        if placed is None:
++            continue
++        final_tools = [_translate(cand, dx, dy) for _a, cand, _p, _f, dx, dy in placed]
++        results = _centred_results(final_tools, order, len(tools), clearance, gx, gy)
++        return results, gx, gy
++
++    # no box in the limits could be packed (or the search ran out of budget): the nest
++    # layout is a valid fallback, turned a quarter turn when it is the other shape
++    results, gx, gy = nest_placed_tools(tools, clearance, padding, inset, half_grid_base)
++    if (orientation == "wide" and gy > gx) or (orientation == "tall" and gx > gy):
++        turned = [_quarter_turn_input(t) for t in _result_inputs(tools, results)]
++        results = _centred_results(turned, list(range(len(tools))), len(tools), clearance, gy, gx)
++        gx, gy = gy, gx
++    return results, gx, gy
 diff --git a/frontend/src/app/bins/[id]/page.test.tsx b/frontend/src/app/bins/[id]/page.test.tsx
-index 6f6f83d..4aa597a 100644
+index 6f6f83d..1435d3c 100644
 --- a/frontend/src/app/bins/[id]/page.test.tsx
 +++ b/frontend/src/app/bins/[id]/page.test.tsx
-@@ -145,6 +145,34 @@ describe('bin page load', () => {
+@@ -145,6 +145,38 @@ describe('bin page load', () => {
      expect(mocks.updateBin.mock.calls[0][1].placed_tools).toEqual([placed])
    })
  
@@ -537,8 +828,12 @@ index 6f6f83d..4aa597a 100644
 +    await advance(0)
 +    await advance(1000)
 +    expect(mocks.updateBin).toHaveBeenCalled()
-+    const saved = mocks.updateBin.mock.calls[0][1]
-+    expect(saved.placed_tools).toEqual([offCentre])
++    // a debounced save still in flight from the test above can land in this mock first,
++    // so pick the call that carries this test's layout instead of calls[0]
++    const saved = mocks.updateBin.mock.calls
++      .map(c => c[1])
++      .find(c => JSON.stringify(c.placed_tools) === JSON.stringify([offCentre]))
++    expect(saved, 'the dropped layout was saved unchanged').toBeTruthy()
 +    expect(saved.bin_config.grid_x).toBe(3)
 +    expect(saved.bin_config.grid_y).toBe(2)
 +  })
@@ -547,7 +842,7 @@ index 6f6f83d..4aa597a 100644
      mocks.generateBinStl.mockResolvedValue({
        stl_url: '/bins/bin-1/bin.stl',
 diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
-index 018a353..d22fe14 100644
+index 018a353..6cc1d10 100644
 --- a/frontend/src/app/bins/[id]/page.tsx
 +++ b/frontend/src/app/bins/[id]/page.tsx
 @@ -6,7 +6,7 @@ import { BinEditor } from '@/components/BinEditor'
@@ -555,7 +850,7 @@ index 018a353..d22fe14 100644
  import { BinPreview3D } from '@/components/BinPreview3D'
  import { ToolBrowser } from '@/components/ToolBrowser'
 -import { getBin, updateBin, generateBinStl, getBinStlUrl, getBinZipUrl, getBinThreemfUrl, getBinInsertUrl, getImageUrl, listTools, updateTool } from '@/lib/api'
-+import { getBin, updateBin, generateBinStl, nestBin, getBinStlUrl, getBinZipUrl, getBinThreemfUrl, getBinInsertUrl, getImageUrl, listTools, updateTool } from '@/lib/api'
++import { getBin, updateBin, generateBinStl, nestBin, optimiseBin, getBinStlUrl, getBinZipUrl, getBinThreemfUrl, getBinInsertUrl, getImageUrl, listTools, updateTool } from '@/lib/api'
  import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefaultBinConfig, saveDefaultBinConfig } from '@/lib/binDefaults'
  import { binExportLabels } from '@/lib/binExports'
  import { downloadExport } from '@/lib/download'
@@ -570,15 +865,16 @@ index 018a353..d22fe14 100644
  import { cn } from '@/lib/utils'
  
  function InfoBanner({ children }: { children: React.ReactNode }) {
-@@ -57,6 +59,7 @@ export default function BinPage() {
+@@ -57,6 +59,8 @@ export default function BinPage() {
    const [stlVersion, setStlVersion] = useState(0)
    const [loading, setLoading] = useState(true)
    const [generating, setGenerating] = useState(false)
 +  const [nesting, setNesting] = useState(false)
++  const [optimising, setOptimising] = useState(false)
    const [error, setError] = useState<string | null>(null)
    const [warning, setWarning] = useState<string | null>(null)
    const generateTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-@@ -76,29 +79,44 @@ export default function BinPage() {
+@@ -76,29 +80,44 @@ export default function BinPage() {
    const defaultsStatusTimeoutRef = useRef<NodeJS.Timeout | null>(null)
    const exportRef = useRef<HTMLDivElement>(null)
    const fitMargin = binFitMargin(config)
@@ -633,7 +929,7 @@ index 018a353..d22fe14 100644
  
    const requiredGridError = requiredGridSize
      ? getGridSizeError(requiredGridSize.x, requiredGridSize.y)
-@@ -263,36 +281,18 @@ export default function BinPage() {
+@@ -263,36 +282,18 @@ export default function BinPage() {
      setPlacedTools(updated)
    }, [])
  
@@ -681,7 +977,7 @@ index 018a353..d22fe14 100644
      }
    }
  
-@@ -316,6 +316,52 @@ export default function BinPage() {
+@@ -316,6 +317,72 @@ export default function BinPage() {
      }, 300)
    }, [])
  
@@ -702,6 +998,26 @@ index 018a353..d22fe14 100644
 +      setError(err instanceof Error ? err.message : 'nest failed')
 +    } finally {
 +      setNesting(false)
++    }
++  }, [binId, placedTools.length, config.nest_padding, flushSave])
++
++  // most efficient layout: ask the server for the smallest container that holds the tools
++  // at the constraints in force now, wide or tall as chosen, and adopt the layout it packs
++  const handleOptimise = useCallback(async (orientation: 'wide' | 'tall') => {
++    if (placedTools.length === 0) return
++    setOptimising(true)
++    setError(null)
++    try {
++      await flushSave({ force: true })
++      const updated = await optimiseBin(binId, config.nest_padding ?? 0, orientation)
++      setPlacedTools(updated.placed_tools)
++      setConfig(buildBinConfig(updated.bin_config))
++      setTextLabels(updated.text_labels)
++      setAutoSize(updated.auto_size)
++    } catch (err) {
++      setError(err instanceof Error ? err.message : 'optimise failed')
++    } finally {
++      setOptimising(false)
 +    }
 +  }, [binId, placedTools.length, config.nest_padding, flushSave])
 +
@@ -734,16 +1050,16 @@ index 018a353..d22fe14 100644
    const handleAddTool = useCallback((tool: PlacedTool) => {
      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
      for (const p of tool.points) {
-@@ -461,7 +507,7 @@ export default function BinPage() {
+@@ -461,7 +528,7 @@ export default function BinPage() {
                  Changes are not being saved. Recent edits to this bin will be lost if you leave the page.
                </div>
              )}
 -            <BinConfigurator config={config} onChange={setConfig} autoSize={autoSize} onAutoSizeChange={setAutoSize} />
-+            <BinConfigurator config={config} onChange={setConfig} autoSize={autoSize} onAutoSizeChange={setAutoSize} onNest={handleNest} nesting={nesting} />
++            <BinConfigurator config={config} onChange={setConfig} autoSize={autoSize} onAutoSizeChange={setAutoSize} onNest={handleNest} nesting={nesting} onOptimise={handleOptimise} optimising={optimising} />
              <div className="mt-3 border-t border-border pt-3 space-y-1.5">
                <div className="flex gap-1.5">
                  <button
-@@ -492,6 +538,10 @@ export default function BinPage() {
+@@ -492,6 +559,10 @@ export default function BinPage() {
                <div className="flex justify-between"><span>Width</span><span>{binW} mm</span></div>
                <div className="flex justify-between"><span>Depth</span><span>{binH} mm</span></div>
                <div className="flex justify-between"><span>Height</span><span>{(config.height_units * 7 + effectiveRimUnits * 7 + (config.stacking_lip ? 4.4 : 0)).toFixed(1)} mm</span></div>
@@ -754,7 +1070,7 @@ index 018a353..d22fe14 100644
              </div>
            </div>
          </div>
-@@ -593,6 +643,7 @@ export default function BinPage() {
+@@ -593,6 +664,7 @@ export default function BinPage() {
                  defaultCutoutDepth={config.cutout_depth}
                  maxCutoutDepth={calcMaxCutoutDepth(config.height_units)}
                  halfGridBase={config.half_grid_base}
@@ -762,7 +1078,7 @@ index 018a353..d22fe14 100644
                  onEditTool={(toolId) => router.push(projectSource.scopedHref(`/tools/${toolId}`))}
                  smoothedToolIds={smoothedToolIds}
                  onToggleSmoothed={handleToggleSmoothed}
-@@ -618,6 +669,11 @@ export default function BinPage() {
+@@ -618,6 +690,11 @@ export default function BinPage() {
                  <Alert variant="error">{error}</Alert>
                </div>
              )}
@@ -774,6 +1090,52 @@ index 018a353..d22fe14 100644
            </div>
  
            {/* 3D preview - same width as canvas */}
+diff --git a/frontend/src/components/BinConfigurator.optimise.test.tsx b/frontend/src/components/BinConfigurator.optimise.test.tsx
+new file mode 100644
+index 0000000..a64c339
+--- /dev/null
++++ b/frontend/src/components/BinConfigurator.optimise.test.tsx
+@@ -0,0 +1,40 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { BinConfigurator } from './BinConfigurator'
++import { FACTORY_BIN_CONFIG } from '@/lib/binDefaults'
++
++beforeEach(() => localStorage.setItem('theme', 'dark'))
++afterEach(cleanup)
++
++describe('bin layout optimiser control', () => {
++  it('offers Optimise layout and the wide/tall choice only when a handler is given', () => {
++    const { rerender } = render(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={() => {}} />)
++    expect(screen.queryByRole('button', { name: /Optimise layout/i })).toBeNull()
++
++    rerender(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={() => {}} onOptimise={vi.fn()} />)
++    expect(screen.getByRole('button', { name: 'Optimise layout' })).toBeTruthy()
++    expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true')
++    expect(screen.getByRole('button', { name: 'Tall' }).getAttribute('aria-pressed')).toBe('false')
++  })
++
++  it('runs the optimiser wide by default and tall once tall is chosen', () => {
++    const onOptimise = vi.fn()
++    render(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={() => {}} onOptimise={onOptimise} />)
++    fireEvent.click(screen.getByRole('button', { name: 'Optimise layout' }))
++    expect(onOptimise).toHaveBeenLastCalledWith('wide')
++
++    fireEvent.click(screen.getByRole('button', { name: 'Tall' }))
++    expect(screen.getByRole('button', { name: 'Tall' }).getAttribute('aria-pressed')).toBe('true')
++    expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('false')
++    fireEvent.click(screen.getByRole('button', { name: 'Optimise layout' }))
++    expect(onOptimise).toHaveBeenLastCalledWith('tall')
++  })
++
++  it('disables the optimiser and the shape choice while it runs', () => {
++    render(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={() => {}} onOptimise={vi.fn()} optimising />)
++    expect((screen.getByRole('button', { name: /Optimising/i }) as HTMLButtonElement).disabled).toBe(true)
++    expect((screen.getByRole('button', { name: 'Tall' }) as HTMLButtonElement).disabled).toBe(true)
++    expect((screen.getByRole('button', { name: 'Wide' }) as HTMLButtonElement).disabled).toBe(true)
++  })
++})
 diff --git a/frontend/src/components/BinConfigurator.padding.test.tsx b/frontend/src/components/BinConfigurator.padding.test.tsx
 new file mode 100644
 index 0000000..80d7e73
@@ -818,28 +1180,38 @@ index 0000000..80d7e73
 +  })
 +})
 diff --git a/frontend/src/components/BinConfigurator.tsx b/frontend/src/components/BinConfigurator.tsx
-index 3c63254..4c2f36a 100644
+index 3c63254..30cf523 100644
 --- a/frontend/src/components/BinConfigurator.tsx
 +++ b/frontend/src/components/BinConfigurator.tsx
-@@ -22,6 +22,8 @@ interface Props {
+@@ -1,5 +1,6 @@
+ 'use client'
+ 
++import { useState } from 'react'
+ import { Info } from 'lucide-react'
+ import type { BinConfig } from '@/types'
+ import { NumericInput } from '@/components/NumericInput'
+@@ -22,6 +23,10 @@ interface Props {
    onChange: (config: BinConfig) => void
    autoSize?: boolean
    onAutoSizeChange?: (v: boolean) => void
 +  onNest?: () => void
 +  nesting?: boolean
++  onOptimise?: (orientation: 'wide' | 'tall') => void
++  optimising?: boolean
  }
  
  function HelpTip({ text }: { text: string }) {
-@@ -159,7 +161,7 @@ function HintBanner({ children }: { children: React.ReactNode }) {
+@@ -159,7 +164,8 @@ function HintBanner({ children }: { children: React.ReactNode }) {
    )
  }
  
 -export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange }: Props) {
-+export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange, onNest, nesting }: Props) {
++export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange, onNest, nesting, onOptimise, optimising }: Props) {
++  const [orientation, setOrientation] = useState<'wide' | 'tall'>('wide')
    function update(partial: Partial<BinConfig>) {
      onChange({ ...config, ...partial })
    }
-@@ -254,6 +256,28 @@ export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange }
+@@ -254,6 +260,60 @@ export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange }
          onChange={(v) => update({ cutout_clearance: v })}
        />
  
@@ -863,6 +1235,38 @@ index 3c63254..4c2f36a 100644
 +        >
 +          {nesting ? 'Nesting…' : 'Nest tools'}
 +        </button>
++      )}
++      {onOptimise && (
++        <div className="mb-1 space-y-1">
++          <div className="flex gap-1" role="group" aria-label="Container orientation">
++            {(['wide', 'tall'] as const).map((o) => (
++              <button
++                key={o}
++                type="button"
++                aria-pressed={orientation === o}
++                disabled={optimising}
++                onClick={() => setOrientation(o)}
++                className={`flex-1 px-2 py-1 rounded-[7px] text-[11px] border transition-colors disabled:opacity-50 ${
++                  orientation === o
++                    ? 'bg-accent-muted text-accent border-accent'
++                    : 'bg-elevated text-text-muted border-border-subtle hover:text-text-secondary'
++                }`}
++                title={o === 'wide' ? 'Container at least as wide as it is tall' : 'Container at least as tall as it is wide'}
++              >
++                {o === 'wide' ? 'Wide' : 'Tall'}
++              </button>
++            ))}
++          </div>
++          <button
++            type="button"
++            onClick={() => onOptimise(orientation)}
++            disabled={optimising}
++            className="btn-secondary w-full px-2 py-1.5 text-[11px] disabled:opacity-50"
++            title="Find the most efficient layout: scan grid sizes from the fewest cells up and keep the first container the tools fit into, with the padding and clearance in force now, as a wide or a tall bin."
++          >
++            {optimising ? 'Optimising…' : 'Optimise layout'}
++          </button>
++        </div>
 +      )}
 +
        <SliderRow
@@ -1341,10 +1745,10 @@ index ff954d0..ffa0c02 100644
          <div className={cn("absolute top-[58px] left-1/2 -translate-x-1/2 z-20 glass-toolbar px-3 py-1.5 text-[11px] max-w-[320px] text-center pointer-events-none", theme === 'dark' ? 'text-amber-300' : 'text-amber-600')}>
            {mirrorNote}
 diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
-index fe73862..25a6468 100644
+index fe73862..1c912fb 100644
 --- a/frontend/src/lib/api.ts
 +++ b/frontend/src/lib/api.ts
-@@ -525,6 +525,13 @@ export async function deleteBin(binId: string): Promise<void> {
+@@ -525,6 +525,27 @@ export async function deleteBin(binId: string): Promise<void> {
    await fetchApi(`/api/bins/${binId}`, { method: 'DELETE' })
  }
  
@@ -1352,6 +1756,20 @@ index fe73862..25a6468 100644
 +  return fetchApi(`/api/bins/${binId}/nest`, {
 +    method: 'POST',
 +    body: JSON.stringify(padding === undefined ? {} : { padding }),
++  })
++}
++
++/** Container shape the optimise layout keeps to: wide is at least as wide as tall. */
++export type ContainerOrientation = 'wide' | 'tall'
++
++export async function optimiseBin(
++  binId: string,
++  padding?: number,
++  orientation: ContainerOrientation = 'wide',
++): Promise<BinData> {
++  return fetchApi(`/api/bins/${binId}/optimise`, {
++    method: 'POST',
++    body: JSON.stringify({ ...(padding === undefined ? {} : { padding }), orientation }),
 +  })
 +}
 +

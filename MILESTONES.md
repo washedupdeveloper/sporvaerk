@@ -404,3 +404,17 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Fix: `requiredGridUnitsForExtent(maxX, inset + clearance + padding)` sizes the grid from the
   far extents; the centring pass is removed. `page.test.tsx` is now part of
   `unit-tracefinity-frontend` and proves a hand-placed tool is saved untouched.
+
+## M15 — Most efficient layout: the smallest container, wide or tall (done)
+
+- **Optimise layout** in the sidebar (with a Wide/Tall choice): the server scans candidate
+  grids from the fewest cells up (then perimeter) and keeps the first box the pockets pack
+  into, with the padding rib, clearance, wall inset and grid limits in force at that
+  moment. `POST /api/bins/{id}/optimise`.
+- `nesting.py` `optimise_placed_tools`: bottom-left backtracking on contact positions with a
+  deterministic placement budget; constraint shape = cut pocket ∪ outline grown by
+  clearance; box keeps the 0.5 mm auto-size margin; falls back to the Nest layout (turned a
+  quarter turn when the shape asks) when the budget runs out.
+- Measured: 3 rect tools nest 4×4 (16 cells) → optimise 5×3 (15) / 3×5; real 2101G + 4130
+  pair keeps Nest's cells with a shape choice: 4×3 ↔ 3×4 (p0), 5×3 ↔ 3×5 (p2),
+  5×4 ↔ 4×5 (c5/p5), `layout_violations == []`.
