@@ -121,6 +121,19 @@ def main() -> int:
     check("fresh state reports setup_required", code == 200 and st.get("setup_required") is True, str(st))
     code, page, _ = api.raw("GET", "/setup")
     check("UI page returns HTML", code == 200 and b"<html" in page.lower(), f"{code}")
+    check(
+        "the served HTML is branded sporvaerk",
+        b"<title>sporvaerk</title>" in page
+        and b"Welcome to sporvaerk" in page
+        and b"Tracefinity" not in page,
+        f"{code}",
+    )
+    code, login_page, _ = api.raw("GET", "/login")
+    check(
+        "the login copy is branded sporvaerk",
+        code == 200 and b"Sign in to your sporvaerk account." in login_page and b"Tracefinity" not in login_page,
+        f"{code}",
+    )
 
     # --- first-run setup creates the single admin (the launcher does not provision one)
     code, acct = api.json("POST", "/api/auth/setup", {"email": EMAIL, "password": PASSWORD})

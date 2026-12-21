@@ -2,7 +2,10 @@
 
 Tracefinity turns a top-down photo of tools on calibration paper into traced outlines, a tool
 library, and Gridfinity bins. This flake builds it from source at tag `0.12.0` and runs it on
-loopback from the WSL2 NixOS guest.
+loopback from the WSL2 NixOS guest. The program is presented as **sporvaerk**: the HTML title,
+the header brand, the setup and login copy and the unreachable-server notice all say sporvaerk
+(internal names — storage keys, the drag MIME type, download file names and the upstream docs
+URL — keep the tracefinity name so saved state keeps working).
 
 ## Start it
 

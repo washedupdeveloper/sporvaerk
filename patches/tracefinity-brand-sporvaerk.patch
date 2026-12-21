@@ -1,0 +1,91 @@
+diff --git a/frontend/src/app/layout.tsx b/frontend/src/app/layout.tsx
+index f08495f..e0ddd77 100644
+--- a/frontend/src/app/layout.tsx
++++ b/frontend/src/app/layout.tsx
+@@ -28,7 +28,7 @@ export default function RootLayout({
+   return (
+     <html lang="en">
+       <head>
+-        <title>Tracefinity</title>
++        <title>sporvaerk</title>
+         <meta name="description" content="Generate gridfinity bins from photos of tools" />
+         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+       </head>
+@@ -39,7 +39,7 @@ export default function RootLayout({
+               <div className="h-full px-4 flex items-center justify-between">
+                 <Link href="/" className="flex items-center gap-2 text-sm font-bold tracking-tight text-text-primary hover:opacity-80 flex-shrink-0">
+                   <img src="/favicon.svg" alt="" className="w-6 h-6 rounded-[3px]" />
+-                  Tracefinity
++                  sporvaerk
+                 </Link>
+                 <div className="flex items-center gap-0.5">
+                   <ThemeToggle />
+diff --git a/frontend/src/app/login/login-form.tsx b/frontend/src/app/login/login-form.tsx
+index 8f05795..65a4e1b 100644
+--- a/frontend/src/app/login/login-form.tsx
++++ b/frontend/src/app/login/login-form.tsx
+@@ -69,7 +69,7 @@ export default function LoginForm({ returnTo = '/' }: { returnTo?: string }) {
+         <p className="text-xs text-text-muted mb-4">
+           {pendingToken
+             ? 'Enter a code from your authenticator app, or a backup code.'
+-            : 'Sign in to your Tracefinity account.'}
++            : 'Sign in to your sporvaerk account.'}
+         </p>
+         {error && (
+           <div className="mb-3">
+diff --git a/frontend/src/app/setup/page.tsx b/frontend/src/app/setup/page.tsx
+index 43d82bb..7b00255 100644
+--- a/frontend/src/app/setup/page.tsx
++++ b/frontend/src/app/setup/page.tsx
+@@ -45,7 +45,7 @@ export default function SetupPage() {
+   return (
+     <div className="max-w-sm mx-auto mt-16">
+       <div className="glass-card p-6">
+-        <h1 className="text-base font-semibold text-text-primary mb-1">Welcome to Tracefinity</h1>
++        <h1 className="text-base font-semibold text-text-primary mb-1">Welcome to sporvaerk</h1>
+         <p className="text-xs text-text-muted mb-4">
+           Create the administrator account for this installation. Any existing data on this
+           instance becomes yours.
+diff --git a/frontend/src/components/AuthGate.test.tsx b/frontend/src/components/AuthGate.test.tsx
+index f28663a..777ba30 100644
+--- a/frontend/src/components/AuthGate.test.tsx
++++ b/frontend/src/components/AuthGate.test.tsx
+@@ -121,14 +121,14 @@ describe('AuthGate when the server cannot be reached', () => {
+     statusMock.mockRejectedValue(new ApiError('server unavailable (HTTP 502)', 502))
+     mountGate()
+     const alert = await screen.findByRole('alert')
+-    expect(alert.textContent).toBe(`Can't reach the Tracefinity server (HTTP 502). ${ADVICE}`)
++    expect(alert.textContent).toBe(`Can't reach the sporvaerk server (HTTP 502). ${ADVICE}`)
+   })
+ 
+   it('leaves the status out for a network failure', async () => {
+     statusMock.mockRejectedValue(new TypeError('Failed to fetch'))
+     mountGate()
+     const alert = await screen.findByRole('alert')
+-    expect(alert.textContent).toBe(`Can't reach the Tracefinity server. ${ADVICE}`)
++    expect(alert.textContent).toBe(`Can't reach the sporvaerk server. ${ADVICE}`)
+   })
+ 
+   it('still renders the app and does not route', async () => {
+@@ -180,7 +180,7 @@ describe('AuthGate when the server cannot be reached', () => {
+       await advance(5_100)
+       expect(statusMock).toHaveBeenCalledTimes(2)
+       expect(screen.getByRole('alert').textContent).toBe(
+-        `Can't reach the Tracefinity server (HTTP 504). ${ADVICE}`,
++        `Can't reach the sporvaerk server (HTTP 504). ${ADVICE}`,
+       )
+     })
+ 
+diff --git a/frontend/src/components/AuthGate.tsx b/frontend/src/components/AuthGate.tsx
+index a8d2ae8..592ec80 100644
+--- a/frontend/src/components/AuthGate.tsx
++++ b/frontend/src/components/AuthGate.tsx
+@@ -16,7 +16,7 @@ function isUnreachable(error: Error | null): error is Error {
+ 
+ function unreachableMessage(error: Error): string {
+   const status = error instanceof ApiError ? ` (HTTP ${error.status})` : ''
+-  return `Can't reach the Tracefinity server${status}. It may still be starting. If this keeps up, check the server logs.`
++  return `Can't reach the sporvaerk server${status}. It may still be starting. If this keeps up, check the server logs.`
+ }
+ 
+ /**

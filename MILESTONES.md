@@ -418,3 +418,14 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Measured: 3 rect tools nest 4×4 (16 cells) → optimise 5×3 (15) / 3×5; real 2101G + 4130
   pair keeps Nest's cells with a shape choice: 4×3 ↔ 3×4 (p0), 5×3 ↔ 3×5 (p2),
   5×4 ↔ 4×5 (c5/p5), `layout_violations == []`.
+
+## M16 — The web UI is branded sporvaerk (done)
+
+- The HTML `<title>` and header brand, the setup heading (`Welcome to sporvaerk`), the login
+  copy (`Sign in to your sporvaerk account.`) and the unreachable-server notice now say
+  sporvaerk instead of Tracefinity; internal keys, the drag MIME type, download file names
+  and the upstream docs URL stay `tracefinity`.
+- New `patches/tracefinity-brand-sporvaerk.patch` on top of the bin-layout patch; the
+  surface check greps `Welcome to sporvaerk` and fails if any `Tracefinity` is left in the
+  built frontend; `AuthGate.test.tsx` runs in `unit-tracefinity-frontend`; e2e checks the
+  served `/setup` and `/login` HTML.

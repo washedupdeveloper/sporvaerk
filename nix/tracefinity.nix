@@ -13,9 +13,10 @@ let
   version = "0.12.0";
 
   # The upstream tag plus our local patches: a stadium (capsule) finger slot -- the finger
-  # pocket tooltrace draws, a tube with rounded ends (tooltrace-vs-tracefinity.md) -- and
-  # the bin-layout helpers (quarter-turn rotation snapping with a degree readout, Nest tools
-  # with a parametric padding). The second patch applies on top of the first.
+  # pocket tooltrace draws, a tube with rounded ends (tooltrace-vs-tracefinity.md) -- the
+  # bin-layout helpers (quarter-turn rotation snapping with a degree readout, Nest tools
+  # with a parametric padding, Optimise layout), and the brand rename that makes the HTML
+  # title, header and setup/login copy say sporvaerk. They apply in order.
   src = pkgs.applyPatches {
     name = "tracefinity-${version}-src";
     src = pkgs.fetchFromGitHub {
@@ -27,6 +28,7 @@ let
     patches = [
       ./../patches/tracefinity-stadium-finger-slot.patch
       ./../patches/tracefinity-bin-layout.patch
+      ./../patches/tracefinity-brand-sporvaerk.patch
     ];
   };
 
@@ -256,7 +258,12 @@ in
           grep -rq 'Nest tools' ${frontend}
           grep -rq 'Optimise layout' ${frontend}
           grep -rq 'rotate-readout' ${frontend}
-          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer, nest, optimise layout and rotation readout shipped" > $out
+          # the brand rename is in the bundle: the pages say sporvaerk, no Tracefinity is left
+          grep -rq 'Welcome to sporvaerk' ${frontend}
+          if grep -rq 'Tracefinity' ${frontend}; then
+            echo "the Tracefinity brand is still in the frontend" >&2; exit 1
+          fi
+          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer, nest, optimise layout, rotation readout and the sporvaerk brand shipped" > $out
         '';
 
     # The stadium finger slot patch: schema, capsule profile, cutter, chamfer, bin volume.
@@ -315,6 +322,7 @@ in
         src/lib/padding.test.ts \
           src/components/BinConfigurator.padding.test.tsx \
           src/components/BinConfigurator.optimise.test.tsx \
+          src/components/AuthGate.test.tsx \
           src/components/BinEditorToolbar.rotation.test.tsx \
           src/components/BinEditor.test.tsx \
           src/components/BinEditorToolbar.depth.test.tsx \
