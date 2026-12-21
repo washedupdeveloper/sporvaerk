@@ -17,4 +17,8 @@
 | Backend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-cutouts -L` | 12 passed in 0.48 s (2 new: explicit corner radius = circle area / clamped to half the short side; upstream field-survival test still walks `FingerHole.model_fields`) |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 15 files / 133 tests passed (ToolEditor 36 tests: 5 inspector, 1 no-draft-on-press; pill defaults 24 mm) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks) |
+| Live (phoenix) | `nix flake update sporvaerk` -> 4388be2, `sudo nixos-rebuild switch --flake .#workstation` (commit 8b2be17) | pushed d276860..4388be2; service active; `/health` 200, UI 200 |
+| Live bundle | `/_next/static/chunks/2e8wiobkje5u3.js` (HTTP 200, 51 KB) from the launcher's `df1p72rdb…-tracefinity-frontend-0.12.0` | `Cutout length`, `Cutout thickness`, `Corner radius`, `Cutout rotation`, `Rounded square` |
+| Live gizmo (browser, 764 x 385 px canvas) | selected a stadium cutout, read the handle radii against `unitsPerPx = 2.1489` | 4 corner handles at 12.89 units = **6 px**; rotation handle 21.49 units = **10 px**; inspector labels Length / Thickness / Rotation |
+| Live backend source | launcher's `4arbzzlb…-tracefinity-0.12.0-src` | `corner_radius` 4 hits in `stl_generator_manifold.py` (cutter + chamfer + helper) |
 
