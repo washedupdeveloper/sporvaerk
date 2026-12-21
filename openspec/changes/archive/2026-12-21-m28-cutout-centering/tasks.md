@@ -15,4 +15,5 @@
 | --- | --- | --- |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 21 files / 166 tests passed (aligned drop at x=10 single; Shift keeps the spot; move-alone (-7, 14); magnet 9.5 -> 10; Delete removes only the selected cutout) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks); `openspec validate --all --strict` 10 passed |
-| Live | deploy | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> ee508ee, `sudo nixos-rebuild switch --flake .#workstation` (commit 20a5c00) | service active; `/health` 200 |
+| Live bundle | served chunk `/_next/static/chunks/05d0xodpqcv58.js` (HTTP 200, 52,307 B) byte-identical to the store's | carries the `noAlign` centring path (replaces the M26 twin code) |
