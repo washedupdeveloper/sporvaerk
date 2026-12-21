@@ -14,4 +14,5 @@
 | --- | --- | --- |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 18 files / 149 tests passed (`FlowStrip.test.tsx` 3 tests: Tools current / Layout current / Export current with `data-state` + `aria-current`) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks, incl. `e2e-tracefinity` build after `!!hasExports`); `openspec validate --all --strict` 10 passed |
-| Live | deploy | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> a7ee4a7, `sudo nixos-rebuild switch --flake .#workstation` (commit 6628984) | service active; `/health` 200 |
+| Live strip (browser, bin `bahco-4130` with its STL) | `[data-testid=flow-strip]` on the bin page | Tools done, Layout done, 3D done, Export current (`aria-current=step`) |
