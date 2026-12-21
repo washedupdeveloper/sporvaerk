@@ -15,3 +15,5 @@
 | Root cause | read `page.tsx` auto-size block (m13) | after a drag it shifted every tool by `binW/2 - toolCx`: the released tool left the padding boundary and the others moved |
 | RED | `unit-tracefinity-frontend` with the old recentring restored | `keeps a hand-placed tool where it is when auto-size is on` FAILED (saved points shifted) |
 | GREEN | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 12 files, 80 tests passed |
+| Gate | `nix flake check --keep-going` | `all checks passed!` |
+| Live (phoenix) | `nixos-rebuild switch` to sporvaerk `a635faf` | service active, `/health` 200, UI 200; served bin page chunk exists in the rebuilt `tracefinity-frontend-0.12.0` store path |
