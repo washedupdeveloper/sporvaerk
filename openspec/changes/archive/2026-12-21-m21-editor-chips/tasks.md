@@ -14,4 +14,6 @@
 | --- | --- | --- |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 16 files / 141 tests passed (`BinConfigurator.clearance.test.tsx` 2 tests; `ToolEditor.test.tsx` notch 40 x 24 at (10, 10), panel Length 40) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks); `openspec validate --all --strict` 10 passed |
-| Live | deploy | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> f67e975, `sudo nixos-rebuild switch --flake .#workstation` (commit d475266) | pushed 4388be2..f67e975; service active; `/health` 200, UI 200 |
+| Live chips | bin `bahco-4130` in the browser | group `Clearance presets`: Snug (0.5, title 'Snug: 0.5 mm, tight fit, for a tuned printer'), Standard `aria-pressed=true` (1 mm), Loose (2 mm), Roomy (3 mm) |
+| Live notch chip | tool `bahco-4130` editor in the browser | button `Finger notch` with the 40 x 24 mm title beside `Cutout`; served chunks `0d6vr9u_vu8vb.js` (Clearance presets) and `2vf52t12n1yr1.js` (Finger notch) HTTP 200 |
