@@ -385,3 +385,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   `tracefinity-surface` greps, `e2e-tracefinity` nest scenario.
 - Measured on the 2101G + 4130 pair: padding 0 → 4×3 (12 cells, rotations 180°/0°),
   padding 1–3 mm → 5×3 (15 cells), 0.15 s; the hand layout was 4×5 (20 cells).
+
+## M13 — Padding means a rib around each pocket (done)
+
+- The first Nest implementation measured padding from the raw outline and doubled it between
+  tools; with smoothing on, the generated STL pockets were 3.99 mm apart at padding 5.
+- Fix: pack the cut pocket (smoothed outline + clearance), footprint = pocket ⊕ padding/2,
+  grid = pocket span + 2·inset + 2·padding + 0.5; route packs the library outline at angle 0
+  (idempotent, reload-exact). Canvas: pocket band, keep-out halo, padding boundary, drag
+  clamp, violation banner, auto re-nest on a padding/clearance change.
+- Measured: cut-pocket gap 2.043 mm at 2 mm padding; 5.37 mm at clearance 5 / padding 5.

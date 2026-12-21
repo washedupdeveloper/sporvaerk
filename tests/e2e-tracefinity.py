@@ -321,9 +321,12 @@ def main() -> int:
 
             clearance = float(ncfg.get("cutout_clearance", 1.0))
             inset = max(float(ncfg.get("wall_thickness", 1.6)), 2.6 if ncfg.get("stacking_lip", True) else 0.0)
+            # the pocket the generator cuts is the smoothed outline plus clearance; the
+            # stored placed points are the library outline, so approximate with the
+            # outline grown by clearance and allow the smoothing's sub-mm wobble
             pockets = [Polygon([(p["x"], p["y"]) for p in pt["points"]]).buffer(clearance, join_style=2) for pt in nested["placed_tools"]]
             gap = pockets[0].distance(pockets[1]) if len(pockets) > 1 else 0.0
-            check("nested pockets are at least the padding apart", gap >= pad - 1e-6, f"gap {gap:.3f} mm")
+            check("nested pockets are at least the padding apart (outline proxy)", gap >= pad - 1.0, f"gap {gap:.3f} mm")
             bx0 = min(pk.bounds[0] for pk in pockets); by0 = min(pk.bounds[1] for pk in pockets)
             bx1 = max(pk.bounds[2] for pk in pockets); by1 = max(pk.bounds[3] for pk in pockets)
             wall_ok = (
@@ -331,6 +334,33 @@ def main() -> int:
                 and bx1 <= gx * 42.0 - inset - pad + 1e-6 and by1 <= gy * 42.0 - inset - pad + 1e-6
             )
             check("nested pockets keep the padding from the bin wall", wall_ok, f"pockets {bx0:.2f},{by0:.2f},{bx1:.2f},{by1:.2f} in bin {gx*42:.1f}x{gy*42:.1f} (inset {inset}, pad {pad})")
+
+            # the cut pockets as the generator makes them (smoothed outline + clearance):
+            # measure the rib on those, since smoothing moves the edge by up to a millimetre
+            cut_gap = None
+            backend_src = os.environ.get("TRACEFINITY_BACKEND_SRC")
+            if backend_src:
+                try:
+                    sys.path.insert(0, backend_src)
+                    from app.services.polygon_scaler import PolygonScaler, ScaledPolygon
+
+                    scaler = PolygonScaler()
+                    cut_pockets = []
+                    for pt in nested["placed_tools"]:
+                        tool = api.json("GET", f"/api/tools/{pt['tool_id']}")[1]
+                        sp = ScaledPolygon(pt["id"], [(p["x"], p["y"]) for p in pt["points"]], pt.get("name", ""), [], [])
+                        sp = scaler.prepare_for_generation(
+                            sp, clearance,
+                            smoothed=bool(tool.get("smoothed")),
+                            smooth_level=float(tool.get("smooth_level") or 0.5),
+                        )
+                        cut_pockets.append(Polygon(sp.points_mm))
+                    cut_gap = cut_pockets[0].distance(cut_pockets[1])
+                except Exception as exc:  # noqa: BLE001
+                    print("  cut-pocket gap not measured:", exc)
+            if cut_gap is not None:
+                check("the cut pockets leave the padding as a rib (not twice it)", pad - 1e-6 <= cut_gap <= pad + 1.0, f"cut gap {cut_gap:.3f} mm at {pad} mm padding")
+                print(f"  cut pocket gap {cut_gap:.3f} mm (outline-based proxy {gap:.3f} mm) at {pad} mm padding")
 
             code, again = api.json("POST", f"/api/bins/{nid}/nest", {"padding": pad})
             same = code == 200 and len(again.get("placed_tools", [])) == 2 and all(

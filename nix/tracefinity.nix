@@ -311,6 +311,7 @@ in
         pnpm exec vitest run \
           src/lib/rotation.test.ts \
           src/lib/binPadding.test.ts \
+        src/lib/padding.test.ts \
           src/components/BinConfigurator.padding.test.tsx \
           src/components/BinEditorToolbar.rotation.test.tsx \
           src/components/BinEditor.test.tsx \
@@ -347,6 +348,8 @@ in
           export HOME=$TMPDIR
           # lets the e2e compare the bin Tracefinity auto-sizes with layout's bin_cells prediction
           export PYTHONPATH="${config.packages.sporvaerk-py-src}"
+          # lets the e2e measure the pocket the generator cuts (smoothed outline + clearance)
+          export TRACEFINITY_BACKEND_SRC="${src}/backend"
           bash ${./../tests/e2e.sh} ${launcher}/bin/tracefinity ${pythonEnv}/bin/python ${./../tests/e2e-tracefinity.py} ${fixture} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';

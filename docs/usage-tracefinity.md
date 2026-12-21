@@ -129,15 +129,29 @@ Two helpers sit in the bin editor (upstream has neither; they come from
   selected the toolbar shows its rotation in degrees and offers ±90° step buttons. The tool
   editor's polygon rotate handle snaps and reads out the same way.
 - **Padding and Nest tools.** The sidebar's **Padding** slider (0–10 mm) is the solid
-  material kept between the pockets and the bin wall, and between pockets. Auto-size grows
-  the grid by this padding. Press **Nest tools** to let the server rotate the tools in
-  quarter turns and slide them together into the smallest grid that keeps that padding; the
-  result is saved like any other edit and can still be adjusted by hand.
+  material around each tool: the rib between two pockets, and the same padding from each
+  pocket to the inner bin wall. It is **not** doubled between tools — two tools keep
+  `padding` mm between their pockets, not `2 × padding` (each tool's keep-out halo is the
+  pocket grown by half the padding, so the halos meet at the padding). Auto-size grows the
+  grid by the padding. Press **Nest tools** to let the server rotate the tools in quarter
+  turns and slide them together into the smallest grid that keeps that padding; the result
+  is saved like any other edit and can still be adjusted by hand.
 
-Nesting is a greedy packer (largest tool first, 0/90/180/270, refined to 0.1 mm) on the
-backend (`services/nesting.py`); the same call is `POST /api/bins/{id}/nest` with
-`{"padding": 2}`. Measured on the 2101G + 4130 pair: padding 0 → 4×3 (12 cells, rotations
-180°/0°), padding 1–3 mm → 5×3 (15 cells), against a 4×5 (20 cells) hand layout.
+The padding is also a constraint while you edit. The canvas draws each tool's pocket band
+and keep-out halo and a dashed boundary the outline may not cross
+(`inset + clearance + padding` from the bin edge); a drag stops at the padding limit; a gap
+that breaks it (or a pocket closer to the wall than `inset + padding`) shows a warning
+banner; and changing the Padding or Clearance slider re-packs the bin once if the new value
+leaves a gap that breaks it. The Dimensions card shows the required numbers: `Padding
+<pocket gap> mm · wall <pocket-to-edge> mm`.
+
+The numbers are measured on the **cut pocket** — the outline after the generator's
+smoothing plus the clearance — because smoothing moves the edge by up to ~1 mm. Nesting is
+a greedy packer (largest tool first, 0/90/180/270, refined to 0.1 mm) on the backend
+(`services/nesting.py`); the same call is `POST /api/bins/{id}/nest` with `{"padding": 2}`.
+Measured on the 2101G + 4130 pair: padding 0 → 4×3 (12 cells, rotations 180°/0°), padding
+1–3 mm → 5×3 (15 cells), against a 4×5 (20 cells) hand layout; at clearance 5 / padding 5
+the generated STL pockets are 5.37 mm apart (the rib is the padding).
 
 ## Back up and restore
 

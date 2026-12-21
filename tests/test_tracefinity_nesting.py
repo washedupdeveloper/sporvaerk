@@ -49,24 +49,26 @@ def test_schema_accepts_nest_padding_and_bounds_it():
 
 
 def test_grid_formula_matches_autosize_and_adds_padding_on_both_sides():
-    # 70 x 50 mm outline, 1 mm clearance, lip inset 2.6 mm:
-    #   width  70 + 2*1 + 2*2.6 + 0.5 = 77.7 -> 2 units; 4 mm padding -> 85.7 -> 3 units
-    #   height 50 + 2*1 + 2*2.6 + 0.5 = 57.7 -> 2 units either way
-    assert grid_for(70.0, 50.0, 1.0, 0.0, 2.6) == (2.0, 2.0)
-    assert grid_for(70.0, 50.0, 1.0, 4.0, 2.6) == (3.0, 2.0)
+    # a 70 x 50 mm outline with 1 mm clearance spans a 72 x 52 mm pocket; lip inset 2.6 mm:
+    #   width  72 + 2*2.6 + 0.5 = 77.7 -> 2 units; 4 mm padding -> 85.7 -> 3 units
+    #   height 52 + 2*2.6 + 0.5 = 57.7 -> 2 units either way
+    assert grid_for(72.0, 52.0, 0.0, 2.6) == (2.0, 2.0)
+    assert grid_for(72.0, 52.0, 4.0, 2.6) == (3.0, 2.0)
     # half-grid bases snap to 21 mm steps
-    assert grid_for(70.0, 50.0, 1.0, 0.0, 2.6, half_grid_base=True) == (2.0, 1.5)
+    assert grid_for(72.0, 52.0, 0.0, 2.6, half_grid_base=True) == (2.0, 1.5)
 
 
 def test_single_tool_takes_the_cheapest_orientation():
     results, gx, gy = _nest([_tool("a", 160.0, 50.0)], padding=0.0)
     assert (gx, gy) == (4.0, 2.0)
     assert results[0].rotation == 0.0
-    # centred in the grid: the outline box centre is the bin centre
+    # centred in the grid: the pocket box centre is the bin centre
+    pocket = Polygon(results[0].points).buffer(1.0, join_style=2)
+    b = pocket.bounds
+    assert (b[0] + b[2]) / 2 == pytest.approx(gx * 42.0 / 2.0, abs=1e-6)
+    assert (b[1] + b[3]) / 2 == pytest.approx(gy * 42.0 / 2.0, abs=1e-6)
     xs = [p[0] for p in results[0].points]
     ys = [p[1] for p in results[0].points]
-    assert (min(xs) + max(xs)) / 2 == pytest.approx(gx * 42.0 / 2.0, abs=1e-6)
-    assert (min(ys) + max(ys)) / 2 == pytest.approx(gy * 42.0 / 2.0, abs=1e-6)
     assert (max(xs) - min(xs)) == pytest.approx(160.0, abs=1e-6)
     assert (max(ys) - min(ys)) == pytest.approx(50.0, abs=1e-6)
 
@@ -100,7 +102,7 @@ def test_two_tools_share_a_bin_cheaper_than_separate():
     assert len(results) == 2
     assert int(gx * gy) == 15
     # two separate bins would need 3x3 cells each (18)
-    single_gx, single_gy = grid_for(100.0, 100.0, 1.0, 0.0, 2.6)
+    single_gx, single_gy = grid_for(102.0, 102.0, 0.0, 2.6)
     assert int(gx * gy) < 2 * int(single_gx * single_gy)
     assert all(r.rotation % 90.0 == 0.0 for r in results)
 
@@ -113,10 +115,31 @@ def test_pockets_keep_the_padding_between_them_and_to_the_wall():
         assert gap >= padding - 1e-6, (padding, gap)
         for pocket in pockets:
             b = pocket.bounds
+            # the pocket edge keeps the padding from the bin edge (inset + padding)
             assert b[0] >= 2.6 + padding - 1e-6
             assert b[1] >= 2.6 + padding - 1e-6
             assert b[2] <= gx * 42.0 - 2.6 - padding + 1e-6
             assert b[3] <= gy * 42.0 - 2.6 - padding + 1e-6
+
+
+def test_padding_is_the_rib_between_pockets_not_twice_it():
+    """The halo around each outline may overlap another tool: the gap between two tools is
+    the padding, and the material from a pocket to the bin wall is the same padding."""
+    for padding in (1.0, 5.0):
+        results, gx, gy = _nest([_tool("a", 160.0, 40.0), _tool("b", 120.0, 50.0)], padding=padding)
+        outlines = [Polygon(r.points) for r in results]
+        pockets = [o.buffer(1.0, join_style=2) for o in outlines]
+        # pocket-to-pocket gap is the padding (never less, and the packer is tight to 0.5 mm)
+        pgap = pockets[0].distance(pockets[1])
+        assert padding - 1e-6 <= pgap <= padding + 0.5, (padding, pgap)
+        assert outlines[0].distance(outlines[1]) == pytest.approx(pgap + 2.0 * 1.0, abs=0.05)
+        # outline-to-bin-edge margin = inset + clearance + padding
+        for o in outlines:
+            b = o.bounds
+            assert b[0] >= 2.6 + 1.0 + padding - 1e-6
+            assert b[1] >= 2.6 + 1.0 + padding - 1e-6
+            assert b[2] <= gx * 42.0 - (2.6 + 1.0 + padding) + 1e-6
+            assert b[3] <= gy * 42.0 - (2.6 + 1.0 + padding) + 1e-6
 
 
 def test_more_padding_never_shrinks_the_bin():
@@ -127,6 +150,23 @@ def test_more_padding_never_shrinks_the_bin():
         cells.append(int(gx * gy))
     assert cells[0] <= cells[1] <= cells[2]
     assert cells[2] > cells[0]
+
+
+def test_layout_violations_flags_a_gap_below_the_padding():
+    results, gx, gy = _nest([_tool("a", 100.0, 100.0), _tool("b", 100.0, 100.0)], padding=2.0)
+    assert layout_violations(results, gx, gy, 1.0, 2.0, 2.6) == []
+    import dataclasses
+    pa = Polygon(results[0].points).buffer(1.0, join_style=2)
+    pb = Polygon(results[1].points).buffer(1.0, join_style=2)
+    gap = pa.distance(pb)
+    # slide b toward a along the line of centres until the pocket gap is 1 mm
+    ca, cb = pa.centroid, pb.centroid
+    dist = math.hypot(cb.x - ca.x, cb.y - ca.y)
+    step = (dist - gap + 1.0) / dist
+    dx, dy = (ca.x - cb.x) * step, (ca.y - cb.y) * step
+    moved = [results[0], dataclasses.replace(results[1], points=[(x + dx, y + dy) for x, y in results[1].points])]
+    problems = layout_violations(moved, gx, gy, 1.0, 2.0, 2.6)
+    assert any("between pockets" in p for p in problems), problems
 
 
 def test_nest_is_deterministic():
@@ -157,7 +197,7 @@ def test_finger_holes_and_rings_travel_with_the_tool():
 
 
 def test_clearance_is_kept_to_the_wall_without_padding():
-    # clearance must be added for the wall even when padding is 0
+    # the pocket (outline + clearance) keeps the inset from the wall even at padding 0
     results, gx, gy = _nest([_tool("a", 200.0, 100.0)], padding=0.0, clearance=1.0)
     pocket = Polygon(results[0].points).buffer(1.0, join_style=2)
     b = pocket.bounds

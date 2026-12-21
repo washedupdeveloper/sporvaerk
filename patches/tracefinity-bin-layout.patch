@@ -1,5 +1,5 @@
 diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
-index 85b1846..ebbf9cd 100644
+index 85b1846..987bff9 100644
 --- a/backend/app/api/routes.py
 +++ b/backend/app/api/routes.py
 @@ -47,6 +47,7 @@ from app.models.schemas import (
@@ -10,15 +10,16 @@ index 85b1846..ebbf9cd 100644
      PhotoStation,
      PhotoStationCreateRequest,
      PhotoStationListResponse,
-@@ -88,6 +89,7 @@ from app.services.geometry import optimal_rotation_angle as _optimal_rotation_an
+@@ -88,6 +89,8 @@ from app.services.geometry import optimal_rotation_angle as _optimal_rotation_an
  from app.services.image_ingest import ImageTooLargeError, ingest_image
  from app.services.image_processor import ImageProcessor
  from app.services.image_service import generate_tool_thumbnail
 +from app.services.nesting import NestInput, nest_placed_tools
++from shapely.geometry import Polygon as ShapelyPolygon
  from app.services.photo_checks import check_photo, extract_focal_length_35mm
  from app.services.photo_station_store import PhotoStationStore
  from app.services.polygon_scaler import PolygonScaler, ScaledFingerHole, ScaledPolygon
-@@ -640,8 +642,8 @@ def _build_bin_from_tools(
+@@ -640,8 +643,8 @@ def _build_bin_from_tools(
  
          clearance = bc.cutout_clearance
          inset = bin_interior_inset(bc.wall_thickness, bc.stacking_lip)
@@ -29,7 +30,7 @@ index 85b1846..ebbf9cd 100644
  
          # snap to 0.5 units when half-grid is on, whole units otherwise
          if bc.half_grid_base:
-@@ -2264,6 +2266,72 @@ async def update_bin(request: Request, bin_id: str, req: BinUpdateRequest, user_
+@@ -2264,6 +2267,90 @@ async def update_bin(request: Request, bin_id: str, req: BinUpdateRequest, user_
      return StatusResponse(status="ok")
  
  
@@ -53,16 +54,35 @@ index 85b1846..ebbf9cd 100644
 +    padding = max(0.0, min(20.0, float(padding)))
 +    bc.nest_padding = padding
 +
-+    inputs = [
-+        NestInput(
-+            id=pt.id,
-+            points=[(p.x, p.y) for p in pt.points],
-+            finger_holes=[fh.model_dump() for fh in pt.finger_holes],
-+            interior_rings=[[(p.x, p.y) for p in ring] for ring in pt.interior_rings],
-+            rotation=pt.rotation,
++    inputs = []
++    for pt in bin_data.placed_tools:
++        # pack the library outline, not the placed snapshot: the placement's points are the
++        # library outline rotated by `rotation` about its vertex mean, so packing the library
++        # shape (angle 0) makes Nest idempotent (same tools + padding -> same layout) and
++        # makes the stored rotation reproduce the points exactly through sync_placed_tools
++        source_tool = user_tools.get(pt.tool_id)
++        base_points = [(p.x, p.y) for p in source_tool.points] if source_tool and source_tool.points else [(p.x, p.y) for p in pt.points]
++        # the pocket the generator cuts is the smoothed/simplified outline plus clearance:
++        # smoothing moves the edge by up to a millimetre, so the packer must pack that shape
++        sp = ScaledPolygon(pt.id, base_points, pt.name, [], [])
++        sp = polygon_scaler.prepare_for_generation(
++            sp,
++            bc.cutout_clearance,
++            smoothed=bool(source_tool and source_tool.smoothed),
++            smooth_level=source_tool.smooth_level if source_tool else 0.5,
 +        )
-+        for pt in bin_data.placed_tools
-+    ]
++        # holes and rings live in the same library frame as base_points; sync_placed_tools
++        # rotates them with the outline on the next read
++        base_holes = [fh.model_dump() for fh in (source_tool.finger_holes if source_tool and source_tool.points else pt.finger_holes)]
++        base_rings = [[(p.x, p.y) for p in ring] for ring in (source_tool.interior_rings if source_tool and source_tool.points else pt.interior_rings)]
++        inputs.append(NestInput(
++            id=pt.id,
++            points=base_points,
++            finger_holes=base_holes,
++            interior_rings=base_rings,
++            rotation=0.0,
++            pocket=ShapelyPolygon(sp.points_mm) if len(sp.points_mm) >= 3 else None,
++        ))
 +    try:
 +        results, grid_x, grid_y = nest_placed_tools(
 +            inputs,
@@ -73,7 +93,6 @@ index 85b1846..ebbf9cd 100644
 +        )
 +    except ValueError as exc:
 +        raise HTTPException(status_code=422, detail=str(exc))
-+
 +    cells = math.ceil(grid_x) * math.ceil(grid_y)
 +    if grid_x > MAX_BIN_GRID_UNITS or grid_y > MAX_BIN_GRID_UNITS or cells > MAX_BIN_GRID_CELLS:
 +        raise HTTPException(
@@ -138,28 +157,33 @@ index 5d1d2f6..bdfc047 100644
 +    padding: float | None = None  # mm; None keeps the bin's nest_padding
 diff --git a/backend/app/services/nesting.py b/backend/app/services/nesting.py
 new file mode 100644
-index 0000000..72d4d85
+index 0000000..5559204
 --- /dev/null
 +++ b/backend/app/services/nesting.py
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,346 @@
 +"""Space-efficient bin layout: rotate tools in quarter turns and slide them together.
 +
-+The packer works on the pocket footprints the STL generator will cut: each tool outline
-+grown by the cutout clearance, then by half the nesting padding, so two footprints that
-+do not touch leave at least `padding` mm of web between the pockets. The grid is sized
-+with the same formula the auto-size uses, with `padding` added on each side of the group,
-+and the group is centred in that grid so the wall margin is even.
++The packer works on the pocket polygons the STL generator will cut (the tool outline after
++the generator's smoothing/simplification and the cutout clearance), not on the raw outline:
++smoothing moves the cut edge by up to a millimetre, which is enough to eat a padding rib.
++Each pocket is grown by half the padding to make its keep-out footprint, so two footprints
++that do not overlap leave at least `padding` mm of material between the two pockets; the
++padding may overlap between tools (each contributes half) but never at the bin wall.
++
++The grid is the smallest one whose interior leaves `inset + padding` around the pockets
++(`ceil((span + 2*inset + 2*padding + 0.5) / 42)`), and the group is centred in it.
 +
 +Greedy and deterministic: the largest tool takes the rotation that needs the fewest grid
 +cells, then each further tool tries all four quarter turns and the translations on a 2 mm
-+lattice (refined on a 0.1 mm lattice), keeping the best non-overlapping candidate scored
-+by (grid cells, bounding-box area). Two tools finish in well under a second.
++lattice plus the exact contact positions (refined on a 0.1 mm lattice), keeping the best
++non-overlapping candidate scored by (grid cells, bounding-box area).
 +"""
 +from __future__ import annotations
 +
 +import math
 +from dataclasses import dataclass, field
 +
++from shapely.affinity import rotate as _rotate_poly
 +from shapely.affinity import translate as _translate_poly
 +from shapely.geometry import Polygon
 +from shapely.prepared import prep
@@ -174,13 +198,16 @@ index 0000000..72d4d85
 +
 +@dataclass
 +class NestInput:
-+    """One placed tool: outline, cutouts and rings in bin millimetres."""
++    """One placed tool: outline, cutouts, rings and its generated pocket in bin millimetres."""
 +
 +    id: str
 +    points: list[tuple[float, float]]
 +    finger_holes: list[dict] = field(default_factory=list)
 +    interior_rings: list[list[tuple[float, float]]] = field(default_factory=list)
 +    rotation: float = 0.0
++    # the pocket the generator cuts for this tool (smoothed outline + clearance); when
++    # None the packer falls back to the raw outline grown by `clearance`
++    pocket: Polygon | None = None
 +
 +
 +@dataclass
@@ -222,7 +249,7 @@ index 0000000..72d4d85
 +    """Rotate about the vertex mean, as the bin editor's rotation handle does."""
 +    if angle % 360.0 == 0:
 +        return NestInput(tool.id, list(tool.points), _shift_holes(tool.finger_holes, 0.0, 0.0),
-+                         [list(r) for r in tool.interior_rings], tool.rotation % 360.0)
++                         [list(r) for r in tool.interior_rings], tool.rotation % 360.0, tool.pocket)
 +    centre = _mean(tool.points)
 +    holes = []
 +    for h in _shift_holes(tool.finger_holes, 0.0, 0.0):
@@ -230,22 +257,26 @@ index 0000000..72d4d85
 +            h["x"], h["y"] = _rotate_points([(h["x"], h["y"])], angle, centre)[0]
 +        holes.append(h)
 +    rings = [_rotate_points(r, angle, centre) for r in tool.interior_rings]
++    pocket = _rotate_poly(tool.pocket, angle, origin=centre) if tool.pocket is not None else None
 +    return NestInput(
 +        tool.id,
 +        _rotate_points(tool.points, angle, centre),
 +        holes,
 +        rings,
 +        (tool.rotation + angle) % 360.0,
++        pocket,
 +    )
 +
 +
 +def _translate(tool: NestInput, dx: float, dy: float) -> NestInput:
++    pocket = _translate_poly(tool.pocket, dx, dy) if tool.pocket is not None else None
 +    return NestInput(
 +        tool.id,
 +        [(x + dx, y + dy) for x, y in tool.points],
 +        _shift_holes(tool.finger_holes, dx, dy),
 +        [[(x + dx, y + dy) for x, y in r] for r in tool.interior_rings],
 +        tool.rotation,
++        pocket,
 +    )
 +
 +
@@ -265,37 +296,94 @@ index 0000000..72d4d85
 +    r = tool.rotation % 360.0
 +    if r == 0.0:
 +        return NestInput(tool.id, list(tool.points), _shift_holes(tool.finger_holes, 0.0, 0.0),
-+                         [list(ring) for ring in tool.interior_rings], 0.0)
++                         [list(ring) for ring in tool.interior_rings], 0.0, tool.pocket)
 +    return _rotate_tool(tool, -r)
 +
 +
-+def _footprint(tool: NestInput, grow: float):
-+    poly = Polygon(tool.points)
-+    if not poly.is_valid:
-+        fixed = make_valid(poly)
-+        pieces = [g for g in getattr(fixed, "geoms", []) if g.geom_type == "Polygon"]
-+        if not pieces:
-+            raise ValueError(f"tool {tool.id} has no usable outline")
-+        poly = max(pieces, key=lambda g: g.area)
-+    return poly.buffer(grow, join_style=2, mitre_limit=5)
++def _valid(poly: Polygon) -> Polygon:
++    if poly.is_valid:
++        return poly
++    fixed = make_valid(poly)
++    pieces = [g for g in getattr(fixed, "geoms", []) if g.geom_type == "Polygon"]
++    if not pieces:
++        raise ValueError("outline has no usable polygon")
++    return max(pieces, key=lambda g: g.area)
 +
 +
-+def _outline_bounds(tools: list[NestInput]) -> tuple[float, float, float, float]:
-+    xs = [p[0] for t in tools for p in t.points]
-+    ys = [p[1] for t in tools for p in t.points]
-+    return min(xs), min(ys), max(xs), max(ys)
++def _pocket_of(tool: NestInput, clearance: float) -> Polygon:
++    """The pocket cut: the generator's pocket when supplied, else outline + clearance."""
++    if tool.pocket is not None:
++        return _valid(tool.pocket)
++    return _valid(Polygon(tool.points)).buffer(clearance, join_style=2, mitre_limit=5)
 +
 +
-+def grid_for(span_w: float, span_h: float, clearance: float, padding: float, inset: float,
++def _pocket_bounds(tools: list[NestInput], clearance: float) -> tuple[float, float, float, float]:
++    bounds = [_pocket_of(t, clearance).bounds for t in tools]
++    return (min(b[0] for b in bounds), min(b[1] for b in bounds),
++            max(b[2] for b in bounds), max(b[3] for b in bounds))
++
++
++def grid_for(span_w: float, span_h: float, padding: float, inset: float,
 +             half_grid_base: bool = False) -> tuple[float, float]:
-+    """Grid units needed for a group whose outlines span span_w x span_h."""
++    """Grid units for a group whose pockets span span_w x span_h (padding around them)."""
 +    snap = 0.5 if half_grid_base else 1.0
 +    unit = GF_GRID * snap
-+    need_w = span_w + 2.0 * clearance + 2.0 * padding + 2.0 * inset + AUTOSIZE_MARGIN_MM
-+    need_h = span_h + 2.0 * clearance + 2.0 * padding + 2.0 * inset + AUTOSIZE_MARGIN_MM
++    need_w = span_w + 2.0 * inset + 2.0 * padding + AUTOSIZE_MARGIN_MM
++    need_h = span_h + 2.0 * inset + 2.0 * padding + AUTOSIZE_MARGIN_MM
 +    gx = max(1.0, math.ceil(need_w / unit) * snap)
 +    gy = max(1.0, math.ceil(need_h / unit) * snap)
 +    return gx, gy
++
++
++def padding_violations(
++    pockets: list[Polygon],
++    grid_x: float,
++    grid_y: float,
++    padding: float,
++    inset: float,
++    ids: list[str] | None = None,
++) -> list[str]:
++    """Where a layout breaks the padding: between pockets, or from a pocket to the wall.
++
++    The pocket gap is the rib itself (the padding, not twice it); the wall margin is
++    measured from the pocket edge to the bin edge, so the material to the inner wall
++    surface is `padding`.
++    """
++    names = ids or [f"tool {i + 1}" for i in range(len(pockets))]
++    problems: list[str] = []
++    for i, pk in enumerate(pockets):
++        b = pk.bounds
++        edge = inset + padding
++        margins = (b[0], b[1], grid_x * GF_GRID - b[2], grid_y * GF_GRID - b[3])
++        worst = min(margins)
++        if worst < edge - 1e-6:
++            problems.append(f"{names[i]}: {max(0.0, worst):.1f} mm to the bin wall, padding needs {edge:g} mm")
++    for i in range(len(pockets)):
++        for j in range(i + 1, len(pockets)):
++            gap = pockets[i].distance(pockets[j])
++            if gap < padding - 1e-6:
++                problems.append(f"{names[i]}/{names[j]}: {gap:.1f} mm between pockets, padding needs {padding:g} mm")
++    return problems
++
++
++def layout_violations(
++    results: list[NestResult],
++    grid_x: float,
++    grid_y: float,
++    clearance: float,
++    padding: float,
++    inset: float,
++    pockets: list[Polygon] | None = None,
++) -> list[str]:
++    """Check the invariants a nest result must satisfy (used by tests and callers)."""
++    problems: list[str] = []
++    if pockets is None:
++        pockets = [_valid(Polygon(r.points)).buffer(clearance, join_style=2) for r in results]
++    for i, r in enumerate(results):
++        if round(r.rotation) % 90 != 0:
++            problems.append(f"{r.id}: rotation {r.rotation} is not a quarter turn")
++    problems.extend(padding_violations(pockets, grid_x, grid_y, padding, inset, [r.id for r in results]))
++    return problems
 +
 +
 +def nest_placed_tools(
@@ -309,55 +397,54 @@ index 0000000..72d4d85
 +    if not tools:
 +        raise ValueError("nothing to nest")
 +    padding = max(0.0, padding)
-+    grow = clearance + padding / 2.0
 +    tools = [reset_orientation(t) for t in tools]
 +
-+    order = sorted(range(len(tools)), key=lambda i: -abs(Polygon(tools[i].points).area))
-+    variants: dict[int, list[tuple[float, NestInput, object]]] = {}
++    order = sorted(range(len(tools)), key=lambda i: -_pocket_of(tools[i], clearance).area)
++    variants: dict[int, list[tuple[float, NestInput, Polygon, object]]] = {}
 +    for i in order:
 +        row = []
 +        for angle in ANGLES:
 +            cand = _normalise(_rotate_tool(tools[i], angle))
-+            row.append((angle, cand, _footprint(cand, grow)))
++            pocket = _pocket_of(cand, clearance)
++            footprint = pocket.buffer(padding / 2.0, join_style=2, mitre_limit=5) if padding > 0 else pocket
++            row.append((angle, cand, pocket, footprint))
 +        variants[i] = row
 +
-+    def score(placed: list[tuple[NestInput, object, float, float]]):
-+        minx, miny, maxx, maxy = _outline_bounds(
-+            [_translate(t, x, y) for t, _f, x, y in placed]
-+        )
-+        gx, gy = grid_for(maxx - minx, maxy - miny, clearance, padding, inset, half_grid_base)
++    def score(placed: list[tuple[NestInput, Polygon, object, float, float]]):
++        bounds = [_translate_poly(pk, x, y).bounds for _t, pk, _f, x, y in placed]
++        minx = min(b[0] for b in bounds)
++        miny = min(b[1] for b in bounds)
++        maxx = max(b[2] for b in bounds)
++        maxy = max(b[3] for b in bounds)
++        gx, gy = grid_for(maxx - minx, maxy - miny, padding, inset, half_grid_base)
 +        return int(math.ceil(gx) * math.ceil(gy)), round((maxx - minx) * (maxy - miny), 3)
 +
 +    # first (largest) tool: the rotation with the best score, lower angle on ties
 +    first = order[0]
 +    best = None
-+    for angle, tool, fp in variants[first]:
-+        s = score([(tool, fp, 0.0, 0.0)])
++    for angle, tool, pocket, footprint in variants[first]:
++        s = score([(tool, pocket, footprint, 0.0, 0.0)])
 +        key = (s[0], s[1], angle)
 +        if best is None or key < best[0]:
-+            best = (key, angle, tool, fp)
-+    _, angle, tool, fp = best
-+    placed: list[tuple[NestInput, object, float, float]] = [(tool, fp, 0.0, 0.0)]
-+    angles: dict[int, float] = {first: angle}
++            best = (key, angle, tool, pocket, footprint)
++    _, angle, tool, pocket, footprint = best
++    placed: list[tuple[NestInput, Polygon, object, float, float]] = [(tool, pocket, footprint, 0.0, 0.0)]
 +
 +    for i in order[1:]:
-+        cur_tools = [_translate(t, x, y) for t, _f, x, y in placed]
-+        minx, miny, maxx, maxy = _outline_bounds(cur_tools)
-+        placed_preps = [prep(_translate_poly(p, dx, dy)) for _t, p, dx, dy in placed]
-+        placed_fp_bounds = [_translate_poly(p, dx, dy).bounds for _t, p, dx, dy in placed]
-+        # footprints grow `grow` past the outline, so a legal placement can sit up to
-+        # 2*grow beyond the group's outline box on any side
-+        gap = 2.0 * grow + 0.01
++        cur = [_translate(t, x, y) for t, _pk, _f, x, y in placed]
++        minx, miny, maxx, maxy = _pocket_bounds(cur, clearance)
++        placed_preps = [prep(_translate_poly(f, dx, dy)) for _t, _pk, f, dx, dy in placed]
++        placed_fp_bounds = [_translate_poly(f, dx, dy).bounds for _t, _pk, f, dx, dy in placed]
++        # the footprint is the pocket grown by padding/2, so a legal pocket can sit up to
++        # `padding` beyond the group's pocket box on any side
++        gap = padding + 0.01
 +        best_move = None
-+        for angle, cand, cand_fp in variants[i]:
-+            # `cand` is normalised, so translating its outline by (x, y) puts the
-+            # outline box at [x, x+W] x [y, y+H] and the footprint moves with it
-+            cxs = [p[0] for p in cand.points]
-+            cys = [p[1] for p in cand.points]
-+            cw, ch = max(cxs) - min(cxs), max(cys) - min(cys)
++        for angle, cand, cand_pocket, cand_fp in variants[i]:
++            pb = cand_pocket.bounds
++            cw, ch = pb[2] - pb[0], pb[3] - pb[1]
 +
-+            # uniform 2 mm lattice plus the exact contact positions, where the tool's
-+            # footprint box meets the group box or a placed footprint box
++            # uniform 2 mm lattice plus the exact contact positions, where the pocket box
++            # meets the group box or a placed footprint box
 +            crit_x = {minx - cw - gap, maxx + gap}
 +            crit_y = {miny - ch - gap, maxy + gap}
 +            for b in placed_fp_bounds:
@@ -376,11 +463,11 @@ index 0000000..72d4d85
 +            ranked = []
 +            for x in xs:
 +                for y in ys:
-+                    bx0 = min(minx, x)
-+                    by0 = min(miny, y)
-+                    bx1 = max(maxx, x + cw)
-+                    by1 = max(maxy, y + ch)
-+                    gx, gy = grid_for(bx1 - bx0, by1 - by0, clearance, padding, inset, half_grid_base)
++                    bx0 = min(minx, x + pb[0])
++                    by0 = min(miny, y + pb[1])
++                    bx1 = max(maxx, x + pb[2])
++                    by1 = max(maxy, y + pb[3])
++                    gx, gy = grid_for(bx1 - bx0, by1 - by0, padding, inset, half_grid_base)
 +                    ranked.append((int(math.ceil(gx) * math.ceil(gy)),
 +                                   round((bx1 - bx0) * (by1 - by0), 3), x, y))
 +            ranked.sort()
@@ -389,11 +476,11 @@ index 0000000..72d4d85
 +                    break
 +                moved = _translate_poly(cand_fp, x, y)
 +                if not any(pg.intersects(moved) for pg in placed_preps):
-+                    best_move = ((cells, area), angle, cand, cand_fp, x, y)
++                    best_move = ((cells, area), angle, cand, cand_pocket, cand_fp, x, y)
 +                    break
 +        if best_move is None:
 +            raise ValueError(f"no placement found for tool {tools[i].id}")
-+        (cells, area), angle, cand, cand_fp, x, y = best_move
++        (cells, area), angle, cand, cand_pocket, cand_fp, x, y = best_move
 +        # fine lattice polish
 +        improved = True
 +        while improved:
@@ -402,17 +489,16 @@ index 0000000..72d4d85
 +                nx, ny = x + ddx, y + ddy
 +                if any(pg.intersects(_translate_poly(cand_fp, nx, ny)) for pg in placed_preps):
 +                    continue
-+                s = score(placed + [(cand, cand_fp, nx, ny)])
++                s = score(placed + [(cand, cand_pocket, cand_fp, nx, ny)])
 +                if s < (cells, area):
 +                    cells, area, x, y = s[0], s[1], nx, ny
 +                    improved = True
-+        placed.append((cand, cand_fp, x, y))
-+        angles[i] = angle
++        placed.append((cand, cand_pocket, cand_fp, x, y))
 +
-+    # centre the outline bounding box in the minimal grid
-+    final_tools = [_translate(t, x, y) for t, _f, x, y in placed]
-+    minx, miny, maxx, maxy = _outline_bounds(final_tools)
-+    gx, gy = grid_for(maxx - minx, maxy - miny, clearance, padding, inset, half_grid_base)
++    # centre the pocket bounding box in the minimal grid
++    final_tools = [_translate(t, x, y) for t, _pk, _f, x, y in placed]
++    minx, miny, maxx, maxy = _pocket_bounds(final_tools, clearance)
++    gx, gy = grid_for(maxx - minx, maxy - miny, padding, inset, half_grid_base)
 +    off_x = gx * GF_GRID / 2.0 - (minx + maxx) / 2.0
 +    off_y = gy * GF_GRID / 2.0 - (miny + maxy) / 2.0
 +    results: list[NestResult | None] = [None] * len(tools)
@@ -421,36 +507,8 @@ index 0000000..72d4d85
 +        results[i] = NestResult(final.id, final.points, final.finger_holes,
 +                                final.interior_rings, final.rotation % 360.0)
 +    return [r for r in results if r is not None], gx, gy
-+
-+
-+def layout_violations(
-+    results: list[NestResult],
-+    grid_x: float,
-+    grid_y: float,
-+    clearance: float,
-+    padding: float,
-+    inset: float,
-+) -> list[str]:
-+    """Check the invariants a nest result must satisfy (used by tests and callers)."""
-+    problems: list[str] = []
-+    pockets = [Polygon(r.points).buffer(clearance, join_style=2) for r in results]
-+    for i, r in enumerate(results):
-+        if round(r.rotation) % 90 != 0:
-+            problems.append(f"{r.id}: rotation {r.rotation} is not a quarter turn")
-+        box = pockets[i].bounds
-+        pad = inset + padding
-+        if (box[0] < pad - 1e-6 or box[1] < pad - 1e-6
-+                or box[2] > grid_x * GF_GRID - pad + 1e-6
-+                or box[3] > grid_y * GF_GRID - pad + 1e-6):
-+            problems.append(f"{r.id}: pocket closer than {pad:g}mm to the bin wall")
-+    for i in range(len(pockets)):
-+        for j in range(i + 1, len(pockets)):
-+            gap = pockets[i].distance(pockets[j])
-+            if gap < padding - 1e-6:
-+                problems.append(f"{results[i].id}/{results[j].id}: gap {gap:.3f}mm < {padding:g}mm")
-+    return problems
 diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
-index 018a353..b220bec 100644
+index 018a353..5c985c7 100644
 --- a/frontend/src/app/bins/[id]/page.tsx
 +++ b/frontend/src/app/bins/[id]/page.tsx
 @@ -6,7 +6,7 @@ import { BinEditor } from '@/components/BinEditor'
@@ -462,7 +520,15 @@ index 018a353..b220bec 100644
  import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefaultBinConfig, saveDefaultBinConfig } from '@/lib/binDefaults'
  import { binExportLabels } from '@/lib/binExports'
  import { downloadExport } from '@/lib/download'
-@@ -57,6 +57,7 @@ export default function BinPage() {
+@@ -26,6 +26,7 @@ import {
+   requiredGridUnits,
+ } from '@/lib/constants'
+ import { useTheme } from '@/hooks/useTheme'
++import { paddingViolations, requiredToolGapMm, requiredWallMarginMm } from '@/lib/padding'
+ import { cn } from '@/lib/utils'
+ 
+ function InfoBanner({ children }: { children: React.ReactNode }) {
+@@ -57,6 +58,7 @@ export default function BinPage() {
    const [stlVersion, setStlVersion] = useState(0)
    const [loading, setLoading] = useState(true)
    const [generating, setGenerating] = useState(false)
@@ -470,7 +536,32 @@ index 018a353..b220bec 100644
    const [error, setError] = useState<string | null>(null)
    const [warning, setWarning] = useState<string | null>(null)
    const generateTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-@@ -316,6 +317,26 @@ export default function BinPage() {
+@@ -76,6 +78,24 @@ export default function BinPage() {
+   const defaultsStatusTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+   const exportRef = useRef<HTMLDivElement>(null)
+   const fitMargin = binFitMargin(config)
++  const paddingFit = useMemo(() => ({
++    clearance: config.cutout_clearance,
++    padding: config.nest_padding ?? 0,
++    wallThickness: config.wall_thickness,
++    stackingLip: config.stacking_lip,
++  }), [config.cutout_clearance, config.nest_padding, config.wall_thickness, config.stacking_lip])
++  const binWidthMm = config.grid_x * GRID_UNIT
++  const binHeightMm = config.grid_y * GRID_UNIT
++  // the padding is a constraint, not just a Nest input: flag any gap that breaks it.
++  // measured on the outlines: outline gap >= 2*clearance + padding, outline to bin edge
++  // >= inset + clearance + padding (same as the pocket-based numbers on the backend)
++  const padProblems = useMemo(
++    () => paddingViolations(placedTools, paddingFit, binWidthMm, binHeightMm),
++    [placedTools, paddingFit, binWidthMm, binHeightMm],
++  )
++  const padMessage = padProblems.length > 0
++    ? `${padProblems[0].message}${padProblems.length > 1 ? ` (+${padProblems.length - 1} more)` : ''}. Press Nest tools or move the tools apart.`
++    : null
+ 
+   const requiredGridSize = useMemo(() => {
+     if (!autoSize || placedTools.length === 0) return null
+@@ -316,6 +336,52 @@ export default function BinPage() {
      }, 300)
    }, [])
  
@@ -494,10 +585,36 @@ index 018a353..b220bec 100644
 +    }
 +  }, [binId, placedTools.length, config.nest_padding, flushSave])
 +
++  // The padding is a constraint, not only a Nest input: when the user raises the padding
++  // or the clearance (so a gap that was fine now breaks it), re-pack once the slider
++  // settles. Only on a change of those two values — loading a bin that already violates
++  // the padding shows the warning instead of moving the user's tools.
++  const autoNestRef = useRef<{ padding: number; clearance: number } | null>(null)
++  const autoNestKeyRef = useRef('')
++  useEffect(() => {
++    if (!binData) return
++    const padding = config.nest_padding ?? 0
++    const clearance = config.cutout_clearance
++    const prev = autoNestRef.current
++    autoNestRef.current = { padding, clearance }
++    if (!prev || (prev.padding === padding && prev.clearance === clearance)) return
++    if (nesting || isDragging || placedTools.length === 0 || padProblems.length === 0) return
++    const key = `${padding}|${clearance}`
++    if (autoNestKeyRef.current === key) return
++    const timer = setTimeout(() => {
++      autoNestKeyRef.current = key
++      handleNest()
++    }, 500)
++    return () => clearTimeout(timer)
++  }, [
++    binData, nesting, isDragging, placedTools, padProblems,
++    config.nest_padding, config.cutout_clearance, handleNest,
++  ])
++
    const handleAddTool = useCallback((tool: PlacedTool) => {
      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
      for (const p of tool.points) {
-@@ -461,7 +482,7 @@ export default function BinPage() {
+@@ -461,7 +527,7 @@ export default function BinPage() {
                  Changes are not being saved. Recent edits to this bin will be lost if you leave the page.
                </div>
              )}
@@ -506,6 +623,37 @@ index 018a353..b220bec 100644
              <div className="mt-3 border-t border-border pt-3 space-y-1.5">
                <div className="flex gap-1.5">
                  <button
+@@ -492,6 +558,10 @@ export default function BinPage() {
+               <div className="flex justify-between"><span>Width</span><span>{binW} mm</span></div>
+               <div className="flex justify-between"><span>Depth</span><span>{binH} mm</span></div>
+               <div className="flex justify-between"><span>Height</span><span>{(config.height_units * 7 + effectiveRimUnits * 7 + (config.stacking_lip ? 4.4 : 0)).toFixed(1)} mm</span></div>
++              <div className="flex justify-between" title="Pocket gap between tools, and material from each pocket to the outer wall (inset + clearance + padding)">
++                <span>Padding</span>
++                <span>{requiredToolGapMm(paddingFit).toFixed(1)} mm · wall {requiredWallMarginMm(paddingFit).toFixed(1)} mm</span>
++              </div>
+             </div>
+           </div>
+         </div>
+@@ -593,6 +663,7 @@ export default function BinPage() {
+                 defaultCutoutDepth={config.cutout_depth}
+                 maxCutoutDepth={calcMaxCutoutDepth(config.height_units)}
+                 halfGridBase={config.half_grid_base}
++                paddingFit={paddingFit}
+                 onEditTool={(toolId) => router.push(projectSource.scopedHref(`/tools/${toolId}`))}
+                 smoothedToolIds={smoothedToolIds}
+                 onToggleSmoothed={handleToggleSmoothed}
+@@ -618,6 +689,11 @@ export default function BinPage() {
+                 <Alert variant="error">{error}</Alert>
+               </div>
+             )}
++            {padMessage && !error && (
++              <div data-testid="padding-warning" className="absolute top-14 left-3.5 z-20 max-w-sm">
++                <InfoBanner>{padMessage}</InfoBanner>
++              </div>
++            )}
+           </div>
+ 
+           {/* 3D preview - same width as canvas */}
 diff --git a/frontend/src/components/BinConfigurator.padding.test.tsx b/frontend/src/components/BinConfigurator.padding.test.tsx
 new file mode 100644
 index 0000000..80d7e73
@@ -550,7 +698,7 @@ index 0000000..80d7e73
 +  })
 +})
 diff --git a/frontend/src/components/BinConfigurator.tsx b/frontend/src/components/BinConfigurator.tsx
-index 3c63254..5397ac3 100644
+index 3c63254..4c2f36a 100644
 --- a/frontend/src/components/BinConfigurator.tsx
 +++ b/frontend/src/components/BinConfigurator.tsx
 @@ -22,6 +22,8 @@ interface Props {
@@ -577,7 +725,7 @@ index 3c63254..5397ac3 100644
  
 +      <SliderRow
 +        label="Padding"
-+        help="Solid material kept between the pockets and the bin wall, and between pockets, in mm. Auto-size grows the grid by this padding; Nest tools spaces the tools with it."
++        help="Material kept between the pockets, and between a pocket and the bin wall, in mm. The gap between two tools is the padding, not twice it (each tool keeps half). Auto-size grows the grid by the padding; the canvas stops a drag that would break it."
 +        value={config.nest_padding ?? 0}
 +        min={0}
 +        max={10}
@@ -591,7 +739,7 @@ index 3c63254..5397ac3 100644
 +          onClick={onNest}
 +          disabled={nesting}
 +          className="btn-secondary w-full px-2 py-1.5 text-[11px] mb-1 disabled:opacity-50"
-+          title="Rotate the tools in quarter turns and slide them together into the smallest grid that keeps the padding."
++          title="Rotate the tools in quarter turns and slide them together into the smallest grid that keeps the padding between the pockets and from the pockets to the wall."
 +        >
 +          {nesting ? 'Nesting…' : 'Nest tools'}
 +        </button>
@@ -601,18 +749,35 @@ index 3c63254..5397ac3 100644
          label="Cutout Chamfer"
          help="Bevel distance on the top edge of each tool pocket, in mm. 0 = sharp edge."
 diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
-index cb37fb9..84712c2 100644
+index cb37fb9..0c251a3 100644
 --- a/frontend/src/components/BinEditor.tsx
 +++ b/frontend/src/components/BinEditor.tsx
-@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
+@@ -4,6 +4,8 @@ import { useState, useRef, useCallback, useEffect } from 'react'
  import type { PlacedTool, TextLabel } from '@/types'
  import { snapToGrid as snapToGridUtil } from '@/lib/svg'
  import { GRID_UNIT, DISPLAY_SCALE, SNAP_GRID } from '@/lib/constants'
 +import { normaliseDegrees, snapQuarterTurn } from '@/lib/rotation'
++import { clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
  import { BinEditorToolbar } from '@/components/BinEditorToolbar'
  import { BinEditorCanvas } from '@/components/BinEditorCanvas'
  
-@@ -70,6 +71,7 @@ export function BinEditor({
+@@ -20,6 +22,7 @@ interface Props {
+   defaultCutoutDepth: number
+   maxCutoutDepth: number
+   halfGridBase?: boolean
++  paddingFit?: PaddingConfig
+   onEditTool?: (toolId: string) => void
+   smoothedToolIds?: Set<string>
+   onToggleSmoothed?: (toolId: string, smoothed: boolean) => void
+@@ -56,6 +59,7 @@ export function BinEditor({
+   defaultCutoutDepth,
+   maxCutoutDepth,
+   halfGridBase,
++  paddingFit,
+   onEditTool,
+   smoothedToolIds,
+   onToggleSmoothed,
+@@ -70,6 +74,7 @@ export function BinEditor({
    const [snapEnabled, setSnapEnabled] = useState(false)
    const [snapGrid, setSnapGrid] = useState(SNAP_GRID)
    const [pendingLabel, setPendingLabel] = useState<{ x: number; y: number } | null>(null)
@@ -620,7 +785,7 @@ index cb37fb9..84712c2 100644
    const [pendingText, setPendingText] = useState('')
    const [editingLabelId, setEditingLabelId] = useState<string | null>(null)
    const [editingText, setEditingText] = useState('')
-@@ -281,6 +283,7 @@ export function BinEditor({
+@@ -281,6 +286,7 @@ export function BinEditor({
      if (!dragging) return
      const clientX = e.clientX
      const clientY = e.clientY
@@ -628,7 +793,32 @@ index cb37fb9..84712c2 100644
  
      if (rafRef.current) cancelAnimationFrame(rafRef.current)
      rafRef.current = requestAnimationFrame(() => {
-@@ -318,18 +321,25 @@ export function BinEditor({
+@@ -298,8 +304,22 @@ export function BinEditor({
+         const rawDy = pos.y - dragging.startY
+         const newCenterX = snapToGrid(origCenterX + rawDx)
+         const newCenterY = snapToGrid(origCenterY + rawDy)
+-        const dx = newCenterX - origCenterX
+-        const dy = newCenterY - origCenterY
++        let dx = newCenterX - origCenterX
++        let dy = newCenterY - origCenterY
++        // padding is a hard constraint: stop the drag where the gap reaches the padding.
++        // A layout that already violates it (after a clearance/padding change) is left free
++        // so the tool can be moved out; the page banner flags it until Nest tools is pressed.
++        if (paddingFit) {
++          const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
++          if (placementIsValid(dragging.origPoints, others, paddingFit, binWidthMm, binHeightMm)) {
++            const clamped = clampTranslation(
++              dragging.origPoints, others, paddingFit, binWidthMm, binHeightMm,
++              { dx: 0, dy: 0 }, { dx, dy },
++            )
++            dx = clamped.dx
++            dy = clamped.dy
++          }
++        }
+         const updated = currentTools.map(tool => {
+           if (tool.id !== dragging.toolId) return tool
+           return {
+@@ -318,18 +338,25 @@ export function BinEditor({
          onChange(updated)
        } else if (dragging.type === 'rotate') {
          const currentAngle = Math.atan2(pos.y - dragging.centerY, pos.x - dragging.centerX)
@@ -659,7 +849,15 @@ index cb37fb9..84712c2 100644
              points: dragging.origPoints.map(p => {
                const pdx = p.x - cx
                const pdy = p.y - cy
-@@ -383,9 +393,36 @@ export function BinEditor({
+@@ -376,16 +403,43 @@ export function BinEditor({
+         onLabelsChange(updated)
+       }
+     })
+-  }, [dragging, screenToMm, snapToGrid, isInsideCutout])
++  }, [dragging, screenToMm, snapToGrid, isInsideCutout, paddingFit, binWidthMm, binHeightMm])
+ 
+   const handleMouseUp = useCallback(() => {
+     if (rafRef.current) {
        cancelAnimationFrame(rafRef.current)
        rafRef.current = null
      }
@@ -696,7 +894,7 @@ index cb37fb9..84712c2 100644
    useEffect(() => {
      if (dragging) {
        window.addEventListener('mousemove', handleMouseMove)
-@@ -537,6 +574,7 @@ export function BinEditor({
+@@ -537,6 +591,7 @@ export function BinEditor({
            maxCutoutDepth={maxCutoutDepth}
            onSetCutoutDepthOverride={setCutoutDepthOverride}
            onSetHoleDepthOverride={setHoleDepthOverride}
@@ -704,43 +902,114 @@ index cb37fb9..84712c2 100644
          />
        </div>
        <BinEditorCanvas
-@@ -550,6 +588,7 @@ export function BinEditor({
+@@ -550,6 +605,10 @@ export function BinEditor({
          wallThickness={wallThickness}
          placedTools={placedTools}
          selection={selection}
 +        rotateHud={rotateHud}
++        clearance={paddingFit?.clearance ?? 0}
++        padding={paddingFit?.padding ?? 0}
++        stackingLip={paddingFit?.stackingLip ?? true}
          onHoleClick={handleHoleClick}
          textLabels={textLabels}
          editingLabelId={editingLabelId}
 diff --git a/frontend/src/components/BinEditorCanvas.tsx b/frontend/src/components/BinEditorCanvas.tsx
-index c916de4..a98eaca 100644
+index c916de4..51921ec 100644
 --- a/frontend/src/components/BinEditorCanvas.tsx
 +++ b/frontend/src/components/BinEditorCanvas.tsx
-@@ -4,6 +4,7 @@ import { RefObject } from 'react'
+@@ -4,6 +4,8 @@ import { RefObject } from 'react'
  import type { PlacedTool, TextLabel } from '@/types'
  import { polygonPathData, smoothPathData, simplifyPolygon, smoothEpsilon } from '@/lib/svg'
  import { GRID_UNIT, DISPLAY_SCALE } from '@/lib/constants'
 +import { formatRotationDegrees } from '@/lib/rotation'
++import { interiorInsetMm } from '@/lib/padding'
  import { CutoutOverlay } from '@/components/CutoutOverlay'
  
  type Tool = 'select' | 'text'
-@@ -25,6 +26,7 @@ interface Props {
+@@ -25,6 +27,10 @@ interface Props {
    wallThickness: number
    placedTools: PlacedTool[]
    selection: Selection
 +  rotateHud?: { toolId: string; angle: number } | null
++  clearance?: number
++  padding?: number
++  stackingLip?: boolean
    textLabels: TextLabel[]
    editingLabelId: string | null
    editingText: string
-@@ -73,6 +75,7 @@ export function BinEditorCanvas({
+@@ -73,6 +79,10 @@ export function BinEditorCanvas({
    wallThickness,
    placedTools,
    selection,
 +  rotateHud,
++  clearance = 0,
++  padding = 0,
++  stackingLip = true,
    textLabels,
    editingLabelId,
    editingText,
-@@ -318,6 +321,39 @@ export function BinEditorCanvas({
+@@ -189,6 +199,23 @@ export function BinEditorCanvas({
+             )
+           })()}
+ 
++          {/* the line an outline must stay inside: the inner wall plus clearance plus padding */}
++          {(() => {
++            const inset = interiorInsetMm({ clearance, padding, wallThickness, stackingLip })
++            const keepOut = (inset + clearance + padding) * DISPLAY_SCALE
++            if (keepOut <= 0) return null
++            return (
++              <rect
++                data-testid="padding-boundary"
++                x={keepOut} y={keepOut}
++                width={displayWidth - 2 * keepOut} height={displayHeight - 2 * keepOut}
++                fill="none" stroke="rgba(250, 204, 21, 0.45)"
++                strokeWidth={handleStroke} strokeDasharray="10,5"
++                className="pointer-events-none"
++              />
++            )
++          })()}
++
+           {placedTools.map(tool => {
+             let pathData: string
+             if (smoothedToolIds?.has(tool.tool_id)) {
+@@ -198,9 +225,36 @@ export function BinEditorCanvas({
+               pathData = polygonPathData(tool.points, tool.interior_rings, DISPLAY_SCALE)
+             }
+             const isSelected = selection?.type === 'tool' && selection.toolId === tool.id
++            // keep-out halo: outline grown by clearance + half the padding. Two tools whose
++            // halos overlap are closer than the padding (the padding may overlap between
++            // tools, so each contributes half of it), and the halo must not reach the wall.
++            const keepOutRadius = clearance + padding / 2
++            const pocketRadius = clearance
+ 
+             return (
+               <g key={tool.id} onClick={stopClickUnlessText}>
++                {keepOutRadius > 0 && (
++                  <path
++                    d={pathData}
++                    fill="none"
++                    stroke="rgba(96, 165, 250, 0.10)"
++                    strokeWidth={2 * keepOutRadius * DISPLAY_SCALE}
++                    strokeLinejoin="round"
++                    strokeLinecap="round"
++                    className="pointer-events-none"
++                  />
++                )}
++                {pocketRadius > 0 && (
++                  <path
++                    d={pathData}
++                    fill="none"
++                    stroke="rgba(56, 189, 248, 0.22)"
++                    strokeWidth={2 * pocketRadius * DISPLAY_SCALE}
++                    strokeLinejoin="round"
++                    strokeLinecap="round"
++                    className="pointer-events-none"
++                  />
++                )}
+                 <path
+                   d={pathData}
+                   fillRule="evenodd"
+@@ -318,6 +372,39 @@ export function BinEditorCanvas({
              )
            })()}
  
@@ -1029,6 +1298,357 @@ index 9a4395e..8f267aa 100644
  }
  
  export function gridCellCount(gridX: number, gridY: number): number {
+diff --git a/frontend/src/lib/padding.test.ts b/frontend/src/lib/padding.test.ts
+new file mode 100644
+index 0000000..6b0667b
+--- /dev/null
++++ b/frontend/src/lib/padding.test.ts
+@@ -0,0 +1,92 @@
++import { describe, expect, it } from 'vitest'
++import {
++  clampTranslation,
++  haloRadiusMm,
++  interiorInsetMm,
++  paddingViolations,
++  placementIsValid,
++  polygonGap,
++  requiredToolGapMm,
++  requiredWallMarginMm,
++} from './padding'
++
++const square = (x: number, y: number, size: number) => [
++  { x, y },
++  { x: x + size, y },
++  { x: x + size, y: y + size },
++  { x, y: y + size },
++]
++
++// 4 units = 168 mm square bin, clearance 1, padding 5, lip on (inset 2.6)
++const fit = { clearance: 1, padding: 5, wallThickness: 1.6, stackingLip: true }
++
++describe('padding geometry', () => {
++  it('measures the padding from the pocket, not from the outline', () => {
++    // the rib between two pockets is the padding; each tool contributes half a padding
++    expect(requiredToolGapMm(fit)).toBe(2 * 1 + 5)
++    // the wall needs the inset, the pocket clearance and the padding
++    expect(requiredWallMarginMm(fit)).toBe(2.6 + 1 + 5)
++    expect(haloRadiusMm(fit)).toBe(1 + 2.5)
++    expect(interiorInsetMm(fit)).toBe(2.6)
++    expect(interiorInsetMm({ ...fit, stackingLip: false })).toBe(1.6)
++  })
++
++  it('does not double the padding between two tools', () => {
++    // two 60 mm squares with a 7 mm outline gap: 6 mm of pocket gap + 2 mm clearance = 7 = 2*1 + 5
++    const a = square(10, 10, 60)
++    const b = square(77, 10, 60)
++    expect(polygonGap(a, b)).toBeCloseTo(7, 6)
++    expect(paddingViolations([{ id: 'a', points: a }, { id: 'b', points: b }], fit, 168, 168)).toEqual([])
++    // 6.9 mm is 0.1 mm short of the padding: one violation, reported against both tools
++    const c = square(76.9, 10, 60)
++    const v = paddingViolations([{ id: 'a', points: a }, { id: 'c', points: c }], fit, 168, 168)
++    expect(v).toHaveLength(1)
++    expect(v[0].kind).toBe('tool-gap')
++    expect(v[0].toolIds).toEqual(['a', 'c'])
++    expect(v[0].gapMm).toBeCloseTo(6.9, 6)
++    expect(v[0].requiredMm).toBe(7)
++  })
++
++  it('flags a tool closer to the bin wall than inset + clearance + padding', () => {
++    // 8.6 mm is exactly the limit; 8.5 mm is a violation
++    const ok = square(8.6, 8.6, 50)
++    const bad = square(8.5, 8.6, 50)
++    expect(paddingViolations([{ id: 'a', points: ok }], fit, 168, 168)).toEqual([])
++    const v = paddingViolations([{ id: 'a', points: bad }], fit, 168, 168)
++    expect(v).toHaveLength(1)
++    expect(v[0].kind).toBe('wall')
++    expect(v[0].gapMm).toBeCloseTo(8.5, 6)
++  })
++
++  it('counts the far wall as well as the near wall', () => {
++    const right = square(168 - 8.5 - 50, 50, 50)
++    const v = paddingViolations([{ id: 'a', points: right }], fit, 168, 168)
++    expect(v).toHaveLength(1)
++    expect(v[0].kind).toBe('wall')
++  })
++
++  it('treats overlapping outlines as a zero gap', () => {
++    expect(polygonGap(square(0, 0, 10), square(5, 5, 10))).toBe(0)
++  })
++
++  it('stops a drag at the padding instead of jumping past it', () => {
++    const moving = square(10, 10, 60)
++    const fixed = square(80, 10, 60)
++    const others = [fixed]
++    // dragging 20 mm right would put the gap at 10 - 20 = -10; the clamp stops at 7 mm
++    // a 3 mm outline gap: 1 mm short of the 7 mm the padding requires
++    const clamped = clampTranslation(moving, others, fit, 168, 168, { dx: 0, dy: 0 }, { dx: 20, dy: 0 })
++    expect(clamped.dx).toBeCloseTo(3, 1)
++    expect(clamped.dx).toBeLessThanOrEqual(3 + 1e-6)
++    const moved = moving.map(p => ({ x: p.x + clamped.dx, y: p.y + clamped.dy }))
++    expect(placementIsValid(moved, others, fit, 168, 168)).toBe(true)
++  })
++
++  it('lets a valid drag through unchanged and leaves an already-broken layout free', () => {
++    const moving = square(10, 10, 60)
++    const fixed = square(90, 10, 60)
++    expect(clampTranslation(moving, [fixed], fit, 168, 168, { dx: 0, dy: 0 }, { dx: 5, dy: 0 })).toEqual({ dx: 5, dy: 0 })
++    const broken = square(80, 10, 60)
++    expect(placementIsValid(broken, [fixed], fit, 168, 168)).toBe(false)
++  })
++})
+diff --git a/frontend/src/lib/padding.ts b/frontend/src/lib/padding.ts
+new file mode 100644
+index 0000000..436ab6f
+--- /dev/null
++++ b/frontend/src/lib/padding.ts
+@@ -0,0 +1,247 @@
++// Padding: the solid material kept between the tool pockets and between a pocket and the bin wall.
++//
++// The pocket cut for a tool is its outline grown by the cutout clearance. Two tools whose
++// pockets are at least `padding` apart leave a rib of `padding` mm; a pocket at least
++// `padding` from the inner wall leaves that much material at the wall. The padding halos
++// (pocket grown by half the padding) may overlap each other — the gap between two tools is
++// `padding`, not twice it — but a pocket may not come closer than `padding` to the wall.
++//
++// These checks mirror services/nesting.py so the canvas, the Nest button and the STL
++// generator agree on what the padding means.
++
++export interface PaddingConfig {
++  clearance: number
++  padding: number
++  wallThickness: number
++  stackingLip: boolean
++}
++
++export interface PadPoint {
++  x: number
++  y: number
++}
++
++export interface PaddingViolation {
++  kind: 'tool-gap' | 'wall'
++  toolIds: string[]
++  gapMm: number
++  requiredMm: number
++  message: string
++}
++
++// Match bin_interior_inset in stl_generator_manifold.py (LIP_D0 + LIP_D2).
++export function interiorInsetMm(fit: PaddingConfig): number {
++  return Math.max(fit.wallThickness, fit.stackingLip ? 2.6 : 0)
++}
++
++/** Minimum outline-to-outline gap: both pockets plus the padding rib between them. */
++export function requiredToolGapMm(fit: PaddingConfig): number {
++  return 2 * fit.clearance + fit.padding
++}
++
++/** Minimum outline-to-bin-edge distance: inset + pocket clearance + padding. */
++export function requiredWallMarginMm(fit: PaddingConfig): number {
++  return interiorInsetMm(fit) + fit.clearance + fit.padding
++}
++
++/** Radius of the visible padding halo around an outline: the pocket plus half the rib. */
++export function haloRadiusMm(fit: PaddingConfig): number {
++  return fit.clearance + fit.padding / 2
++}
++
++export function normaliseFit(fit: Partial<PaddingConfig> & { cutout_clearance?: number; nest_padding?: number }): PaddingConfig {
++  return {
++    clearance: Math.max(0, fit.clearance ?? fit.cutout_clearance ?? 0),
++    padding: Math.max(0, fit.padding ?? fit.nest_padding ?? 0),
++    wallThickness: Math.max(0, fit.wallThickness ?? 1.6),
++    stackingLip: fit.stackingLip ?? true,
++  }
++}
++
++function pointSegDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
++  const dx = bx - ax
++  const dy = by - ay
++  const len2 = dx * dx + dy * dy
++  let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0
++  t = Math.max(0, Math.min(1, t))
++  const qx = ax + t * dx
++  const qy = ay + t * dy
++  return Math.hypot(px - qx, py - qy)
++}
++
++function orient(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
++  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
++}
++
++function segmentsCross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
++  const d1 = orient(ax, ay, bx, by, cx, cy)
++  const d2 = orient(ax, ay, bx, by, dx, dy)
++  const d3 = orient(cx, cy, dx, dy, ax, ay)
++  const d4 = orient(cx, cy, dx, dy, bx, by)
++  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
++}
++
++export function segmentGap(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): number {
++  if (segmentsCross(ax, ay, bx, by, cx, cy, dx, dy)) return 0
++  return Math.min(
++    pointSegDist(ax, ay, cx, cy, dx, dy),
++    pointSegDist(bx, by, cx, cy, dx, dy),
++    pointSegDist(cx, cy, ax, ay, bx, by),
++    pointSegDist(dx, dy, ax, ay, bx, by),
++  )
++}
++
++export function pointInPolygon(px: number, py: number, ring: PadPoint[]): boolean {
++  let inside = false
++  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
++    const xi = ring[i].x
++    const yi = ring[i].y
++    const xj = ring[j].x
++    const yj = ring[j].y
++    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside
++  }
++  return inside
++}
++
++function boundsOf(ring: PadPoint[]) {
++  let minX = Infinity
++  let minY = Infinity
++  let maxX = -Infinity
++  let maxY = -Infinity
++  for (const p of ring) {
++    if (p.x < minX) minX = p.x
++    if (p.y < minY) minY = p.y
++    if (p.x > maxX) maxX = p.x
++    if (p.y > maxY) maxY = p.y
++  }
++  return { minX, minY, maxX, maxY }
++}
++
++/**
++ * Smallest distance between two outlines, or 0 when they touch or one contains the other.
++ * Stops early once the distance is below `limit`, which is all the padding check needs.
++ */
++export function polygonGap(a: PadPoint[], b: PadPoint[], limit = Infinity): number {
++  if (a.length < 3 || b.length < 3) return 0
++  const ba = boundsOf(a)
++  const bb = boundsOf(b)
++  const bx = Math.max(0, Math.max(ba.minX, bb.minX) - Math.min(ba.maxX, bb.maxX))
++  const by = Math.max(0, Math.max(ba.minY, bb.minY) - Math.min(ba.maxY, bb.maxY))
++  const bboxGap = Math.hypot(bx, by)
++  if (bboxGap >= limit) return limit
++  let best = Math.min(limit, Infinity)
++  for (let i = 0; i < a.length; i++) {
++    const a0 = a[i]
++    const a1 = a[(i + 1) % a.length]
++    const ax0 = Math.min(a0.x, a1.x)
++    const ax1 = Math.max(a0.x, a1.x)
++    const ay0 = Math.min(a0.y, a1.y)
++    const ay1 = Math.max(a0.y, a1.y)
++    for (let j = 0; j < b.length; j++) {
++      const b0 = b[j]
++      const b1 = b[(j + 1) % b.length]
++      // bounding boxes of the two segments: skip when they are already further apart than best
++      const dx0 = Math.max(0, Math.max(ax0, Math.min(b0.x, b1.x)) - Math.min(ax1, Math.max(b0.x, b1.x)))
++      const dy0 = Math.max(0, Math.max(ay0, Math.min(b0.y, b1.y)) - Math.min(ay1, Math.max(b0.y, b1.y)))
++      if (dx0 * dx0 + dy0 * dy0 >= best * best) continue
++      const d = segmentGap(a0.x, a0.y, a1.x, a1.y, b0.x, b0.y, b1.x, b1.y)
++      if (d < best) {
++        best = d
++        if (best <= 0) return 0
++      }
++    }
++  }
++  if (pointInPolygon(a[0].x, a[0].y, b) || pointInPolygon(b[0].x, b[0].y, a)) return 0
++  return best
++}
++
++function wallMargin(points: PadPoint[], binWidthMm: number, binHeightMm: number): number {
++  const b = boundsOf(points)
++  return Math.min(b.minX, b.minY, binWidthMm - b.maxX, binHeightMm - b.maxY)
++}
++
++export interface PadTool {
++  id: string
++  points: PadPoint[]
++}
++
++/** Every place the layout breaks the padding: tool-to-tool pockets and pocket-to-wall. */
++export function paddingViolations(
++  tools: PadTool[],
++  fit: PaddingConfig,
++  binWidthMm: number,
++  binHeightMm: number,
++): PaddingViolation[] {
++  const out: PaddingViolation[] = []
++  const needGap = requiredToolGapMm(fit)
++  const needWall = requiredWallMarginMm(fit)
++  for (let i = 0; i < tools.length; i++) {
++    const margin = wallMargin(tools[i].points, binWidthMm, binHeightMm)
++    if (margin < needWall - 1e-6) {
++      out.push({
++        kind: 'wall',
++        toolIds: [tools[i].id],
++        gapMm: Math.max(0, margin),
++        requiredMm: needWall,
++        message: `${Math.max(0, margin).toFixed(1)} mm to the wall, padding needs ${needWall.toFixed(1)} mm`,
++      })
++    }
++    for (let j = i + 1; j < tools.length; j++) {
++      const gap = polygonGap(tools[i].points, tools[j].points, needGap + 1)
++      if (gap < needGap - 1e-6) {
++        out.push({
++          kind: 'tool-gap',
++          toolIds: [tools[i].id, tools[j].id],
++          gapMm: gap,
++          requiredMm: needGap,
++          message: `${gap.toFixed(1)} mm between pockets, padding needs ${needGap.toFixed(1)} mm`,
++        })
++      }
++    }
++  }
++  return out
++}
++
++/** True when one tool can sit at its outline `points` among `others` inside the bin. */
++export function placementIsValid(
++  points: PadPoint[],
++  others: PadPoint[][],
++  fit: PaddingConfig,
++  binWidthMm: number,
++  binHeightMm: number,
++): boolean {
++  if (wallMargin(points, binWidthMm, binHeightMm) < requiredWallMarginMm(fit) - 1e-6) return false
++  const needGap = requiredToolGapMm(fit)
++  for (const other of others) {
++    if (polygonGap(points, other, needGap + 1) < needGap - 1e-6) return false
++  }
++  return true
++}
++
++/**
++ * Furthest offset between `from` and `to` that keeps the moving outline valid: the drag
++ * stops at the padding limit instead of jumping past it. `from` must be valid.
++ */
++export function clampTranslation(
++  points: PadPoint[],
++  others: PadPoint[][],
++  fit: PaddingConfig,
++  binWidthMm: number,
++  binHeightMm: number,
++  from: { dx: number; dy: number },
++  to: { dx: number; dy: number },
++  iterations = 10,
++): { dx: number; dy: number } {
++  const moved = (dx: number, dy: number) => points.map(p => ({ x: p.x + dx, y: p.y + dy }))
++  if (placementIsValid(moved(to.dx, to.dy), others, fit, binWidthMm, binHeightMm)) return to
++  let lo = 0
++  let hi = 1
++  for (let k = 0; k < iterations; k++) {
++    const mid = (lo + hi) / 2
++    const dx = from.dx + (to.dx - from.dx) * mid
++    const dy = from.dy + (to.dy - from.dy) * mid
++    if (placementIsValid(moved(dx, dy), others, fit, binWidthMm, binHeightMm)) lo = mid
++    else hi = mid
++  }
++  return { dx: from.dx + (to.dx - from.dx) * lo, dy: from.dy + (to.dy - from.dy) * lo }
++}
 diff --git a/frontend/src/lib/rotation.test.ts b/frontend/src/lib/rotation.test.ts
 new file mode 100644
 index 0000000..9024502
