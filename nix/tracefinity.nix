@@ -47,6 +47,7 @@ let
       ./../patches/tracefinity-cutout-centering.patch
       ./../patches/tracefinity-bin-independent-cutouts.patch
       ./../patches/tracefinity-cutout-limits.patch
+      ./../patches/tracefinity-bin-cutout-handles.patch
     ];
   };
 
@@ -382,6 +383,7 @@ in
           src/components/BinEditorToolbar.rotation.test.tsx \
           src/components/BinEditor.test.tsx \
           src/components/BinEditor.holeDrag.test.tsx \
+          src/components/BinEditor.cutoutHandles.test.tsx \
           src/components/BinEditorToolbar.depth.test.tsx \
           src/components/BinConfigurator.test.ts \
           src/components/BinConfigurator.depth.test.tsx \

@@ -83,6 +83,14 @@ with it, and the drag stops when the outline or one of its cutouts reaches a lim
 cutout that has been moved
 independently keeps its new place when the tool moves.
 
+**Resize and rotate a cutout in the bin.** A selected cutout shows its handles: four
+corner grips and a rotate handle on a stem for a pill, rounded square, square or rectangle —
+one edge grip for a circle or sphere, plus a rotate handle on a square. A corner drag resizes
+it with the opposite corner pinned; the rotate handle turns it with the same 7 degree
+quarter-turn magnet as the tool editor (hold Shift to turn freely). Both stop at the limits:
+a resize stops growing where the wall keep-out or another tool's padding is reached, and a
+turn that would cross a limit is not applied.
+
 **Centred cutouts.** A cutout is placed as one cutout, its centre aligned to the tool's
 centre line — the middle of the outline's bounding box, perpendicular to its longer side
 (vertical for a wide tool, horizontal for a tall one); the position along the tool stays where

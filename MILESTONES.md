@@ -586,3 +586,15 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   (never its own outline); dragging a tool clamps `[outline, ...cutout footprints]`.
 - New `patches/tracefinity-cutout-limits.patch`; 4 new tests in `BinEditor.holeDrag.test.tsx`
   (wall stop 28.6, gap stop 73, own tool not a limit, tool drag stopped by its cutout).
+
+## M31 — Cutout resize and rotate handles in the bin editor (done)
+
+- A selected cutout in the bin view shows its handles: 4 corner grips + rotate handle on a
+  stem for the rectangular family; one edge grip (+ a rotate handle on a square) for round
+  shapes; sized from the bin's `handleR` / `handleOffset`.
+- Corner drags pin the opposite corner (`resizeRectCutout`); the rotate handle uses the same
+  7 degree quarter-turn magnet as the tool editor (Shift frees it).
+- Limits: a resize is scaled back toward its starting size at the wall keep-out / another
+  tool's padding (10-step search); a turn that would cross a limit is not applied.
+- New `patches/tracefinity-bin-cutout-handles.patch`; NEW `BinEditor.cutoutHandles.test.tsx`
+  (4 tests).

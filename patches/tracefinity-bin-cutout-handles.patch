@@ -1,0 +1,429 @@
+diff --git a/frontend/src/components/BinEditor.cutoutHandles.test.tsx b/frontend/src/components/BinEditor.cutoutHandles.test.tsx
+new file mode 100644
+index 0000000..33f9559
+--- /dev/null
++++ b/frontend/src/components/BinEditor.cutoutHandles.test.tsx
+@@ -0,0 +1,134 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { FingerHole, PlacedTool } from '@/types'
++
++const baseProps = {
++  placedTools: [] as PlacedTool[],
++  onPlacedToolsChange: () => {},
++  textLabels: [],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++// 3 x 2 grid = 126 x 84 mm; clearance 1, padding 3, lip -> wall margin 6.6 mm, outline gap 5 mm
++const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++
++function makeTools(hole: FingerHole): PlacedTool[] {
++  return [
++    {
++      id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
++      points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 50 }, { x: 10, y: 50 }],
++      interior_rings: [],
++      finger_holes: [hole],
++    },
++    {
++      id: 'pb', tool_id: 'tb', name: 'B', rotation: 0,
++      points: [{ x: 100, y: 10 }, { x: 120, y: 10 }, { x: 120, y: 50 }, { x: 100, y: 50 }],
++      interior_rings: [], finger_holes: [],
++    },
++  ]
++}
++
++const stadium = (x: number, y: number): FingerHole =>
++  ({ id: 'h1', x, y, radius: 13, width: 44, height: 26, rotation: 0, shape: 'stadium' })
++
++describe('BinEditor cutout handles', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup(tools: PlacedTool[]) {
++    const onPlacedToolsChange = vi.fn()
++    const { container } = render(
++      <BinEditor {...baseProps} placedTools={tools} onPlacedToolsChange={onPlacedToolsChange}
++        paddingFit={fit} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    const selectHole = () => {
++      const holeShape = container.querySelector('svg rect[fill="rgb(51, 65, 85)"]')!
++      fireEvent.mouseDown(holeShape, at(tools[0].finger_holes[0].x, tools[0].finger_holes[0].y))
++      fireEvent.mouseUp(window)
++    }
++    const grips = () => Array.from(container.querySelectorAll('[data-testid="cutout-resize-handle"]'))
++    const rotate = () => container.querySelector('[data-testid="cutout-rotate-handle"]')!
++    const holes = () => (onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[])[0].finger_holes
++    return { container, at, selectHole, grips, rotate, holes }
++  }
++
++  it('rotates the selected cutout from its rotate handle, snapping to the quarter turn', () => {
++    const { at, selectHole, rotate, holes } = setup(makeTools(stadium(30, 40)))
++    selectHole()
++    fireEvent.mouseDown(rotate(), at(30, 10))   // straight above the centre: -90 deg
++    fireEvent.mouseMove(window, at(60, 40))     // level with the centre: 0 deg -> +90 deg
++    fireEvent.mouseUp(window)
++    const h = holes()[0]
++    expect(h.rotation).toBeCloseTo(90, 0)
++    expect(h.x).toBeCloseTo(30, 5)
++    expect(h.y).toBeCloseTo(40, 5)
++  })
++
++  it('resizes the selected cutout from a corner grip, pinning the opposite corner', () => {
++    const { at, selectHole, grips, holes } = setup(makeTools(stadium(30, 40)))
++    selectHole()
++    expect(grips()).toHaveLength(4)
++    // corner 2 is the bottom-right corner at world (52, 53); the top-left (8, 27) stays pinned
++    fireEvent.mouseDown(grips()[2], at(52, 53))
++    fireEvent.mouseMove(window, at(62, 63))
++    fireEvent.mouseUp(window)
++    const h = holes()[0]
++    expect(h.width).toBeCloseTo(54, 0)
++    expect(h.height).toBeCloseTo(36, 0)
++    expect(h.x).toBeCloseTo(35, 0)
++    expect(h.y).toBeCloseTo(45, 0)
++  })
++
++  it('stops the resize at the padding limit of another tool', () => {
++    const { at, selectHole, grips, holes } = setup(makeTools(stadium(30, 40)))
++    selectHole()
++    // drag the bottom-right corner 148 mm to the right: the foot would cross tool B at x = 100
++    fireEvent.mouseDown(grips()[2], at(52, 53))
++    fireEvent.mouseMove(window, at(200, 53))
++    fireEvent.mouseUp(window)
++    const h = holes()[0]
++    // the right edge may reach 100 - 5 = 95: the drag (8 -> 200) is scaled to 95
++    expect(h.x + (h.width ?? 0) / 2).toBeLessThanOrEqual(95.001)
++    expect(h.x + (h.width ?? 0) / 2).toBeGreaterThan(94.5)
++    expect(h.width).toBeCloseTo(87, 0)
++    expect(h.x).toBeCloseTo(51.5, 0)
++  })
++
++  it('stops the turn where the limit is: a rotation that would cross the wall is not applied', () => {
++    // (30, 20) with a 26 mm foot clears the 6.6 mm wall margin (17..? no: 7..33); turned 90 deg
++    // its 44 mm length spans y = -2..42, across the wall limit, so the turn stays at 0
++    const { at, selectHole, rotate, holes } = setup(makeTools(stadium(30, 20)))
++    selectHole()
++    fireEvent.mouseDown(rotate(), at(30, -10))
++    fireEvent.mouseMove(window, at(60, 20))
++    fireEvent.mouseUp(window)
++    const h = holes()[0]
++    expect(h.rotation ?? 0).toBeCloseTo(0, 0)
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 7dd51d9..0fc387b 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -1,12 +1,12 @@
+ 'use client'
+ 
+ import { useState, useRef, useCallback, useEffect } from 'react'
+-import type { PlacedTool, TextLabel } from '@/types'
++import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { snapToGrid as snapToGridUtil } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE, SNAP_GRID } from '@/lib/constants'
+-import { normaliseDegrees, snapQuarterTurn } from '@/lib/rotation'
++import { normaliseDegrees, snapQuarterTurn, snapRotationDegrees } from '@/lib/rotation'
+ import { bodyPlacementIsValid, clampBodyTranslation, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
+-import { cutoutFootprint } from '@/lib/cutouts'
++import { cutoutFootprint, isRectangularCutout, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+ 
+@@ -44,6 +44,8 @@ type DragState =
+   | { type: 'tool'; toolId: string; startX: number; startY: number; origPoints: { x: number; y: number }[]; origHoles: { id: string; x: number; y: number }[]; origInteriorRings: { x: number; y: number }[][] }
+   | { type: 'rotate'; toolId: string; centerX: number; centerY: number; startAngle: number; origRotation: number; origPoints: { x: number; y: number }[]; origHoles: { id: string; x: number; y: number }[]; origInteriorRings: { x: number; y: number }[][] }
+   | { type: 'hole'; toolId: string; holeId: string; startX: number; startY: number; origX: number; origY: number }
++  | { type: 'hole-resize'; toolId: string; holeId: string; startX: number; startY: number; origRadius: number; origWidth?: number; origHeight?: number; centerX: number; centerY: number; anchorX?: number; anchorY?: number; rotation: number }
++  | { type: 'hole-rotate'; toolId: string; holeId: string; centerX: number; centerY: number; startAngle: number; origRotation: number }
+   | { type: 'label'; labelId: string; startX: number; startY: number; origX: number; origY: number }
+   | { type: 'rotate-label'; labelId: string; centerX: number; centerY: number; startAngle: number; origRotation: number }
+   | null
+@@ -421,6 +423,73 @@ export function BinEditor({
+           }
+         })
+         onChange(updated)
++      } else if (dragging.type === 'hole-resize') {
++        const tool = currentTools.find(t => t.id === dragging.toolId)
++        const hole = tool?.finger_holes.find(fh => fh.id === dragging.holeId)
++        if (tool && hole) {
++          const orig: FingerHole = {
++            ...hole, x: dragging.centerX, y: dragging.centerY,
++            radius: dragging.origRadius, width: dragging.origWidth, height: dragging.origHeight,
++            rotation: dragging.rotation,
++          }
++          let next: FingerHole
++          if (isRectangularCutout(hole.shape) && dragging.anchorX !== undefined && dragging.anchorY !== undefined) {
++            const r = resizeRectCutout(dragging.anchorX, dragging.anchorY, pos.x, pos.y, dragging.rotation)
++            next = { ...orig, x: snapToGrid(r.x), y: snapToGrid(r.y), width: r.width, height: r.height, radius: Math.max(r.width, r.height) / 2 }
++          } else {
++            next = { ...orig, radius: resizeRoundCutout(dragging.centerX, dragging.centerY, pos.x, pos.y) }
++          }
++          // the cutout stops growing where the wall keep-out or the padding of another tool is
++          // reached: the drag is scaled back towards the size it started at
++          let fitted = next
++          if (paddingFit) {
++            const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
++            const valid = (h: FingerHole) => bodyPlacementIsValid([cutoutFootprint(h)], others, paddingFit, binWidthMm, binHeightMm)
++            if (valid(orig) && !valid(next)) {
++              const lerp = (t: number): FingerHole => ({
++                ...orig,
++                x: orig.x + (next.x - orig.x) * t,
++                y: orig.y + (next.y - orig.y) * t,
++                radius: orig.radius + (next.radius - orig.radius) * t,
++                width: orig.width !== undefined && next.width !== undefined ? orig.width + (next.width! - orig.width) * t : next.width,
++                height: orig.height !== undefined && next.height !== undefined ? orig.height + (next.height! - orig.height) * t : next.height,
++              })
++              let lo = 0
++              let hi = 1
++              for (let k = 0; k < 10; k++) {
++                const mid = (lo + hi) / 2
++                if (valid(lerp(mid))) lo = mid
++                else hi = mid
++              }
++              fitted = lerp(lo)
++            }
++          }
++          onChange(currentTools.map(t => t.id === dragging.toolId
++            ? { ...t, finger_holes: t.finger_holes.map(fh => fh.id === dragging.holeId ? fitted : fh) }
++            : t))
++        }
++      } else if (dragging.type === 'hole-rotate') {
++        const tool = currentTools.find(t => t.id === dragging.toolId)
++        const hole = tool?.finger_holes.find(fh => fh.id === dragging.holeId)
++        if (tool && hole) {
++          const currentAngle = Math.atan2(pos.y - dragging.centerY, pos.x - dragging.centerX)
++          const deltaAngle = (currentAngle - dragging.startAngle) * (180 / Math.PI)
++          const rawRot = dragging.origRotation + deltaAngle
++          // the same 7 degree quarter-turn magnet as the tool editor; Shift frees the turn
++          const newRot = e.shiftKey ? rawRot % 360 : snapRotationDegrees(rawRot)
++          const candidate: FingerHole = { ...hole, x: dragging.centerX, y: dragging.centerY, rotation: newRot }
++          let rotation = newRot
++          if (paddingFit) {
++            const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
++            // the turn stops where the footprint would cross the limit
++            if (!bodyPlacementIsValid([cutoutFootprint(candidate)], others, paddingFit, binWidthMm, binHeightMm)) {
++              rotation = hole.rotation ?? dragging.origRotation
++            }
++          }
++          onChange(currentTools.map(t => t.id === dragging.toolId
++            ? { ...t, finger_holes: t.finger_holes.map(fh => fh.id === dragging.holeId ? { ...fh, rotation } : fh) }
++            : t))
++        }
+       } else if (dragging.type === 'label') {
+         const dx = pos.x - dragging.startX
+         const dy = pos.y - dragging.startY
+@@ -614,6 +683,51 @@ export function BinEditor({
+     setDragging({ type: 'hole', toolId, holeId, startX: pos.x, startY: pos.y, origX: hole.x, origY: hole.y })
+   }
+ 
++  // a corner grip of the selected cutout pins the opposite corner in bin millimetres
++  const handleHoleResizeMouseDown = (toolId: string, holeId: string, cornerIndex?: number) => (e: React.MouseEvent) => {
++    e.stopPropagation()
++    if (activeTool === 'text') return
++    const tool = placedTools.find(t => t.id === toolId)
++    const hole = tool?.finger_holes.find(fh => fh.id === holeId)
++    if (!tool || !hole) return
++    const pos = screenToMm(e.clientX, e.clientY)
++    let anchorX: number | undefined
++    let anchorY: number | undefined
++    if (cornerIndex !== undefined && isRectangularCutout(hole.shape) && hole.width && hole.height) {
++      const rot = (hole.rotation || 0) * Math.PI / 180
++      const cosR = Math.cos(rot)
++      const sinR = Math.sin(rot)
++      const hw = hole.width / 2
++      const hh = hole.height / 2
++      // local corner offsets: 0=TL(-hw,-hh) 1=TR(hw,-hh) 2=BR(hw,hh) 3=BL(-hw,hh)
++      const opp = (cornerIndex + 2) % 4
++      const lx = (opp === 0 || opp === 3) ? -hw : hw
++      const ly = (opp < 2) ? -hh : hh
++      anchorX = hole.x + lx * cosR - ly * sinR
++      anchorY = hole.y + lx * sinR + ly * cosR
++    }
++    setSelection({ type: 'hole', toolId, holeId })
++    setDragging({
++      type: 'hole-resize', toolId, holeId, startX: pos.x, startY: pos.y,
++      origRadius: hole.radius, origWidth: hole.width, origHeight: hole.height,
++      centerX: hole.x, centerY: hole.y, anchorX, anchorY, rotation: hole.rotation || 0,
++    })
++  }
++
++  const handleHoleRotateMouseDown = (toolId: string, holeId: string) => (e: React.MouseEvent) => {
++    e.stopPropagation()
++    if (activeTool === 'text') return
++    const tool = placedTools.find(t => t.id === toolId)
++    const hole = tool?.finger_holes.find(fh => fh.id === holeId)
++    if (!tool || !hole) return
++    const pos = screenToMm(e.clientX, e.clientY)
++    setSelection({ type: 'hole', toolId, holeId })
++    setDragging({
++      type: 'hole-rotate', toolId, holeId, centerX: hole.x, centerY: hole.y,
++      startAngle: Math.atan2(pos.y - hole.y, pos.x - hole.x), origRotation: hole.rotation || 0,
++    })
++  }
++
+   const handleEditingLabelKeyDown = (e: React.KeyboardEvent) => {
+     if (e.key === 'Enter') commitEditingLabel()
+     if (e.key === 'Escape') { setEditingLabelId(null); setEditingText('') }
+@@ -672,6 +786,8 @@ export function BinEditor({
+         padding={paddingFit?.padding ?? 0}
+         stackingLip={paddingFit?.stackingLip ?? true}
+         onHoleMouseDown={handleHoleMouseDown}
++        onHoleResizeMouseDown={handleHoleResizeMouseDown}
++        onHoleRotateMouseDown={handleHoleRotateMouseDown}
+         textLabels={textLabels}
+         editingLabelId={editingLabelId}
+         editingText={editingText}
+diff --git a/frontend/src/components/BinEditorCanvas.tsx b/frontend/src/components/BinEditorCanvas.tsx
+index 8bd172b..527a61e 100644
+--- a/frontend/src/components/BinEditorCanvas.tsx
++++ b/frontend/src/components/BinEditorCanvas.tsx
+@@ -7,6 +7,7 @@ import { GRID_UNIT, DISPLAY_SCALE } from '@/lib/constants'
+ import { formatRotationDegrees } from '@/lib/rotation'
+ import { interiorInsetMm } from '@/lib/padding'
+ import { CutoutOverlay } from '@/components/CutoutOverlay'
++import { isRectangularCutout } from '@/lib/cutouts'
+ 
+ type Tool = 'select' | 'text'
+ 
+@@ -57,6 +58,8 @@ interface Props {
+   handleLabelRotateMouseDown: (labelId: string) => (e: React.MouseEvent) => void
+   handleLabelDoubleClick: (labelId: string) => (e: React.MouseEvent) => void
+   onHoleMouseDown: (toolId: string, holeId: string, e: React.MouseEvent) => void
++  onHoleResizeMouseDown: (toolId: string, holeId: string, cornerIndex?: number) => (e: React.MouseEvent) => void
++  onHoleRotateMouseDown: (toolId: string, holeId: string) => (e: React.MouseEvent) => void
+   handleBackgroundClick: (e: React.MouseEvent) => void
+   stopClick: (e: React.MouseEvent) => void
+   stopClickUnlessText: (e: React.MouseEvent) => void
+@@ -106,6 +109,8 @@ export function BinEditorCanvas({
+   handleLabelRotateMouseDown,
+   handleLabelDoubleClick,
+   onHoleMouseDown,
++  onHoleResizeMouseDown,
++  onHoleRotateMouseDown,
+   handleBackgroundClick,
+   stopClick,
+   stopClickUnlessText,
+@@ -277,6 +282,94 @@ export function BinEditorCanvas({
+             )
+           })}
+ 
++          {/* selection handles: cutout — corner resize grips and a rotate handle */}
++          {activeTool === 'select' && selection?.type === 'hole' && (() => {
++            const tool = placedTools.find(t => t.id === selection.toolId)
++            const fh = tool?.finger_holes.find(h => h.id === selection.holeId)
++            if (!tool || !fh) return null
++            const x = fh.x * DISPLAY_SCALE
++            const y = fh.y * DISPLAY_SCALE
++            const r = fh.radius * DISPLAY_SCALE
++            const shape = fh.shape || 'circle'
++            const rotation = fh.rotation || 0
++            const isRectangular = isRectangularCutout(shape)
++            const w = isRectangular && fh.width ? fh.width * DISPLAY_SCALE : r * 2
++            const h = isRectangular && fh.height ? fh.height * DISPLAY_SCALE : r * 2
++            const gripR = handleR * 0.45
++            const rotR = handleR * 0.8
++            const stem = handleOffset
++            if (isRectangular) {
++              const hw = w / 2
++              const hh = h / 2
++              const corners = [
++                { x: -hw, y: -hh },
++                { x: hw, y: -hh },
++                { x: hw, y: hh },
++                { x: -hw, y: hh },
++              ]
++              return (
++                <g transform={`translate(${x},${y})${rotation !== 0 ? ` rotate(${rotation})` : ''}`}>
++                  {corners.map((c, i) => (
++                    <circle
++                      key={i}
++                      cx={c.x} cy={c.y} r={gripR}
++                      fill="#1e293b" stroke="rgb(90, 180, 222)" strokeWidth={handleStroke}
++                      className="cursor-nwse-resize"
++                      data-testid="cutout-resize-handle"
++                      onMouseDown={onHoleResizeMouseDown(tool.id, fh.id, i)}
++                      onClick={stopClick}
++                    />
++                  ))}
++                  <line
++                    x1={0} y1={0} x2={0} y2={-hh - stem}
++                    stroke="rgba(90, 180, 222, 0.6)" strokeWidth={handleStroke}
++                    strokeDasharray={`${handleR * 0.3},${handleR * 0.25}`}
++                    className="pointer-events-none"
++                  />
++                  <circle
++                    cx={0} cy={-hh - stem - rotR} r={rotR}
++                    fill="rgb(90, 180, 222)" stroke="white" strokeWidth={handleStroke}
++                    className="cursor-rotate"
++                    data-testid="cutout-rotate-handle"
++                    onMouseDown={onHoleRotateMouseDown(tool.id, fh.id)}
++                    onClick={stopClick}
++                  />
++                </g>
++              )
++            }
++            // circle / square: one grip on the right edge, and a rotate handle for a square
++            return (
++              <g transform={`translate(${x},${y})${rotation !== 0 ? ` rotate(${rotation})` : ''}`}>
++                <circle
++                  cx={r} cy={0} r={gripR}
++                  fill="rgb(90, 180, 222)" stroke="white" strokeWidth={handleStroke}
++                  className="cursor-ew-resize"
++                  data-testid="cutout-resize-handle"
++                  onMouseDown={onHoleResizeMouseDown(tool.id, fh.id)}
++                  onClick={stopClick}
++                />
++                {shape === 'square' && (
++                  <>
++                    <line
++                      x1={0} y1={0} x2={0} y2={-r - stem}
++                      stroke="rgba(90, 180, 222, 0.6)" strokeWidth={handleStroke}
++                      strokeDasharray={`${handleR * 0.3},${handleR * 0.25}`}
++                      className="pointer-events-none"
++                    />
++                    <circle
++                      cx={0} cy={-r - stem - rotR} r={rotR}
++                      fill="rgb(90, 180, 222)" stroke="white" strokeWidth={handleStroke}
++                      className="cursor-rotate"
++                      data-testid="cutout-rotate-handle"
++                      onMouseDown={onHoleRotateMouseDown(tool.id, fh.id)}
++                      onClick={stopClick}
++                    />
++                  </>
++                )}
++              </g>
++            )
++          })()}
++
+           {/* text labels */}
+           {textLabels.map(label => {
+             const x = label.x * DISPLAY_SCALE
