@@ -14,4 +14,5 @@
 | --- | --- | --- |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 17 files / 146 tests passed (`PlacedToolsCard.test.tsx` 4 tests; `BinEditorToolbar.depth.test.tsx` +1 Default/reset case; ToolEditor 39) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks); `openspec validate --all --strict` 10 passed |
-| Live | deploy | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> 9477af1, `sudo nixos-rebuild switch --flake .#workstation` (commit f206ef7) | service active; `/health` 200, UI 200 |
+| Live card (browser, bin `bahco-4130`) | `[data-testid=placed-tools-card]` | heading `TOOLS`, row `bahco-4130 DEFAULT`, depth input value `''` placeholder `14.25` (the bin's cutout depth capped by the 4u max); toolbar chip title `Inheriting the bin's cutout depth (14.25 mm)` |
