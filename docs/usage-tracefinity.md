@@ -76,7 +76,11 @@ cutout moves by dragging, resizes from its handles and — for the pill and the 
 to select it (the toolbar shows its depth field and a **Remove cutout** button), drag it to
 move just that cutout — the tool outline and the other cutouts stay put, and the move snaps
 to the grid when Snap is on. Padding applies to the tool outlines, not to a cutout's
-position. Moving the tool still carries its cutouts with it; a cutout that has been moved
+position — it stops at the same limits as a tool outline: the wall keep-out (inset +
+clearance + padding) on every side and the padding gap to every other tool, never its own
+tool's outline (a pinch notch straddles that by design). Moving the tool carries its cutouts
+with it, and the drag stops when the outline or one of its cutouts reaches a limit first; a
+cutout that has been moved
 independently keeps its new place when the tool moves.
 
 **Centred cutouts.** A cutout is placed as one cutout, its centre aligned to the tool's

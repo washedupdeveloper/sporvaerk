@@ -1,0 +1,276 @@
+diff --git a/frontend/src/components/BinEditor.holeDrag.test.tsx b/frontend/src/components/BinEditor.holeDrag.test.tsx
+index fb2189e..47e158d 100644
+--- a/frontend/src/components/BinEditor.holeDrag.test.tsx
++++ b/frontend/src/components/BinEditor.holeDrag.test.tsx
+@@ -85,3 +85,103 @@ describe('BinEditor independent cutouts', () => {
+     expect(updated[0].points).toEqual(tool.points)
+   })
+ })
++
++// the cutout stops at the same limits as a tool outline: the wall keep-out and the padding
++// gap to every other tool (never its own outline)
++describe('BinEditor cutout limits', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  // 3 x 2 grid = 126 x 84 mm. clearance 1, padding 3, lip -> wall margin 2.6 + 1 + 3 = 6.6 mm,
++  // outline gap 2 * 1 + 3 = 5 mm
++  const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++  const toolA: PlacedTool = {
++    id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
++    points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 50 }, { x: 10, y: 50 }],
++    interior_rings: [],
++    finger_holes: [
++      { id: 'h1', x: 30, y: 30, radius: 13, width: 44, height: 26, rotation: 0, shape: 'stadium' },
++    ],
++  }
++  const toolB: PlacedTool = {
++    id: 'pb', tool_id: 'tb', name: 'B', rotation: 0,
++    points: [{ x: 100, y: 10 }, { x: 120, y: 10 }, { x: 120, y: 50 }, { x: 100, y: 50 }],
++    interior_rings: [], finger_holes: [],
++  }
++
++  function setup() {
++    const onPlacedToolsChange = vi.fn()
++    const { container } = render(
++      <BinEditor {...baseProps} placedTools={[toolA, toolB]} onPlacedToolsChange={onPlacedToolsChange}
++        paddingFit={fit} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    const hole = container.querySelector('svg rect[fill="rgb(51, 65, 85)"]')!
++    const outline = container.querySelector('svg path[fill="rgb(71, 85, 105)"]')!
++    return { onPlacedToolsChange, at, hole, outline }
++  }
++
++  it('stops the cutout at the wall keep-out', () => {
++    const { onPlacedToolsChange, at, hole } = setup()
++    fireEvent.mouseDown(hole, at(30, 30))
++    fireEvent.mouseMove(window, at(-60, 30))
++    fireEvent.mouseUp(window)
++    const holes = (onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[])[0].finger_holes
++    // the 44 mm foot leaves 22 mm either side of the centre: centre >= 6.6 + 22 = 28.6
++    expect(holes[0].x).toBeCloseTo(28.6, 0)
++    expect(holes[0].x).toBeGreaterThanOrEqual(6.6 + 22 - 1e-6)
++    expect(holes[0].y).toBeCloseTo(30, 0)
++  })
++
++  it('keeps the padding gap to another tool', () => {
++    const { onPlacedToolsChange, at, hole } = setup()
++    fireEvent.mouseDown(hole, at(30, 30))
++    fireEvent.mouseMove(window, at(110, 30))
++    fireEvent.mouseUp(window)
++    const holes = (onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[])[0].finger_holes
++    // tool B starts at x = 100; the 22 mm half-foot keeps 5 mm clear: centre <= 100 - 5 - 22 = 73
++    expect(holes[0].x).toBeCloseTo(73, 0)
++    expect(holes[0].x).toBeLessThanOrEqual(100 - 5 - 22 + 1e-6)
++  })
++
++  it('lets the cutout straddle its own tool and move inside it', () => {
++    const { onPlacedToolsChange, at, hole } = setup()
++    fireEvent.mouseDown(hole, at(30, 30))
++    fireEvent.mouseMove(window, at(30, 40))
++    fireEvent.mouseUp(window)
++    const holes = (onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[])[0].finger_holes
++    // 30,40 would put the cutout across the tool's own bottom edge if the own outline counted;
++    // its own tool is never a limit, so the cutout lands where it was dragged
++    expect(holes[0].x).toBeCloseTo(30, 0)
++    expect(holes[0].y).toBeCloseTo(40, 0)
++  })
++
++  it('stops a tool drag when its straddling cutout reaches the wall first', () => {
++    const { onPlacedToolsChange, at, outline } = setup()
++    // grab the tool outline away from the cutout and drag left by 200 mm
++    fireEvent.mouseDown(outline, at(15, 45))
++    fireEvent.mouseMove(window, at(15 - 200, 45))
++    fireEvent.mouseUp(window)
++    const tools = onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[]
++    const a = tools.find(t => t.id === 'pa')!
++    // the outline alone could go to x = 6.6; the cutout's foot starts 2 mm left of it at 8 mm,
++    // so the cutout holds the drag at margin 6.6: outline x = 8.6, cutout x = 28.6
++    expect(Math.min(...a.points.map(p => p.x))).toBeCloseTo(8.6, 0)
++    expect(a.finger_holes[0].x).toBeCloseTo(28.6, 0)
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 6ae94ab..7dd51d9 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -5,7 +5,8 @@ import type { PlacedTool, TextLabel } from '@/types'
+ import { snapToGrid as snapToGridUtil } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE, SNAP_GRID } from '@/lib/constants'
+ import { normaliseDegrees, snapQuarterTurn } from '@/lib/rotation'
+-import { clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
++import { bodyPlacementIsValid, clampBodyTranslation, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
++import { cutoutFootprint } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+ 
+@@ -312,9 +313,17 @@ export function BinEditor({
+         // so the tool can be moved out; the page banner flags it until Nest tools is pressed.
+         if (paddingFit) {
+           const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
+-          if (placementIsValid(dragging.origPoints, others, paddingFit, binWidthMm, binHeightMm)) {
+-            const clamped = clampTranslation(
+-              dragging.origPoints, others, paddingFit, binWidthMm, binHeightMm,
++          // the tool's body is its outline plus its cutouts: a notch that straddles the
++          // outline stops the drag at the wall or the padding just like the outline does
++          const body = currentTools.find(t => t.id === dragging.toolId)
++          const holePolys = (body?.finger_holes ?? []).map(fh => {
++            const orig = dragging.origHoles.find(h => h.id === fh.id)
++            return cutoutFootprint(orig ? { ...fh, x: orig.x, y: orig.y } : fh)
++          })
++          const polys = [dragging.origPoints, ...holePolys]
++          if (bodyPlacementIsValid(polys, others, paddingFit, binWidthMm, binHeightMm)) {
++            const clamped = clampBodyTranslation(
++              polys, others, paddingFit, binWidthMm, binHeightMm,
+               { dx: 0, dy: 0 }, { dx, dy },
+             )
+             dx = clamped.dx
+@@ -381,12 +390,27 @@ export function BinEditor({
+         })
+         onChange(updated)
+       } else if (dragging.type === 'hole') {
+-        // move this cutout only — no padding clamp (a cutout may straddle the pocket edge and
+-        // the padding is about the tool outlines), no movement of the tool
++        // move this cutout only. It stops at the same limits as a tool outline — the wall
++        // keep-out (inset + clearance + padding) and the padding gap to every other tool —
++        // but never against its own tool's outline, which a pinch notch straddles by design
+         const dx = pos.x - dragging.startX
+         const dy = pos.y - dragging.startY
+-        const newX = snapToGrid(dragging.origX + dx)
+-        const newY = snapToGrid(dragging.origY + dy)
++        let newX = snapToGrid(dragging.origX + dx)
++        let newY = snapToGrid(dragging.origY + dy)
++        const owner = currentTools.find(t => t.id === dragging.toolId)
++        const hole = owner?.finger_holes.find(fh => fh.id === dragging.holeId)
++        if (paddingFit && hole) {
++          const footprint = cutoutFootprint({ ...hole, x: dragging.origX, y: dragging.origY })
++          const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
++          if (bodyPlacementIsValid([footprint], others, paddingFit, binWidthMm, binHeightMm)) {
++            const clamped = clampBodyTranslation(
++              [footprint], others, paddingFit, binWidthMm, binHeightMm,
++              { dx: 0, dy: 0 }, { dx: newX - dragging.origX, dy: newY - dragging.origY },
++            )
++            newX = dragging.origX + clamped.dx
++            newY = dragging.origY + clamped.dy
++          }
++        }
+         const updated = currentTools.map(tool => {
+           if (tool.id !== dragging.toolId) return tool
+           return {
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index ae66941..83f6b66 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -1,4 +1,4 @@
+-import type { CutoutShape } from '@/types'
++import type { CutoutShape, FingerHole } from '@/types'
+ import { normaliseDegrees, snapQuarterTurn } from '@/lib/rotation'
+ 
+ // floor for cutout dimensions in mm; keeps geometry non-degenerate and
+@@ -148,3 +148,32 @@ export function resizeRoundCutout(
+   const dy = mouseY - centerY
+   return Math.max(MIN_CUTOUT_SIZE_MM / 2, Math.sqrt(dx * dx + dy * dy))
+ }
++
++/**
++ * Plan-view outline of a cutout in bin millimetres, rotated about its centre: a circle is
++ * sampled, every rectangular family uses its bounding rectangle (a stadium's or a rounded
++ * square's corner is a little inside that rectangle, so the check is conservative there).
++ */
++export function cutoutFootprint(fh: FingerHole): { x: number; y: number }[] {
++  const shape = fh.shape || 'circle'
++  const r = fh.radius ?? 0
++  const w = fh.width && fh.width > 0 ? fh.width : r * 2
++  const h = fh.height && fh.height > 0 ? fh.height : r * 2
++  const rot = ((fh.rotation ?? 0) * Math.PI) / 180
++  const cos = Math.cos(rot)
++  const sin = Math.sin(rot)
++  const at = (lx: number, ly: number) => ({
++    x: fh.x + lx * cos - ly * sin,
++    y: fh.y + lx * sin + ly * cos,
++  })
++  if (shape === 'circle' || shape === 'cylinder') {
++    const seg = 24
++    return Array.from({ length: seg }, (_, i) => {
++      const a = (i / seg) * Math.PI * 2
++      return at(r * Math.cos(a), r * Math.sin(a))
++    })
++  }
++  const hw = w / 2
++  const hh = h / 2
++  return [at(-hw, -hh), at(hw, -hh), at(hw, hh), at(-hw, hh)]
++}
+diff --git a/frontend/src/lib/padding.ts b/frontend/src/lib/padding.ts
+index 61ace1d..15207ea 100644
+--- a/frontend/src/lib/padding.ts
++++ b/frontend/src/lib/padding.ts
+@@ -233,6 +233,53 @@ export function placementIsValid(
+   return true
+ }
+ 
++/**
++ * True when a body of several polygons — a tool outline and its cutouts — can sit at the
++ * same translation among `others` inside the bin. Each polygon is checked on its own against
++ * the wall and the other tools, so a cutout that straddles its own outline is never compared
++ * with that outline.
++ */
++export function bodyPlacementIsValid(
++  polys: PadPoint[][],
++  others: PadPoint[][],
++  fit: PaddingConfig,
++  binWidthMm: number,
++  binHeightMm: number,
++  dx = 0,
++  dy = 0,
++): boolean {
++  return polys.every(p => placementIsValid(
++    p.map(q => ({ x: q.x + dx, y: q.y + dy })), others, fit, binWidthMm, binHeightMm,
++  ))
++}
++
++/**
++ * Furthest offset between `from` and `to` that keeps every polygon of the body valid: the drag
++ * stops at the wall keep-out or the padding limit of whichever polygon reaches it first.
++ */
++export function clampBodyTranslation(
++  polys: PadPoint[][],
++  others: PadPoint[][],
++  fit: PaddingConfig,
++  binWidthMm: number,
++  binHeightMm: number,
++  from: { dx: number; dy: number },
++  to: { dx: number; dy: number },
++  iterations = 10,
++): { dx: number; dy: number } {
++  if (bodyPlacementIsValid(polys, others, fit, binWidthMm, binHeightMm, to.dx, to.dy)) return to
++  let lo = 0
++  let hi = 1
++  for (let k = 0; k < iterations; k++) {
++    const mid = (lo + hi) / 2
++    const dx = from.dx + (to.dx - from.dx) * mid
++    const dy = from.dy + (to.dy - from.dy) * mid
++    if (bodyPlacementIsValid(polys, others, fit, binWidthMm, binHeightMm, dx, dy)) lo = mid
++    else hi = mid
++  }
++  return { dx: from.dx + (to.dx - from.dx) * lo, dy: from.dy + (to.dy - from.dy) * lo }
++}
++
+ /**
+  * Furthest offset between `from` and `to` that keeps the moving outline valid: the drag
+  * stops at the padding limit instead of jumping past it. `from` must be valid.

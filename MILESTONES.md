@@ -577,3 +577,12 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   (drag one cutout alone; remove only the selected cutout).
 - Not in this stage: resize/rotate handles for a cutout in the bin view (size stays in the
   tool editor), and the bin-level shared channel (M30).
+
+## M30 — Finger slots respect the wall keep-out and the padding (done)
+
+- `bodyPlacementIsValid` / `clampBodyTranslation` in `lib/padding.ts` (a body of polygons
+  checked one at a time) and `cutoutFootprint` in `lib/cutouts.ts` (rotated plan-view polygon).
+- Bin editor: dragging a cutout stops at the wall margin and the padding gap to other tools
+  (never its own outline); dragging a tool clamps `[outline, ...cutout footprints]`.
+- New `patches/tracefinity-cutout-limits.patch`; 4 new tests in `BinEditor.holeDrag.test.tsx`
+  (wall stop 28.6, gap stop 73, own tool not a limit, tool drag stopped by its cutout).

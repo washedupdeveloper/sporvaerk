@@ -46,6 +46,7 @@ let
       ./../patches/tracefinity-pinch-notch.patch
       ./../patches/tracefinity-cutout-centering.patch
       ./../patches/tracefinity-bin-independent-cutouts.patch
+      ./../patches/tracefinity-cutout-limits.patch
     ];
   };
 
