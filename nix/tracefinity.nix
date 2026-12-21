@@ -43,6 +43,7 @@ let
       ./../patches/tracefinity-bin-undo.patch
       ./../patches/tracefinity-units.patch
       ./../patches/tracefinity-notch-symmetry.patch
+      ./../patches/tracefinity-pinch-notch.patch
     ];
   };
 

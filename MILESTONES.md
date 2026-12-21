@@ -543,3 +543,15 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   pair onto the axis; resize, rotate, inspector edits and Delete act on the pair.
 - New `patches/tracefinity-notch-symmetry.patch`; tests: centre-axis, pair, centred, Shift,
   draft pair, and the `ToolEditor notch symmetry on move` describe.
+
+## M27 — The pinch notch: 44 x 26 mm straddling the long edge (done)
+
+- `PINCH_NOTCH_LENGTH_MM = 44`, `PINCH_NOTCH_THICKNESS_MM = 26` (thumb 24 + index 18 mm at
+  the 95th percentile, plus clearance).
+- The Finger notch chip places it straddling the middle of the long edge — top edge for a
+  wide/square tool, left edge (rotation 90) for a tall tool — on the symmetry axis, so one
+  centred notch; selected and ready to drag. A notch fully inside the outline cuts nothing at
+  pocket depth, so it opens the pocket wall instead.
+- New `patches/tracefinity-pinch-notch.patch`; chip tests for the wide and tall outlines.
+- Not in this stage: the **shared channel** across several aligned tools (a bin-level cutout,
+  held for the wrenches photo).

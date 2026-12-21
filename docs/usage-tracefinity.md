@@ -80,9 +80,13 @@ on the other side. Dragging a notch drags the twin with it, and dragging it back
 centre line collapses the pair to one centred notch. Resizing, rotating, the parameter fields
 and Delete all act on the pair. Hold **Shift** on release to place a single notch.
 
-**Finger notch** in the toolbar drops a 40 x 24 mm notch in the middle of the tool outline
-and selects it, ready to drag — one click instead of arming Pill and drawing. The Cutout menu
-still offers the three drawn shapes.
+**Finger notch** in the toolbar drops a 44 x 26 mm pinch notch (thumb and index pads side
+by side: 95th percentile 24 + 18 mm, plus clearance) straddling the middle of the tool's long
+edge — the top edge for a wide or square outline, the left edge for a tall one, turned along
+it — and selects it, ready to drag. Half the notch sits inside the outline and half outside,
+where it opens the pocket wall; a notch placed fully inside the outline cuts nothing at pocket
+depth. Its centre lies on the notch-symmetry axis, so the chip always makes one centred notch.
+The Cutout menu still offers the three drawn shapes (a drawn pill is 40 x 24 mm by default).
 
 A selected cutout has a **parameter panel** (right edge): Length and Thickness for the pill,
 Width, Height and Corner radius for the rounded square, Radius for the sphere, Side for a
