@@ -142,8 +142,9 @@ capsule with rounded ends, and size it with the rectangle handles (corner resize
 The flake SHALL expose `nixosModules.tracefinity`; with `services.sporvaerk.tracefinity.enable`
 the NixOS unit `sporvaerk-tracefinity` MUST run the launcher with `--data-dir
 /var/lib/tracefinity --port <port>` (default 3000), `StateDirectory=tracefinity`,
-`After=network.target`, `DynamicUser=true`, and an `ExecStartPost` that waits for `GET /health`
-to answer 200 before the unit counts as started.
+`After=network.target`, `DynamicUser=true`, an `ExecStartPost` that waits for `GET /health`
+to answer 200 before the unit counts as started, and `AUTH_MODE` taken from `authMode`
+(default `open`: no login; `native` restores it).
 
 #### Scenario: The rendered unit carries the service contract
 
@@ -163,3 +164,10 @@ to answer 200 before the unit counts as started.
 - **WHEN** `services.sporvaerk.tracefinity.port = 3100`
 - **THEN** `ExecStart` passes `--port 3100` and the `ExecStartPost` script polls
   `http://127.0.0.1:3100/health`
+
+#### Scenario: Open auth is the default and native can be chosen
+
+- **WHEN** a NixOS configuration enables `services.sporvaerk.tracefinity` without setting
+  `authMode`
+- **THEN** the rendered unit sets `AUTH_MODE=open`
+- **AND** with `authMode = "native"` the unit sets `AUTH_MODE=native`

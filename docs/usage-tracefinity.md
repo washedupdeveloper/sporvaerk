@@ -11,11 +11,13 @@ nix run .#tracefinity -- --data-dir ~/sporvaerk-data --port 3000
 ```
 
 The launcher prints `serving http://127.0.0.1:3000` when nginx is listening. Open that URL from
-Windows (WSL2 forwards loopback): the first visit offers first-run setup to create the admin
-account. State goes to `--data-dir` (default `${XDG_DATA_HOME:-~/.local/share}/sporvaerk`):
+Windows (WSL2 forwards loopback) and the tool library is there: the launcher runs with
+`AUTH_MODE=native` unless the environment says otherwise, so set `AUTH_MODE=open` for a local
+run without a login (see "No login (open auth)" below). State goes to `--data-dir` (default
+`${XDG_DATA_HOME:-~/.local/share}/sporvaerk`):
 
 ```
-storage/   tool library, sessions, accounts, exports (JSON; no database)
+storage/   tool library, sessions, exports (JSON; no database; users.json only in native mode)
 .u2net/    model weights seeded from the pinned derivations (u2netp, isnet, birefnet-lite)
 numba/     numba cache
 home/      HOME for the processes
@@ -47,6 +49,34 @@ drag a corner to change its length and diameter, use the rotation handle, and it
 through the pocket depth like the rectangle finger holes (chamfer respected). `width` is the
 overall length, `height` the diameter of the rounded ends.
 
+## No login (open auth)
+
+Tracefinity's `AUTH_MODE=open` serves the single `default` storage namespace with no account
+and no cookie; the UI never redirects to `/login` or `/setup` unless the mode is `native`. The
+NixOS module described below defaults to `authMode = "open"`, so the workstation service has
+no account at all. Tracefinity 0.12.0 has no mailer: in native mode the "email" is only a
+normalised login key and recovery is an admin action, which is why a loopback single-user
+service drops it.
+
+```nix
+services.sporvaerk.tracefinity.enable = true;
+# authMode = "native";  # optional: bring back the email + password login
+```
+
+Switching an **existing** state directory to open needs its accounts removed first —
+Tracefinity refuses to start in open mode while `users.json` holds accounts:
+
+```sh
+sudo systemctl stop sporvaerk-tracefinity
+sudo rm /var/lib/tracefinity/storage/users.json /var/lib/tracefinity/storage/auth_tokens.json
+sudo nixos-rebuild switch --flake ~/projects/phoenix#workstation
+curl -s http://127.0.0.1:3000/api/auth/status   # {"mode":"open",...}
+```
+
+For a plain `nix run`, export `AUTH_MODE=open` in the environment before starting the launcher.
+`src/outline2tray`'s e2e and the `e2e-tracefinity` check still run the launcher standalone in
+native mode (its default) and exercise first-run setup.
+
 ## As a systemd service (phoenix)
 
 The flake exports `nixosModules.tracefinity` (M7b). Phoenix carries the repository as a pinned
@@ -54,7 +84,7 @@ input (`github:washedupdeveloper/sporvaerk?ref=main`, `nixpkgs` followed) and en
 option on `workstation`:
 
 ```nix
-services.sporvaerk.tracefinity.enable = true;  # port = 3000 by default
+services.sporvaerk.tracefinity.enable = true;  # port = 3000, authMode = "open" by default
 ```
 
 The unit `sporvaerk-tracefinity` runs as a dynamic user, keeps its state in

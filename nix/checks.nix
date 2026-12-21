@@ -94,6 +94,19 @@ in
           }).config;
         at3000 = evalWith 3000;
         at3100 = evalWith 3100;
+        nativeUnit =
+          (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+            system = pkgs.stdenv.hostPlatform.system;
+            modules = [
+              module
+              {
+                services.sporvaerk.tracefinity = {
+                  enable = true;
+                  authMode = "native";
+                };
+              }
+            ];
+          }).config.systemd.units."sporvaerk-tracefinity.service".text;
         unit = at3000.systemd.units."sporvaerk-tracefinity.service".text;
         altUnit = at3100.systemd.units."sporvaerk-tracefinity.service".text;
         waitScript = at3000.systemd.services.sporvaerk-tracefinity.serviceConfig.ExecStartPost;
@@ -116,13 +129,19 @@ in
         grep -q 'http://127.0.0.1:3000/health' ${waitScript}
         grep -q '^DynamicUser=true$' unit
         grep -q '^WantedBy=multi-user.target$' unit
+        grep -q 'AUTH_MODE=open' unit
+        cat > unit-native <<'UNIT'
+        ${nativeUnit}
+        UNIT
+        grep -q 'AUTH_MODE=native' unit-native
+
         cat > unit-alt <<'UNIT'
         ${altUnit}
         UNIT
         grep -qE '^ExecStart=.*--port 3100$' unit-alt
         grep -q 'http://127.0.0.1:3100/health' ${altScript}
         ${if offHasUnit then "echo 'the unit exists without enable' >&2; exit 1" else ""}
-        echo "PASS StateDirectory, After, ExecStart, ExecStartPost /health, DynamicUser, WantedBy; port option; disabled by default" > $out
+        echo "PASS StateDirectory, After, ExecStart, ExecStartPost /health, DynamicUser, WantedBy; authMode open default and native override; port option; disabled by default" > $out
       '';
   };
 }

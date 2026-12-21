@@ -164,7 +164,8 @@ export HOME="$DATA_DIR/home"
 export TMPDIR="$DATA_DIR/home/tmp"
 export TRACEFINITY_ONNX_PROVIDER=cpu
 export TRACERS
-export AUTH_MODE=native
+# The NixOS module overrides AUTH_MODE (open = no login, single loopback user; native = login).
+export AUTH_MODE="${AUTH_MODE:-native}"
 export STL_GENERATION_CONCURRENCY=1
 export NEXT_TELEMETRY_DISABLED=1
 export PYTHONDONTWRITEBYTECODE=1

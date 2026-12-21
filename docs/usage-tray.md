@@ -93,6 +93,25 @@ volume removed by the cut equals `Σ pocket area × depth` within 0.05 mm³; the
 matches the unmirrored polygon; the STEP starts with `ISO-10303-21`; the `.sc` re-evaluates to
 the same solid.
 
+## Rebuild the tray as shadow foam
+
+The same tray converts to a foam block that replaces the bin: `tray2foam --tray DIR --out DIR
+--foam 30` writes `sheet.dxf` (layers `panel`, `pocket`, `label`), a printable `sheet.svg` with
+the check strip and `manifest.json` (`cut.tool_depth_mm`, `cut.base_mm`). See
+`docs/usage-tray2foam.md`.
+
+Measured on the Bahco 4130 photo (2026-12-20), end to end: `16a1002010057c3f.png` traced by
+the packaged Tracefinity service (isnet 1.81 s, 256 points; birefnet-lite 14.06 s, 241 points;
+traced length 282.0 mm under the synthetic A4 quad → rescaled to the spec's 120 mm), overlap
+with the photo's own alpha silhouette IoU 0.811 (area 2382 vs 2374 mm²); `outline2tray
+--tool-depth 21 --min-floor 3 --clearance 0.4 --web 5 --margin 2.6` → 3 × 4 cells, 4 height
+units, 125.5 × 167.5 × 28 mm (+4.1 lip), pocket 120.8 × 81.77 mm rotated 90°, area
+2575.05 mm²; STL watertight, 154 158 triangles, bbox 125.5 × 167.5 × 32.1 mm; `bin.sc` volume
+520 638.44 mm³ = bin-only 574 714.43 − 2575.05 × 21; `tray2foam --foam 30` → foam panel
+125.5 × 167.5, pocket bbox [7.6, 7.6, 89.37, 128.40], lower-case note on the 9 mm base.
+The trace came from a catalogue photo without a calibration sheet: the scale is the spec sheet
+length, not a measured one — a photo on A4 paper (workflow §1) is the accurate path.
+
 ## Not yet
 
 - A parametric `.sc` (the bin is the plugin's features; edit it in SolidCraft or regenerate).

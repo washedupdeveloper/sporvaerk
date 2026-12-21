@@ -292,6 +292,47 @@ the install dry-run supplies `approval` and `archive`. Plugin zip hash
 
 **Size:** M (the plugin does the bin). **Depends:** M1 (outlines), M5 (SolidCraft CLI).
 
+## M9 — Tray → shadow foam (`tray2foam`), and the Bahco 4130 end-to-end run
+
+**Goal:** the same tray rebuilt as foam: `tray2foam` reads an `outline2tray` output directory
+and writes the `outline2foam` cut sheet — panel = the bin's outer footprint (the foam block
+replaces the printed bin), pockets = the bin's pockets at the tray's positions, cut to the
+bin's pocket depth.
+
+**Deliverables:** `packages.tray2foam` / `apps.tray2foam`, `checks.unit-tray2foam`
+(13 scenarios); `docs/usage-tray2foam.md`; the real run recorded in `docs/usage-tray.md`.
+
+**Status (done 2026-12-20):** `src/tray2foam/` reverses `pocket_svg`'s y-negated
+pocket-centre coordinates with the lip margin and reuses `outline2foam.sheet` (DXF, SVG check
+strip, manifest); refuses `--foam` not thicker than the pocket (exit 1), notes base < 10 mm,
+refuses a `bbox_mm` that disagrees with its own pocket SVG (exit 2). Real run on the Bahco
+4130 photo: Tracefinity (isnet 1.81 s / birefnet-lite 14.06 s, IoU 0.811 vs the photo's alpha
+silhouette after scaling to the 120 mm spec length) → `outline2tray` 3 × 4 cells, 4 units,
+125.5 × 167.5 × 28 mm, pocket 21 mm deep (area 2575.05 mm²), STL watertight, bbox
+125.5 × 167.5 × 32.1, `bin.sc` 520 638.44 mm³ (+ pocket = 574 714.43) → `tray2foam --foam 30`
+→ panel 125.5 × 167.5, pocket bbox [7.6, 7.6, 89.37, 128.40], base 9 mm noted.
+
+**Size:** S. **Depends:** M8 (the tray), M2 (the sheet format).
+
+## M10 — No login on the local service (open auth mode)
+
+**Goal:** Tracefinity on this workstation is a single-user loopback tool; drop the email and
+password.
+
+**Deliverables:** `services.sporvaerk.tracefinity.authMode` (`open` default, `native`
+available) in `nix/tracefinity-module.nix`; the launcher no longer pins `AUTH_MODE=native`
+(it defaults to native when the env is unset; the module sets the env); `checks.unit-nixos-module`
+asserts both values; docs.
+
+**Status (done 2026-12-20):** Tracefinity 0.12.0 has no mailer at all — the email is a
+normalised login key, accounts exist for storage namespaces/admin/TOTP, and open mode serves
+`default` directly with no redirect (the frontend only gates on `mode === "native"`). The
+placeholder account from the M9 trace run was removed from the state dir; the unit runs with
+`AUTH_MODE=open`, `/api/auth/status` reports open and `GET /api/tools` answers without a
+cookie. `native` remains one option away for anyone who wants the login back.
+
+**Size:** XS. **Depends:** M7b (the service).
+
 ## Dependency graph
 
 ```

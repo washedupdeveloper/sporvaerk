@@ -52,6 +52,7 @@ graph LR
 | Drawer layout planner (ours) | WSL | Drawer dimensions + chosen tools → gridfinity grid placement + foam panel assignment; JSON record | `nix run .#layout -- …` | M4 |
 | SolidCraft CLI (upstream flake, `v0.68.0`) | WSL | Headless parametric CAD; MCP server over stdio or loopback HTTP; STEP/STL/3MF/DXF export | `solidcraft-cli mcp`, `run`, `export` | M5 |
 | `outline2tray` (ours) | WSL | Tracefinity outline SVGs → SolidCraft Gridfinity bin (pinned Gridfinity plugin 1.7.6, solid, stacking lip) with the outlines buffered and cut into the top face | `nix run .#outline2tray -- --out DIR --tool-depth MM OUTLINE.svg…` | M8 |
+| `tray2foam` (ours) | WSL | Rebuild an `outline2tray` bin as a 1:1 shadow-foam cut sheet: panel = the bin's outer footprint, pockets at the tray's positions, depth/base recorded | `nix run .#tray2foam -- --tray DIR --out DIR [--foam 30]` | M9 |
 | RealityScan 2.2 (Epic, free < $1M revenue) | Windows | Photo set → triangle mesh, scaled by a typed distance | `RealityScan.exe -headless` / `.rscmd`; files | M7 |
 | Local LLM (llama.cpp / ollama) | TBD in M6 | Tool naming for Tracefinity (`TOOL_LABEL_PROVIDER=ollama`); assistant for SolidCraft | OpenAI-compatible HTTP on loopback | M6 |
 
@@ -67,13 +68,14 @@ graph LR
 | Mesh from scan | RealityScan | SolidCraft, `outline2bin` | OBJ/GLB/STL; not watertight by default; scaled by typed distance or scale bar |
 | Design | SolidCraft | slicer, STEP consumers | `.sc` plus STL/3MF/STEP exports |
 | Tray | `outline2tray` (M8) | slicer, SolidCraft | `bin.stl`, `bin.step`, `bin.sc`, `script.json`, `manifest.json` (bin cells/units, plugin id+approval, pockets) |
+| Foam sheet from a tray | `tray2foam` (M9) | scalpel / router / laser | `sheet.dxf`, `sheet.svg`, `manifest.json` (panel = bin outer footprint, pockets at tray positions, `cut.tool_depth_mm`/`cut.base_mm`) |
 
 ## Flake outputs (target, M1 onward)
 
 | Output | Names |
 | --- | --- |
-| `packages.<sys>` | `tracefinity`, `tracefinity-frontend`, `tracefinity-models` (FODs), `solidcraft`, `solidcraft-cli`, `outline2foam`, `outline2tray`, `gridfinity-plugin` |
-| `apps.<sys>` | `tracefinity` (launcher with `--help`), `outline2foam`, `outline2tray`, `solidcraft-cli`, `openspec`, `slicer` |
+| `packages.<sys>` | `tracefinity`, `tracefinity-frontend`, `tracefinity-models` (FODs), `solidcraft`, `solidcraft-cli`, `outline2foam`, `outline2tray`, `tray2foam`, `gridfinity-plugin` |
+| `apps.<sys>` | `tracefinity` (launcher with `--help`), `outline2foam`, `outline2tray`, `tray2foam`, `solidcraft-cli`, `openspec`, `slicer` |
 | `checks.<sys>` | `tracefinity-package`, `tracefinity-surface`, `e2e-tracefinity`, `unit-outline2foam`, `openspec`, `shape`, `hooks` |
 | `formatter.<sys>` | treefmt (nixfmt) |
 | `devShells.<sys>` | python, openscad-unstable, git-hooks, statix, deadnix, openspec |

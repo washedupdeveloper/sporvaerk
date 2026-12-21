@@ -72,6 +72,7 @@
           ./nix/llm.nix
           ./nix/meshcheck.nix
           ./nix/outline2tray.nix
+          ./nix/tray2foam.nix
           ./nix/checks.nix
         ];
       };
