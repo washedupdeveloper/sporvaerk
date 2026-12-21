@@ -14,4 +14,5 @@
 | --- | --- | --- |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 21 files / 166 tests passed (new: `ToolEditor notch symmetry on move` 4 tests; off-centre pair, centred near-axis, Shift single, draft pair; `symmetry.test.ts` centre-axis case) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks incl. the e2e TypeScript pass); `openspec validate --all --strict` 10 passed |
-| Live | deploy | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> 7fca595, `sudo nixos-rebuild switch --flake .#workstation` (commit b497319) | service active; `/health` 200 |
+| Live editor (browser, tool `bahco-4130`) | page render | editor svg present, toolbar `Select / Add point / Remove / Cutout / Finger notch / Mirror / …`; the tool's 1 saved notch untouched by the verification |
