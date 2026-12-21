@@ -486,3 +486,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   cases) and `ToolEditor.test.tsx` (rotate-handle snap, shift-free).
 - `docs/research/tooltrace-ux-notes.md` records the tooltrace designer observations and a
   ranked idea list for the editor.
+
+## M21 — Clearance presets and a finger-notch quick-add (done)
+
+- Bin sidebar: Clearance chips Snug 0.5 / Standard 1.0 / Loose 2.0 / Roomy 3.0 mm under the
+  slider, active one highlighted, mm + hint in the title; the slider stays.
+- Tool editor: a **Finger notch** toolbar chip drops a default 40 x 24 mm notch at the centre
+  of the tool outline, selected so it can be dragged at once; the Cutout menu's Pill entry now
+  reads 40x24mm.
+- New `patches/tracefinity-editor-chips.patch`; new `BinConfigurator.clearance.test.tsx`
+  (2 tests) + a ToolEditor notch test.

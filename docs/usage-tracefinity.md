@@ -72,6 +72,10 @@ cutout moves by dragging, resizes from its handles and — for the pill and the 
 — rotates from the handle above it. The handles are a small fixed size (6 px corner grips, a
 10 px rotation button) whatever the zoom or window size.
 
+**Finger notch** in the toolbar drops a 40 x 24 mm notch in the middle of the tool outline
+and selects it, ready to drag — one click instead of arming Pill and drawing. The Cutout menu
+still offers the three drawn shapes.
+
 A selected cutout has a **parameter panel** (right edge): Length and Thickness for the pill,
 Width, Height and Corner radius for the rounded square, Radius for the sphere, Side for a
 square, and Rotation for the rectangular shapes. Type a value and press Enter; it is
@@ -156,6 +160,11 @@ with `isnet`, saves the tool, generates a bin, asserts the STL is watertight, re
 `inspyrenet`, and asserts that SIGTERM to the launcher leaves no process behind.
 
 ## Refining a bin layout
+
+The Clearance field in the bin sidebar has named presets under it: **Snug** (0.5 mm, a tuned
+printer), **Standard** (1.0 mm, the default), **Loose** (2.0 mm, easy drop-in) and **Roomy**
+(3.0 mm, foam or a rough printer). A click writes the value; the slider stays for anything in
+between and the active preset is highlighted.
 
 Two helpers sit in the bin editor (upstream has neither; they come from
 `patches/tracefinity-bin-layout.patch`):

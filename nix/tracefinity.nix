@@ -37,6 +37,7 @@ let
       ./../patches/tracefinity-cutouts.patch
       ./../patches/tracefinity-cutout-params.patch
       ./../patches/tracefinity-cutout-snap.patch
+      ./../patches/tracefinity-editor-chips.patch
     ];
   };
 
@@ -361,6 +362,7 @@ in
           src/lib/binPadding.test.ts \
         src/lib/padding.test.ts \
           src/components/BinConfigurator.padding.test.tsx \
+          src/components/BinConfigurator.clearance.test.tsx \
           src/components/BinConfigurator.optimise.test.tsx \
           src/components/AuthGate.test.tsx \
           src/components/BinEditorToolbar.rotation.test.tsx \

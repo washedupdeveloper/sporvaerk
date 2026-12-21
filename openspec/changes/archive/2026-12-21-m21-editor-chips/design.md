@@ -1,0 +1,7 @@
+# Design — m21-editor-chips
+
+| # | Decision | Options rejected | Falsifier |
+| --- | --- | --- | --- |
+| D1 | Clearance presets are four named chips — **Snug 0.5, Standard 1.0, Loose 2.0, Roomy 3.0 mm** — under the Clearance slider, `aria-pressed` on the exact match (0.05 mm tolerance), mm + plain-language hint in the title. | Only the slider (no meaning attached to a number); 5 chips incl. None 0 (0 mm is a machine-tolerance setting, not a fit); replacing the slider (stays editable for in-between values). | `BinConfigurator.clearance.test.tsx` (click writes 2 / 0.5; `aria-pressed` tracking 1.0 → Standard, 3.0 → Roomy, 1.3 → none). |
+| D2 | The finger-notch chip adds a **40 x 24 mm stadium at the outline's bounding-box centre, rotation 0**, selects it (`selection = { type: 'hole', holeId }`), switches to Select mode; one history step; the Cutout menu's Pill entry now reads `40x24mm`. | Arming Pill mode like the menu (still needs a drag — the thing tooltrace skips); placing the notch at the pointer (a chip has no pointer); offset to the top edge (the centre is where a lift notch under a tool goes and the user drags from there). | `ToolEditor.test.tsx` `drops a 40 x 24 mm notch in the middle of the tool and selects it` (x/y 10, 10; width 40; panel Length 40). |
+| D3 | The chip is a plain toolbar button (not inside the Cutout dropdown), visible without opening a menu. | Inside the dropdown (hidden behind a click). | Live toolbar shows Finger notch beside Cutout; frontend tests. |

@@ -1,0 +1,208 @@
+diff --git a/frontend/src/components/BinConfigurator.clearance.test.tsx b/frontend/src/components/BinConfigurator.clearance.test.tsx
+new file mode 100644
+index 0000000..acd9654
+--- /dev/null
++++ b/frontend/src/components/BinConfigurator.clearance.test.tsx
+@@ -0,0 +1,35 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
++import { BinConfigurator } from './BinConfigurator'
++import { FACTORY_BIN_CONFIG } from '@/lib/binDefaults'
++
++beforeEach(() => localStorage.setItem('theme', 'dark'))
++afterEach(cleanup)
++
++describe('bin clearance presets', () => {
++  it('offers named chips and reports the preset value', () => {
++    const onChange = vi.fn()
++    render(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={onChange} />)
++    const group = screen.getByRole('group', { name: /Clearance presets/i })
++    expect(within(group).getAllByRole('button').map(b => b.textContent)).toEqual(['Snug', 'Standard', 'Loose', 'Roomy'])
++    fireEvent.click(within(group).getByRole('button', { name: 'Loose' }))
++    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ cutout_clearance: 2 }))
++    fireEvent.click(within(group).getByRole('button', { name: 'Snug' }))
++    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ cutout_clearance: 0.5 }))
++  })
++
++  it('marks the preset that matches the clearance', () => {
++    const { rerender } = render(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={() => {}} />)
++    const pressed = () =>
++      within(screen.getByRole('group', { name: /Clearance presets/i }))
++        .getAllByRole('button')
++        .filter(b => b.getAttribute('aria-pressed') === 'true')
++        .map(b => b.textContent)
++    expect(pressed()).toEqual(['Standard'])
++    rerender(<BinConfigurator config={{ ...FACTORY_BIN_CONFIG, cutout_clearance: 3 }} onChange={() => {}} />)
++    expect(pressed()).toEqual(['Roomy'])
++    rerender(<BinConfigurator config={{ ...FACTORY_BIN_CONFIG, cutout_clearance: 1.3 }} onChange={() => {}} />)
++    expect(pressed()).toEqual([])
++  })
++})
+diff --git a/frontend/src/components/BinConfigurator.tsx b/frontend/src/components/BinConfigurator.tsx
+index 30cf523..f5feb67 100644
+--- a/frontend/src/components/BinConfigurator.tsx
++++ b/frontend/src/components/BinConfigurator.tsx
+@@ -13,6 +13,14 @@ import { useTheme } from '@/hooks/useTheme'
+ 
+ const GF_HEIGHT_UNIT = 7.0
+ const GF_BASE_HEIGHT = 4.75
++
++// named clearance presets (tooltrace-style offset chips); the mm value stays editable above
++const CLEARANCE_PRESETS = [
++  { label: 'Snug', mm: 0.5, help: 'tight fit, for a tuned printer' },
++  { label: 'Standard', mm: 1.0, help: 'the default fit' },
++  { label: 'Loose', mm: 2.0, help: 'easy drop-in, hides print slop' },
++  { label: 'Roomy', mm: 3.0, help: 'for foam or a rough printer' },
++]
+ // Match generate_bin: the lip and raised rim sit above the pocket surface.
+ export function calcMaxCutoutDepth(heightUnits: number): number {
+   return heightUnits * GF_HEIGHT_UNIT - GF_BASE_HEIGHT - 2
+@@ -259,6 +267,27 @@ export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange,
+         unit="mm"
+         onChange={(v) => update({ cutout_clearance: v })}
+       />
++      <div className="-mt-2 mb-2 flex flex-wrap gap-1" role="group" aria-label="Clearance presets">
++        {CLEARANCE_PRESETS.map((p) => {
++          const active = Math.abs(config.cutout_clearance - p.mm) < 0.05
++          return (
++            <button
++              key={p.label}
++              type="button"
++              aria-pressed={active}
++              onClick={() => update({ cutout_clearance: p.mm })}
++              title={`${p.label}: ${p.mm} mm, ${p.help}`}
++              className={`px-2 py-1 rounded-[7px] text-[11px] border transition-colors ${
++                active
++                  ? 'bg-accent-muted text-accent border-accent'
++                  : 'bg-elevated text-text-muted border-border-subtle hover:text-text-secondary'
++              }`}
++            >
++              {p.label}
++            </button>
++          )
++        })}
++      </div>
+ 
+       <SliderRow
+         label="Padding"
+diff --git a/frontend/src/components/ToolEditor.test.tsx b/frontend/src/components/ToolEditor.test.tsx
+index eaa55c3..a74e0b0 100644
+--- a/frontend/src/components/ToolEditor.test.tsx
++++ b/frontend/src/components/ToolEditor.test.tsx
+@@ -519,6 +519,28 @@ describe('ToolEditor cutout drawing', () => {
+     expect(hole.y).toBeCloseTo(10, 2)
+   })
+ 
++  it('drops a 40 x 24 mm notch in the middle of the tool and selects it', () => {
++    const onFingerHolesChange = vi.fn()
++    function Stateful() {
++      const [holes, setHoles] = useState<FingerHole[]>([])
++      return (
++        <ToolEditor points={outline} fingerHoles={holes} smoothed={false} smoothLevel={0.5}
++          onPointsChange={() => {}}
++          onFingerHolesChange={(h) => { onFingerHolesChange(h); setHoles(h) }}
++          onSmoothedChange={() => {}} onSmoothLevelChange={() => {}} />
++      )
++    }
++    render(<Stateful />)
++    fireEvent.click(screen.getByRole('button', { name: /Finger notch/i }))
++    const holes = onFingerHolesChange.mock.calls.at(-1)![0] as FingerHole[]
++    expect(holes).toHaveLength(1)
++    expect(holes[0]).toMatchObject({ shape: 'stadium', width: 40, height: 24, rotation: 0 })
++    expect(holes[0].x).toBeCloseTo(10, 2)
++    expect(holes[0].y).toBeCloseTo(10, 2)
++    // selected, so the parameter panel is showing it
++    expect(Number((screen.getByTitle(/Cutout length/) as HTMLInputElement).value)).toBe(40)
++  })
++
+   it('shows no draft cutout on the press, only from the drag', () => {
+     const e = setup()
+     e.pick(/Pill/)
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index e45f4ba..5edf27c 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -883,6 +883,29 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+     ? displayHoles.find(fh => fh.id === selection.holeId)
+     : null
+ 
++  // one click: a default finger notch in the middle of the tool outline, selected so it can be
++  // dragged into place straight away
++  const addFingerNotch = () => {
++    if (points.length < 3) return
++    const xs = points.map(p => p.x)
++    const ys = points.map(p => p.y)
++    const hole: FingerHole = {
++      id: `fh-${Date.now()}-notch`,
++      x: (Math.min(...xs) + Math.max(...xs)) / 2,
++      y: (Math.min(...ys) + Math.max(...ys)) / 2,
++      radius: FINGER_SLOT_THICKNESS_MM / 2,
++      width: FINGER_SLOT_LENGTH_MM,
++      height: FINGER_SLOT_THICKNESS_MM,
++      rotation: 0,
++      shape: 'stadium',
++    }
++    const updated = withCutout(hole)
++    pushHistory({ points, fingerHoles: updated, interiorRings: currentRings })
++    setEditMode('select')
++    onFingerHolesChange(updated)
++    setSelection({ type: 'hole', holeId: hole.id })
++  }
++
+   // a parameter edit from the inspector: the selected cutout (and its mirror partner
+   // when symmetric editing is on) is replaced, one history step
+   const editHole = (patch: Partial<FingerHole>) => {
+@@ -1003,6 +1026,7 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+           selection={selection}
+           selectedHole={selectedHole}
+           handleDeleteHole={handleDeleteHole}
++          onAddFingerNotch={addFingerNotch}
+           displayPointsCount={displayPoints.length}
+           rotateAll={rotateAll}
+           flipAll={flipAll}
+diff --git a/frontend/src/components/ToolEditorToolbar.tsx b/frontend/src/components/ToolEditorToolbar.tsx
+index 95aaae0..ed21be3 100644
+--- a/frontend/src/components/ToolEditorToolbar.tsx
++++ b/frontend/src/components/ToolEditorToolbar.tsx
+@@ -121,6 +121,7 @@ interface Props {
+   selection: Selection
+   selectedHole: FingerHole | null | undefined
+   handleDeleteHole: () => void
++  onAddFingerNotch: () => void
+   displayPointsCount: number
+   rotateAll: (angleDeg: number) => void
+   flipAll: (axis: 'horizontal' | 'vertical') => void
+@@ -142,6 +143,7 @@ export function ToolEditorToolbar({
+   isCutoutMode, cutoutModeIcon, cutoutModeLabel,
+   selection, selectedHole, handleDeleteHole,
+   displayPointsCount, rotateAll, flipAll, outlineSize, scaleAll, onAutoRotate, autoRotating, hasInteriorRings,
++  onAddFingerNotch,
+ }: Props) {
+   return (
+     <>
+@@ -196,7 +198,7 @@ export function ToolEditorToolbar({
+                 <div className="fixed inset-0 z-10" onClick={() => setCutoutOpen(false)} />
+                 <div className="absolute top-full left-0 mt-1 bg-elevated border border-border rounded-lg shadow-lg z-20 py-1 min-w-[210px]">
+                   {([
+-                    { mode: 'pill' as EditMode, icon: <RectangleHorizontal className="w-4 h-4" />, label: 'Pill', size: '40x20mm' },
++                    { mode: 'pill' as EditMode, icon: <RectangleHorizontal className="w-4 h-4" />, label: 'Pill', size: '40x24mm' },
+                     { mode: 'rounded_square' as EditMode, icon: <Square className="w-4 h-4" />, label: 'Rounded square', size: '20mm' },
+                     { mode: 'sphere' as EditMode, icon: <Circle className="w-4 h-4" />, label: 'Sphere', size: '30mm' },
+                   ]).map(item => (
+@@ -216,6 +218,15 @@ export function ToolEditorToolbar({
+               </>
+             )}
+           </div>
++          <button
++            onClick={onAddFingerNotch}
++            className="px-2.5 py-1 rounded-[7px] text-[11px] font-medium flex items-center gap-1.5 transition-colors hover:bg-border/50 text-text-secondary"
++            title="Drop a 40 x 24 mm finger notch in the middle of the tool, selected so you can drag it where you want it"
++          >
++            <RectangleHorizontal className="w-4 h-4" />
++            Finger notch
++            <Plus className="w-3 h-3 opacity-60" />
++          </button>
+           {hasInteriorRings && (
+             <button
+               onClick={() => setEditMode('fill-ring')}
