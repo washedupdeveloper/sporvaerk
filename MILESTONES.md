@@ -633,3 +633,15 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   `tray2foam`, which never sees a bin or a channel).
 - `patches/tracefinity-finger-channels.patch` regenerated; +3 backend tests
   (`test_tracefinity_channels.py` now 21).
+
+## M35 — Point-to-point reference: scale a photo without paper (done)
+
+- `POST /api/sessions/{id}/reference` {p1, p2, length_mm} -> `scale_factor = length_mm / |p1 -
+  p2|` (min 5 px), corrected image = the upload (no warp), original kept; `Session.scale_mode`
+  and `scale_reference` record the choice; corners sets `scale_mode = paper` and clears it.
+- Corners step: **Scale from: Paper corners | Measure**; Measure draws two draggable handles
+  (`ReferenceScaleEditor`), takes the length in mm, shows `px = mm` and posts the pair;
+  `afterScale()` is shared with the paper path (one tracer traces at once).
+- `patches/tracefinity-reference-scale.patch` registered in `nix/tracefinity.nix`; tests:
+  7 backend (`test_tracefinity_reference.py`), 7 `reference.test.ts`, 3 trace page tests (the
+  page test now runs in the gate), and the e2e reference session.

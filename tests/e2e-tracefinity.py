@@ -209,6 +209,50 @@ def main() -> int:
     code, refused = api.json("POST", f"/api/sessions/{sid}/trace", {"provider": "google", "tracer": "inspyrenet"})
     check("unpackaged tracer inspyrenet is refused with 400", code == 400 and "not available" in json.dumps(refused), f"{code} {refused}")
 
+    # --- point-to-point reference (M35): no paper corners, a known length between two points
+    code, up2 = api.upload("/api/upload", "image", "fixture.jpg", photo, "image/jpeg")
+    sid2 = up2.get("session_id")
+    dots = up2.get("detected_corners")
+    check(
+        "reference session uploaded with its registration dots",
+        code == 200 and bool(sid2) and bool(dots) and len(dots) == 4,
+        str(up2)[:200],
+    )
+    if not (sid2 and dots and len(dots) == 4):
+        return 1
+    # the detected corners are the A4 sheet's: its top edge is the 210 mm width
+    pair_px = ((dots[1]["x"] - dots[0]["x"]) ** 2 + (dots[1]["y"] - dots[0]["y"]) ** 2) ** 0.5
+    code, ref = api.json("POST", f"/api/sessions/{sid2}/reference", {"p1": dots[0], "p2": dots[1], "length_mm": 210.0})
+    ref_scale = ref.get("scale_factor") or 0
+    check(
+        "reference sets the scale from the pair (210 mm across the A4 sheet edge)",
+        code == 200 and abs(ref_scale - 210.0 / pair_px) <= 1e-6
+        and abs((ref.get("px_distance") or 0) - pair_px) <= 1e-3 and ref.get("corrected_image_url"),
+        f"{code} {str(ref)[:200]}",
+    )
+    code, bad = api.json(
+        "POST", f"/api/sessions/{sid2}/reference",
+        {"p1": {"x": 10.0, "y": 10.0}, "p2": {"x": 12.0, "y": 10.0}, "length_mm": 10.0},
+    )
+    check("a reference pair closer than 5 px is refused with 400", code == 400, f"{code} {str(bad)[:200]}")
+    code, tr2 = api.json("POST", f"/api/sessions/{sid2}/trace", {"provider": "google", "tracer": "isnet"})
+    polys2 = tr2.get("polygons") or []
+    check("the reference-scaled session traces a polygon", code == 200 and len(polys2) >= 1, f"{code} {str(tr2)[:200]}")
+    if polys2:
+        pts2 = max(polys2, key=lambda p: len(p.get("points", []))).get("points", [])
+        xs2 = [p["x"] for p in pts2]
+        ys2 = [p["y"] for p in pts2]
+        w_mm = (max(xs2) - min(xs2)) * ref_scale
+        h_mm = (max(ys2) - min(ys2)) * ref_scale
+        # the fixture tool is 96 x 138 mm: the pair alone must put it at its real size
+        check(
+            "the reference scale puts the traced tool at its real size (96 x 138 mm)",
+            abs(w_mm - 96.0) <= 8.0 and abs(h_mm - 138.0) <= 10.0,
+            f"{w_mm:.1f} x {h_mm:.1f} mm",
+        )
+        print(f"  reference: {len(polys2)} polygon(s), bbox {w_mm:.1f} x {h_mm:.1f} mm at scale {ref_scale:.4f} mm/px")
+    api.json("DELETE", f"/api/sessions/{sid2}")
+
     # --- save tools
     code, saved = api.json("POST", f"/api/sessions/{sid}/save-tools", {})
     tool_ids = saved.get("tool_ids") or []

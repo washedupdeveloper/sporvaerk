@@ -49,6 +49,20 @@ read.
 Model weights are fixed-output derivations, so the first trace needs no network. The pin is
 checked against upstream's md5 table in `nix/tracefinity.nix`.
 
+## Scaling without paper (point-to-point)
+
+The corners step can scale a photo without calibration paper: choose **Measure** beside
+**Paper corners**, drag the two handles onto the ends of a length you know (a ruler held
+beside the tool, or the tool's own overall length from calipers), type that length in
+millimetres and press Continue. `mm/px = length / pixels between the handles`; the upload is
+used as-is (no warp) and everything traced afterwards is scaled by that number. The pair must
+be at least 5 px apart (the page refuses sooner, the server answers 400). Two premises have to
+hold: the length lies **in the plane of what is measured** (a sheet under a standing tool is
+at a different depth: 10 mm off-plane at 30 cm reads +-0.3 mm), and the camera is roughly
+square-on (a 5 deg tilt under-reads 9.5 mm as 9.46 mm). The paper-corner path is unchanged and
+can still be chosen instead afterwards, because the original upload is kept; a session records
+which scale was used (`scale_mode`: `paper` or `reference`).
+
 ## Cutouts (pill, rounded square, sphere)
 
 The tool editor's cutout menu offers three shapes, all placed by dragging:

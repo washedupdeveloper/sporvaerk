@@ -49,6 +49,7 @@ let
       ./../patches/tracefinity-cutout-limits.patch
       ./../patches/tracefinity-bin-cutout-handles.patch
       ./../patches/tracefinity-finger-channels.patch
+      ./../patches/tracefinity-reference-scale.patch
     ];
   };
 
@@ -328,7 +329,7 @@ in
           chmod -R u+w backend
           export HOME=$TMPDIR
           export PYTHONPATH=$TMPDIR/backend
-          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} ${./../tests/test_tracefinity_channels.py} | tee $out
+          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} ${./../tests/test_tracefinity_channels.py} ${./../tests/test_tracefinity_reference.py} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';
 
@@ -369,6 +370,7 @@ in
         export HOME=$TMPDIR
         pnpm exec vitest run \
           src/lib/rotation.test.ts \
+          src/lib/reference.test.ts \
           src/lib/cutouts.test.ts \
           src/lib/units.test.ts \
           src/components/UnitToggle.test.tsx \
@@ -391,6 +393,7 @@ in
           src/components/BinConfigurator.depth.test.tsx \
           src/components/ToolEditor.test.tsx \
           'src/app/bins/[id]/page.test.tsx' \
+          'src/app/trace/[id]/page.test.tsx' \
           src/lib/gridSize.test.ts | tee vitest.log
         test ''${PIPESTATUS[0]} -eq 0
         runHook postBuild

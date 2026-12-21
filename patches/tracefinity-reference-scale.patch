@@ -1,0 +1,1041 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index 49481fe..c8d7cec 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -63,10 +63,13 @@ from app.models.schemas import (
+     ProjectSketchCreateRequest,
+     ProjectSketchUpdateRequest,
+     RedetectCornersResponse,
++    ReferenceRequest,
++    ReferenceResponse,
+     ReuseCornersRequest,
+     ReuseCornersResponse,
+     SaveToolsRequest,
+     SaveToolsResponse,
++    ScaleReference,
+     Session,
+     SessionListResponse,
+     SessionSummary,
+@@ -87,7 +90,7 @@ from app.services.bin_store import BinStore
+ from app.services.generation_lock import generation_lock
+ from app.services.geometry import optimal_rotation_angle as _optimal_rotation_angle
+ from app.services.image_ingest import ImageTooLargeError, ingest_image
+-from app.services.image_processor import ImageProcessor
++from app.services.image_processor import ImageProcessor, reference_scale_factor
+ from app.services.image_service import generate_tool_thumbnail
+ from app.services.nesting import NestInput, nest_placed_tools, optimise_placed_tools
+ from shapely.geometry import Polygon as ShapelyPolygon
+@@ -1030,6 +1033,8 @@ async def set_corners(request: Request, session_id: str, req: CornersRequest, us
+     session.corners = req.corners
+     session.paper_size = req.paper_size
+     session.scale_factor = scale_factor
++    session.scale_mode = "paper"
++    session.scale_reference = None
+     session.photo_warnings = photo_warnings or None
+     user_sessions.set(session_id, session)
+ 
+@@ -1041,6 +1046,46 @@ async def set_corners(request: Request, session_id: str, req: CornersRequest, us
+     )
+ 
+ 
++@router.post("/sessions/{session_id}/reference", response_model=ReferenceResponse)
++async def set_reference_scale(request: Request, session_id: str, req: ReferenceRequest, user_id: str = Depends(get_user_id)):
++    """Scale the photo by a point-to-point reference: two points and their real distance.
++
++    No perspective warp: the upload is already the top-down view, the pair only fixes mm/px.
++    The original stays on disk, so the paper corners can still be chosen instead later.
++    """
++    user_sessions, _, _ = get_stores(user_id)
++    session = user_sessions.get(session_id)
++    if not session:
++        raise HTTPException(status_code=404, detail="session not found")
++    if not session.original_image_path:
++        raise HTTPException(status_code=400, detail="the photo is already scaled by its corners")
++
++    try:
++        scale_factor, px_distance = reference_scale_factor(
++            (req.p1.x, req.p1.y), (req.p2.x, req.p2.y), req.length_mm
++        )
++    except ValueError as err:
++        raise HTTPException(status_code=400, detail=str(err))
++
++    session.corrected_image_path = session.original_image_path
++    session.scale_factor = scale_factor
++    session.scale_mode = "reference"
++    session.scale_reference = ScaleReference(p1=req.p1, p2=req.p2, length_mm=req.length_mm)
++    session.paper_size = None
++    session.corners = None
++    session.detected_corners = None
++    session.station_id = None
++    session.photo_warnings = None
++    user_sessions.set(session_id, session)
++
++    return ReferenceResponse(
++        corrected_image_url=f"/storage/{session.corrected_image_path}",
++        scale_factor=scale_factor,
++        px_distance=px_distance,
++        reference=session.scale_reference,
++    )
++
++
+ @router.post("/sessions/{session_id}/redetect-corners", response_model=RedetectCornersResponse)
+ async def redetect_corners(request: Request, session_id: str, user_id: str = Depends(get_user_id)):
+     _require_photo_stations_enabled()
+diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
+index 8b3203b..32de4c6 100644
+--- a/backend/app/models/schemas.py
++++ b/backend/app/models/schemas.py
+@@ -117,6 +117,25 @@ class CornersResponse(BaseModel):
+     station: "PhotoStation | None" = None
+ 
+ 
++class ScaleReference(BaseModel):
++    p1: Point
++    p2: Point
++    length_mm: float
++
++
++class ReferenceRequest(BaseModel):
++    p1: Point
++    p2: Point
++    length_mm: float = Field(gt=0, le=5000)
++
++
++class ReferenceResponse(BaseModel):
++    corrected_image_url: str
++    scale_factor: float
++    px_distance: float
++    reference: ScaleReference
++
++
+ class RedetectCornersResponse(BaseModel):
+     corners: list[Point]
+ 
+@@ -301,6 +320,8 @@ class Session(BaseModel):
+     station_id: str | None = None
+     paper_size: PaperSize | None = None
+     scale_factor: float | None = None
++    scale_mode: Literal["paper", "reference"] | None = None
++    scale_reference: ScaleReference | None = None
+     focal_length_35mm: float | None = None
+     photo_warnings: list[PhotoWarning] | None = None
+     polygons: list[Polygon] | None = None
+diff --git a/backend/app/services/image_processor.py b/backend/app/services/image_processor.py
+index 1cd76cc..7a5233e 100644
+--- a/backend/app/services/image_processor.py
++++ b/backend/app/services/image_processor.py
+@@ -22,6 +22,24 @@ TOOL_MASK_MAX_FRACTION = 0.4
+ SHEET_MASK_MAX_COVERAGE = 0.5
+ # grey levels from just inside a sheet edge to just outside it
+ EDGE_STEP_MIN = 20
++# a reference pair closer than this cannot fix a scale
++MIN_REFERENCE_PX = 5.0
++
++
++def reference_scale_factor(
++    start: tuple[float, float], end: tuple[float, float], length_mm: float
++) -> tuple[float, float]:
++    """mm per px and the pixel distance between two points whose real distance is length_mm.
++
++    A point-to-point reference scales a photo without paper corners: one known length in
++    the plane of the photo fixes mm/px for everything else in it.
++    """
++    px = math.hypot(end[0] - start[0], end[1] - start[1])
++    if px < MIN_REFERENCE_PX:
++        raise ValueError("reference points are too close together")
++    if not length_mm > 0:
++        raise ValueError("reference length must be positive")
++    return length_mm / px, px
+ 
+ 
+ def _quad_aspect_ratio(
+diff --git a/frontend/src/app/trace/[id]/page.test.tsx b/frontend/src/app/trace/[id]/page.test.tsx
+index 7e4f993..17f6145 100644
+--- a/frontend/src/app/trace/[id]/page.test.tsx
++++ b/frontend/src/app/trace/[id]/page.test.tsx
+@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
+   push: vi.fn(),
+   redetectCorners: vi.fn(),
+   reusePhotoStationCorners: vi.fn(),
++  setReference: vi.fn(),
+   saveToolsFromSession: vi.fn(),
+   searchParams: new URLSearchParams(),
+   setCorners: vi.fn(),
+@@ -38,6 +39,7 @@ vi.mock('@/lib/api', () => ({
+   reusePhotoStationCorners: mocks.reusePhotoStationCorners,
+   saveToolsFromSession: mocks.saveToolsFromSession,
+   setCorners: mocks.setCorners,
++  setReference: mocks.setReference,
+   traceFromMask: vi.fn(),
+   traceTools: mocks.traceTools,
+   updatePolygons: mocks.updatePolygons,
+@@ -59,6 +61,18 @@ vi.mock('@/components/PaperCornerEditor', () => ({
+     </>
+   ),
+ }))
++vi.mock('@/components/ReferenceScaleEditor', () => ({
++  ReferenceScaleEditor: ({ points, onPointsChange }: {
++    points: { x: number; y: number }[]
++    onPointsChange: (points: { x: number; y: number }[]) => void
++  }) => (
++    <>
++      <button type="button" onClick={() => onPointsChange([{ x: 20, y: 40 }, { x: 120, y: 40 }])}>place the reference</button>
++      <button type="button" onClick={() => onPointsChange([{ x: 20, y: 40 }, { x: 22, y: 40 }])}>a tiny pair</button>
++      <span data-testid="reference-points">{points.length}</span>
++    </>
++  ),
++}))
+ vi.mock('@/components/PolygonEditor', () => ({ PolygonEditor: () => null }))
+ 
+ // jsdom has no matchMedia; useTheme needs it during init
+@@ -176,6 +190,12 @@ beforeEach(() => {
+     warnings: [],
+     station: null,
+   })
++  mocks.setReference.mockReset().mockResolvedValue({
++    corrected_image_url: '/storage/default/uploads/session-1.jpg',
++    scale_factor: 0.5,
++    px_distance: 100,
++    reference: { p1: { x: 20, y: 40 }, p2: { x: 120, y: 40 }, length_mm: 50 },
++  })
+   mocks.traceTools.mockReset().mockResolvedValue({ polygons: tracedSession.polygons, mask_url: null })
+   mocks.updatePolygons.mockReset().mockResolvedValue({})
+ })
+@@ -506,3 +526,54 @@ describe('trace editor station controls', () => {
+     await waitFor(() => expect([redetect.disabled, select.disabled, proceed.disabled]).toEqual([false, false, false]))
+   })
+ })
++
++describe('point-to-point reference scale', () => {
++  beforeEach(() => {
++    mocks.listPhotoStations.mockResolvedValue([desk, bench])
++    mocks.listPhotoStationSuggestions.mockResolvedValue({
++      suggestions: [suggestion(desk), suggestion(bench)],
++      station_count: 2,
++    })
++  })
++
++  it('posts the two points and the typed length, then traces at that scale', async () => {
++    await renderCornersStep(uploadedSession)
++
++    fireEvent.click(screen.getByRole('button', { name: 'Measure' }))
++    expect(screen.queryByRole('combobox')).toBeNull()
++    fireEvent.click(screen.getByRole('button', { name: 'place the reference' }))
++    fireEvent.change(screen.getByLabelText('Measured length (mm)'), { target: { value: '50' } })
++    expect(screen.getByText('100 px = 50 mm')).toBeTruthy()
++
++    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
++
++    await waitFor(() => expect(mocks.setReference).toHaveBeenCalledWith(
++      'session-1', { x: 20, y: 40 }, { x: 120, y: 40 }, 50,
++    ))
++    expect(await screen.findByRole('heading', { name: 'Select Tools' })).toBeTruthy()
++    expect(mocks.setCorners).not.toHaveBeenCalled()
++  })
++
++  it('keeps Continue disabled until a length is typed', async () => {
++    await renderCornersStep(uploadedSession)
++
++    fireEvent.click(screen.getByRole('button', { name: 'Measure' }))
++    fireEvent.click(screen.getByRole('button', { name: 'place the reference' }))
++    const button = screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement
++    expect(button.disabled).toBe(false)
++
++    fireEvent.change(screen.getByLabelText('Measured length (mm)'), { target: { value: '' } })
++    expect(button.disabled).toBe(true)
++  })
++
++  it('refuses a pair too close together to scale, before posting', async () => {
++    await renderCornersStep(uploadedSession)
++
++    fireEvent.click(screen.getByRole('button', { name: 'Measure' }))
++    fireEvent.click(screen.getByRole('button', { name: 'a tiny pair' }))
++    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
++
++    expect(await screen.findByText(/too close together to scale/)).toBeTruthy()
++    expect(mocks.setReference).not.toHaveBeenCalled()
++  })
++})
+diff --git a/frontend/src/app/trace/[id]/page.tsx b/frontend/src/app/trace/[id]/page.tsx
+index 9443393..ec21b4b 100644
+--- a/frontend/src/app/trace/[id]/page.tsx
++++ b/frontend/src/app/trace/[id]/page.tsx
+@@ -6,11 +6,13 @@ import { useDebouncedSave } from '@/hooks/useDebouncedSave'
+ import { usePolygonSelection } from '@/hooks/usePolygonSelection'
+ import { Loader2, Copy, Upload, Download, Check, ChevronDown, ChevronRight, RotateCcw, Pencil } from 'lucide-react'
+ import { PaperCornerEditor } from '@/components/PaperCornerEditor'
++import { ReferenceScaleEditor } from '@/components/ReferenceScaleEditor'
+ import { PolygonEditor } from '@/components/PolygonEditor'
+ import { SessionInfo } from '@/components/SessionInfo'
+ import { Alert } from '@/components/Alert'
+-import { getSession, setCorners, traceTools, updatePolygons, updateSession, getImageUrl, getAvailableKeys, traceFromMask, saveToolsFromSession, listPhotoStations, listPhotoStationSuggestions, reusePhotoStationCorners, redetectCorners } from '@/lib/api'
++import { getSession, setCorners, setReference, traceTools, updatePolygons, updateSession, getImageUrl, getAvailableKeys, traceFromMask, saveToolsFromSession, listPhotoStations, listPhotoStationSuggestions, reusePhotoStationCorners, redetectCorners } from '@/lib/api'
+ import { cn } from '@/lib/utils'
++import { parseLengthMm, pxLabel, referenceScale } from '@/lib/reference'
+ import { getPreferredTracerId, rememberTracerId } from '@/lib/tracerPreference'
+ import { useTheme } from '@/hooks/useTheme'
+ import { CornersHint, TraceHint, EditHint } from '@/components/OnboardingIllustrations'
+@@ -20,6 +22,11 @@ import type { PaperSize, PhotoWarning, Point, Polygon, Session, PhotoStation, Ph
+ 
+ type Step = 'corners' | 'trace' | 'edit'
+ 
++const SCALE_MODE_OPTIONS: { value: 'paper' | 'measure'; label: string }[] = [
++  { value: 'paper', label: 'Paper corners' },
++  { value: 'measure', label: 'Measure' },
++]
++
+ const PAPER_SIZE_OPTIONS: { value: PaperSize; label: string }[] = [
+   { value: 'a4', label: 'A4' },
+   { value: 'letter', label: 'Letter' },
+@@ -320,6 +327,9 @@ export default function TracePage() {
+ 
+   const [corners, setLocalCorners] = useState<Point[]>([])
+   const [paperSize, setPaperSize] = useState<PaperSize>('a4')
++  const [scaleMode, setScaleMode] = useState<'paper' | 'measure'>('paper')
++  const [referencePoints, setReferencePoints] = useState<Point[]>([])
++  const [referenceLength, setReferenceLength] = useState('100')
+   const [correctedImageUrl, setCorrectedImageUrl] = useState<string>('')
+   const [polygons, setPolygons] = useState<Polygon[]>([])
+   const [photoWarnings, setPhotoWarnings] = useState<PhotoWarning[]>([])
+@@ -459,6 +469,9 @@ export default function TracePage() {
+   }, [skipToSaveRequested, step, polygons, setIncludedPolygons])
+ 
+   const singleTracer = tracers.length <= 1
++  const referencePx = referencePoints.length === 2
++    ? Math.hypot(referencePoints[1].x - referencePoints[0].x, referencePoints[1].y - referencePoints[0].y)
++    : null
+ 
+   const markPolygonsDirty = useCallback(() => {
+     polygonsDirtyRef.current = true
+@@ -478,27 +491,9 @@ export default function TracePage() {
+     detachStation()
+   }
+ 
+-  async function handleCornersSubmit() {
+-    if (corners.length !== 4 || !startCornerOperation()) return
+-
+-    setProcessing(true)
+-    setError(null)
+-
+-    try {
+-      const result = await setCorners(
+-        sessionId,
+-        corners,
+-        paperSize,
+-        photoStationsEnabled && saveAsStation ? stationName : null,
+-      )
+-      setCorrectedImageUrl(result.corrected_image_url)
+-      setImageVersion(Date.now())
+-      setPhotoWarnings(result.warnings ?? [])
+-      setWarningsDismissed(false)
+-      if (photoStationsEnabled && result.station) {
+-        registerCreatedStation(result.station)
+-      }
+-
++  // both scale paths (paper corners, point-to-point reference) end here: one tracer traces at
++  // once, several go to the trace step
++  async function afterScale() {
+       if (singleTracer && tracers.length === 1) {
+         // single tracer: trace immediately without changing step
+         setTraceStatus(TRACE_STEPS[0])
+@@ -533,6 +528,60 @@ export default function TracePage() {
+       }
+ 
+       setStep('trace')
++  }
++
++  async function handleReferenceSubmit() {
++    const length = parseLengthMm(referenceLength)
++    if (referencePoints.length !== 2 || length === null) {
++      setError('place both ends of the known length and type it in millimetres')
++      return
++    }
++    if (!referenceScale(referencePoints[0], referencePoints[1], length)) {
++      setError('the two points are too close together to scale the photo')
++      return
++    }
++    if (!startCornerOperation()) return
++
++    setProcessing(true)
++    setError(null)
++
++    try {
++      const result = await setReference(sessionId, referencePoints[0], referencePoints[1], length)
++      setCorrectedImageUrl(result.corrected_image_url)
++      setImageVersion(Date.now())
++      setPhotoWarnings([])
++      setWarningsDismissed(false)
++      await afterScale()
++    } catch (err) {
++      setError(err instanceof Error ? err.message : 'failed to apply the measurement')
++    } finally {
++      setProcessing(false)
++      finishCornerOperation()
++    }
++  }
++
++  async function handleCornersSubmit() {
++    if (corners.length !== 4 || !startCornerOperation()) return
++
++    setProcessing(true)
++    setError(null)
++
++    try {
++      const result = await setCorners(
++        sessionId,
++        corners,
++        paperSize,
++        photoStationsEnabled && saveAsStation ? stationName : null,
++      )
++      setCorrectedImageUrl(result.corrected_image_url)
++      setImageVersion(Date.now())
++      setPhotoWarnings(result.warnings ?? [])
++      setWarningsDismissed(false)
++      if (photoStationsEnabled && result.station) {
++        registerCreatedStation(result.station)
++      }
++
++      await afterScale()
+     } catch (err) {
+       setError(err instanceof Error ? err.message : 'failed to process')
+     } finally {
+@@ -739,10 +788,54 @@ export default function TracePage() {
+           {step === 'corners' && (
+             <div className="space-y-3">
+               <CornersHint />
++              <div>
++                <span className="text-xs text-text-primary tracking-[0.3px]">Scale from</span>
++                <div className="grid grid-cols-2 gap-0.5 rounded-[10px] glass p-0.5 mt-1.5 w-full">
++                  {SCALE_MODE_OPTIONS.map((option) => (
++                    <button
++                      key={option.value}
++                      onClick={() => setScaleMode(option.value)}
++                      className={`h-7 px-2 rounded text-xs font-medium whitespace-nowrap ${
++                        scaleMode === option.value
++                          ? 'bg-surface text-text-primary shadow-sm'
++                          : 'text-text-muted hover:text-text-primary'
++                      }`}
++                    >
++                      {option.label}
++                    </button>
++                  ))}
++                </div>
++              </div>
+               <p className="text-xs text-text-muted">
+-                Drag the corner handles to match the paper edges.
++                {scaleMode === 'measure'
++                  ? 'Drag the two handles to the ends of a known length on the tool, then type its real length.'
++                  : 'Drag the corner handles to match the paper edges.'}
+               </p>
+ 
++              {scaleMode === 'measure' && (
++                <div className="space-y-1.5">
++                  <label htmlFor="reference-length" className="text-xs text-text-primary tracking-[0.3px]">
++                    Measured length (mm)
++                  </label>
++                  <input
++                    id="reference-length"
++                    type="number"
++                    min={1}
++                    step={0.1}
++                    inputMode="decimal"
++                    value={referenceLength}
++                    onChange={(e) => setReferenceLength(e.target.value)}
++                    className="w-full min-h-11 px-3 text-sm border border-border-subtle rounded bg-elevated text-text-primary focus:outline-none focus:border-accent"
++                  />
++                  <p className="text-xs text-text-muted">
++                    {referencePx !== null
++                      ? `${pxLabel(referencePx)} = ${referenceLength || '0'} mm`
++                      : 'No measurement yet.'}
++                  </p>
++                </div>
++              )}
++
++              {scaleMode === 'paper' && (
+               <div>
+                 <span className="text-xs text-text-primary tracking-[0.3px]">Paper Size</span>
+                 <div className="grid grid-cols-2 gap-0.5 rounded-[10px] glass p-0.5 mt-1.5 w-full">
+@@ -761,8 +854,9 @@ export default function TracePage() {
+                   ))}
+                 </div>
+               </div>
++              )}
+ 
+-              {photoStationsEnabled && (
++              {scaleMode === 'paper' && photoStationsEnabled && (
+                 <>
+                   <div className="border-t border-border-subtle pt-3">
+                     <button
+@@ -1140,7 +1234,7 @@ export default function TracePage() {
+         </div>
+ 
+         <div className="p-3 md:mt-auto space-y-2">
+-          {step === 'corners' && (
++          {step === 'corners' && scaleMode === 'paper' && (
+             <button
+               onClick={handleCornersSubmit}
+               disabled={corners.length !== 4 || processing || cornerOperationBusy}
+@@ -1151,6 +1245,17 @@ export default function TracePage() {
+             </button>
+           )}
+ 
++          {step === 'corners' && scaleMode === 'measure' && (
++            <button
++              onClick={handleReferenceSubmit}
++              disabled={referencePoints.length !== 2 || parseLengthMm(referenceLength) === null || processing || cornerOperationBusy}
++              className="btn-primary w-full py-2 text-sm inline-flex items-center justify-center gap-1.5"
++            >
++              {processing && <Loader2 className="w-4 h-4 animate-spin" />}
++              {traceStatus || (processing ? 'Processing...' : 'Continue')}
++            </button>
++          )}
++
+           {step === 'trace' && provider === 'google' && (tracers.length > 1 || processing) && (
+             <button
+               onClick={() => handleTrace()}
+@@ -1215,7 +1320,7 @@ export default function TracePage() {
+ 
+       {/* image area */}
+       <div className="flex-1 min-h-0 bg-base overflow-hidden p-3">
+-        {step === 'corners' && (
++        {step === 'corners' && scaleMode === 'paper' && (
+           <PaperCornerEditor
+             imageUrl={imageUrl}
+             corners={corners}
+@@ -1223,6 +1328,14 @@ export default function TracePage() {
+           />
+         )}
+ 
++        {step === 'corners' && scaleMode === 'measure' && (
++          <ReferenceScaleEditor
++            imageUrl={imageUrl}
++            points={referencePoints}
++            onPointsChange={setReferencePoints}
++          />
++        )}
++
+         {(step === 'trace' || step === 'edit') && correctedImageUrl && (
+           <PolygonEditor
+             key={`${correctedImageUrl}-${imageVersion}`}
+diff --git a/frontend/src/components/ReferenceScaleEditor.tsx b/frontend/src/components/ReferenceScaleEditor.tsx
+new file mode 100644
+index 0000000..558ff74
+--- /dev/null
++++ b/frontend/src/components/ReferenceScaleEditor.tsx
+@@ -0,0 +1,373 @@
++'use client'
++
++import { useState, useRef, useEffect, useCallback } from 'react'
++import { ZOOM_FACTOR } from '@/lib/constants'
++import type { Point } from '@/types'
++
++interface Props {
++  imageUrl: string
++  points: Point[]
++  onPointsChange: (points: Point[]) => void
++}
++
++const HANDLE_RADIUS = 12
++const HANDLE_HIT_RADIUS = 24
++
++type DragState =
++  | { type: 'point'; index: number }
++  | { type: 'pan'; startClientX: number; startClientY: number; origPanX: number; origPanY: number }
++  | null
++
++// The two ends of a known length on the photo (the point-to-point reference). Same interaction
++// as the paper corner editor: drag the handles, scroll to zoom, drag the background to pan.
++export function ReferenceScaleEditor({ imageUrl, points, onPointsChange }: Props) {
++  const wrapperRef = useRef<HTMLDivElement>(null)
++  const containerRef = useRef<HTMLDivElement>(null)
++  const draftPointsRef = useRef<Point[] | null>(null)
++  const pendingPointRef = useRef<Point | null>(null)
++  const rafRef = useRef<number | null>(null)
++  const [imageSize, setImageSize] = useState({ width: 0, height: 0 })
++  const [fitted, setFitted] = useState({ width: 0, height: 0 })
++  const [dragging, setDragging] = useState<DragState>(null)
++  const [draftPoints, setDraftPoints] = useState<Point[] | null>(null)
++  const [zoom, setZoom] = useState(1)
++  const [pan, setPan] = useState({ x: 0, y: 0 })
++  const zoomRef = useRef(zoom)
++  const panRef = useRef(pan)
++  useEffect(() => { zoomRef.current = zoom }, [zoom])
++  useEffect(() => { panRef.current = pan }, [pan])
++  const displayPoints = draftPoints ?? points
++
++  useEffect(() => {
++    let cancelled = false
++    const img = new Image()
++    img.onload = () => {
++      if (cancelled) return
++      setImageSize({ width: img.width, height: img.height })
++
++      if (points.length !== 2) {
++        // a horizontal pair across the middle third: a sensible start to drag outwards
++        onPointsChange([
++          { x: img.width * 0.35, y: img.height * 0.5 },
++          { x: img.width * 0.65, y: img.height * 0.5 },
++        ])
++      }
++    }
++    img.src = imageUrl
++    return () => { cancelled = true }
++  }, [imageUrl])
++
++  useEffect(() => {
++    return () => {
++      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
++    }
++  }, [])
++
++  // fit container to available space while preserving aspect ratio
++  useEffect(() => {
++    function updateSize() {
++      if (!wrapperRef.current || !imageSize.width || !imageSize.height) return
++      const availW = wrapperRef.current.clientWidth
++      const availH = wrapperRef.current.clientHeight
++      const imgAspect = imageSize.width / imageSize.height
++      let w = availW
++      let h = w / imgAspect
++      if (h > availH) {
++        h = availH
++        w = h * imgAspect
++      }
++      setFitted({ width: Math.floor(w), height: Math.floor(h) })
++    }
++    updateSize()
++    window.addEventListener('resize', updateSize)
++    return () => window.removeEventListener('resize', updateSize)
++  }, [imageSize])
++
++  const displayScale = imageSize.width > 0 && fitted.width > 0 ? fitted.width / imageSize.width : 1
++
++  const getScaledPoint = useCallback(
++    (clientX: number, clientY: number): Point => {
++      if (!containerRef.current) return { x: 0, y: 0 }
++      const rect = containerRef.current.getBoundingClientRect()
++      const scaleX = imageSize.width / rect.width
++      const scaleY = imageSize.height / rect.height
++      return {
++        x: Math.max(0, Math.min(imageSize.width, (clientX - rect.left) * scaleX)),
++        y: Math.max(0, Math.min(imageSize.height, (clientY - rect.top) * scaleY)),
++      }
++    },
++    [imageSize]
++  )
++
++  const startDrag = useCallback((index: number) => {
++    draftPointsRef.current = points
++    setDraftPoints(points)
++    setDragging({ type: 'point', index })
++  }, [points])
++
++  const handleMouseDown = (index: number) => (e: React.MouseEvent) => {
++    e.preventDefault()
++    e.stopPropagation()
++    startDrag(index)
++  }
++
++  const handleTouchStart = (index: number) => (e: React.TouchEvent) => {
++    e.preventDefault()
++    e.stopPropagation()
++    startDrag(index)
++  }
++
++  const queueDraftPoint = useCallback(
++    (index: number, point: Point) => {
++      pendingPointRef.current = point
++      if (rafRef.current !== null) return
++
++      rafRef.current = requestAnimationFrame(() => {
++        rafRef.current = null
++        const pending = pendingPointRef.current
++        pendingPointRef.current = null
++        if (!pending) return
++
++        setDraftPoints((current) => {
++          const base = current ?? draftPointsRef.current ?? points
++          const updated = [...base]
++          updated[index] = pending
++          draftPointsRef.current = updated
++          return updated
++        })
++      })
++    },
++    [points]
++  )
++
++  const updateDrag = useCallback(
++    (clientX: number, clientY: number) => {
++      if (!dragging || dragging.type !== 'point') return
++      queueDraftPoint(dragging.index, getScaledPoint(clientX, clientY))
++    },
++    [dragging, getScaledPoint, queueDraftPoint]
++  )
++
++  const handleMouseMove = useCallback(
++    (e: MouseEvent) => {
++      if (!dragging) return
++      if (dragging.type === 'pan') {
++        const dx = e.clientX - dragging.startClientX
++        const dy = e.clientY - dragging.startClientY
++        const pixPerImg = displayScale * zoomRef.current
++        setPan({ x: dragging.origPanX - dx / pixPerImg, y: dragging.origPanY - dy / pixPerImg })
++        return
++      }
++      updateDrag(e.clientX, e.clientY)
++    },
++    [dragging, updateDrag, displayScale]
++  )
++
++  const handleTouchMove = useCallback(
++    (e: TouchEvent) => {
++      if (!dragging || dragging.type !== 'point') return
++      e.preventDefault()
++      const t = e.touches[0]
++      if (!t) return
++      updateDrag(t.clientX, t.clientY)
++    },
++    [dragging, updateDrag]
++  )
++
++  const finishDrag = useCallback(() => {
++    if (!dragging) return
++    if (dragging.type === 'pan') {
++      setDragging(null)
++      return
++    }
++    if (dragging.type !== 'point') return
++    if (rafRef.current !== null) {
++      cancelAnimationFrame(rafRef.current)
++      rafRef.current = null
++    }
++
++    const pending = pendingPointRef.current
++    pendingPointRef.current = null
++    let finalPoints = draftPointsRef.current ?? points
++    if (pending) {
++      finalPoints = [...finalPoints]
++      finalPoints[dragging.index] = pending
++    }
++
++    draftPointsRef.current = null
++    setDraftPoints(null)
++    setDragging(null)
++    onPointsChange(finalPoints)
++  }, [points, dragging, onPointsChange])
++
++  const handleMouseUp = useCallback(() => finishDrag(), [finishDrag])
++  const handleTouchEnd = useCallback(() => { finishDrag() }, [finishDrag])
++
++  useEffect(() => {
++    if (dragging !== null) {
++      window.addEventListener('mousemove', handleMouseMove)
++      window.addEventListener('mouseup', handleMouseUp)
++      window.addEventListener('touchmove', handleTouchMove, { passive: false })
++      window.addEventListener('touchend', handleTouchEnd)
++      return () => {
++        window.removeEventListener('mousemove', handleMouseMove)
++        window.removeEventListener('mouseup', handleMouseUp)
++        window.removeEventListener('touchmove', handleTouchMove)
++        window.removeEventListener('touchend', handleTouchEnd)
++      }
++    }
++  }, [dragging, handleMouseMove, handleMouseUp, handleTouchMove, handleTouchEnd])
++
++  // scroll-to-zoom with cursor-aware panning
++  useEffect(() => {
++    const wrapper = wrapperRef.current
++    if (!wrapper) return
++    const handleWheel = (e: WheelEvent) => {
++      e.preventDefault()
++      const factor = e.deltaY < 0 ? ZOOM_FACTOR : 1 / ZOOM_FACTOR
++      const oldZoom = zoomRef.current
++      const newZoom = Math.min(20, Math.max(0.5, oldZoom * factor))
++      if (newZoom === oldZoom) return
++
++      if (!containerRef.current) {
++        setZoom(newZoom)
++        return
++      }
++
++      const rect = containerRef.current.getBoundingClientRect()
++      const curPan = panRef.current
++      const imgX = (e.clientX - rect.left) * (imageSize.width / rect.width)
++      const imgY = (e.clientY - rect.top) * (imageSize.height / rect.height)
++      const halfW = imageSize.width / 2
++      const halfH = imageSize.height / 2
++      const ratio = 1 / newZoom - 1 / oldZoom
++      setPan({
++        x: curPan.x + (imgX - halfW) * ratio,
++        y: curPan.y + (imgY - halfH) * ratio,
++      })
++      setZoom(newZoom)
++    }
++    wrapper.addEventListener('wheel', handleWheel, { passive: false })
++    return () => wrapper.removeEventListener('wheel', handleWheel)
++  }, [displayScale, imageSize])
++
++  const handleWrapperMouseDown = (e: React.MouseEvent) => {
++    if (e.button !== 0) return
++    e.preventDefault()
++    setDragging({
++      type: 'pan',
++      startClientX: e.clientX,
++      startClientY: e.clientY,
++      origPanX: pan.x,
++      origPanY: pan.y,
++    })
++  }
++
++  const handleResetZoom = () => {
++    setZoom(1)
++    setPan({ x: 0, y: 0 })
++  }
++
++  if (!imageSize.width || !fitted.width) {
++    return (
++      <div ref={wrapperRef} className="w-full h-full">
++        <div className="bg-inset rounded-lg aspect-[4/3]" />
++      </div>
++    )
++  }
++
++  return (
++    <div
++      ref={wrapperRef}
++      className="w-full h-full flex items-center justify-center relative overflow-hidden"
++      style={{ cursor: dragging?.type === 'pan' ? 'grabbing' : zoom > 1 ? 'grab' : 'default' }}
++      onMouseDown={handleWrapperMouseDown}
++    >
++      <div
++        ref={containerRef}
++        className="relative bg-inset rounded-lg overflow-visible"
++        style={{
++          width: fitted.width,
++          height: fitted.height,
++          transform: `scale(${zoom}) translate(${-pan.x * displayScale}px, ${-pan.y * displayScale}px)`,
++          transformOrigin: 'center center',
++        }}
++      >
++        <img src={imageUrl} alt="Uploaded" className="w-full h-full" draggable={false} />
++
++        <svg className="absolute inset-0 w-full h-full pointer-events-none">
++          {displayPoints.length === 2 && (
++            <>
++              <line
++                x1={displayPoints[0].x * displayScale}
++                y1={displayPoints[0].y * displayScale}
++                x2={displayPoints[1].x * displayScale}
++                y2={displayPoints[1].y * displayScale}
++                stroke="rgb(250, 204, 21)"
++                strokeWidth={2 / zoom}
++                strokeDasharray={`${8 / zoom} ${6 / zoom}`}
++              />
++              <line
++                x1={displayPoints[0].x * displayScale}
++                y1={displayPoints[0].y * displayScale}
++                x2={displayPoints[1].x * displayScale}
++                y2={displayPoints[1].y * displayScale}
++                stroke="rgb(250, 204, 21)"
++                strokeOpacity={0.35}
++                strokeWidth={10 / zoom}
++              />
++            </>
++          )}
++
++          {displayPoints.map((point, index) => (
++            <g key={index}>
++              <circle
++                cx={point.x * displayScale}
++                cy={point.y * displayScale}
++                r={HANDLE_HIT_RADIUS / zoom}
++                fill="transparent"
++                className="pointer-events-auto cursor-move touch-none"
++                onMouseDown={handleMouseDown(index)}
++                onTouchStart={handleTouchStart(index)}
++                data-testid={`reference-handle-${index}`}
++              />
++              <circle
++                cx={point.x * displayScale}
++                cy={point.y * displayScale}
++                r={HANDLE_RADIUS / zoom}
++                fill="#27272a"
++                stroke="rgb(250, 204, 21)"
++                strokeWidth={2 / zoom}
++                className="pointer-events-none"
++              />
++            </g>
++          ))}
++        </svg>
++      </div>
++
++      {/* zoom controls */}
++      <div className="absolute bottom-3.5 right-3.5 z-20 glass-toolbar px-1 py-0.5 flex items-center gap-0.5 text-[11px]" onMouseDown={e => e.stopPropagation()}>
++        <button
++          onClick={() => setZoom(z => Math.max(0.5, z / ZOOM_FACTOR))}
++          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
++        >
++          -
++        </button>
++        <span className="px-1.5 text-text-secondary min-w-[36px] text-center">{Math.round(zoom * 100)}%</span>
++        <button
++          onClick={() => setZoom(z => Math.min(20, z * ZOOM_FACTOR))}
++          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
++        >
++          +
++        </button>
++        <div className="h-3.5 w-px bg-border-subtle mx-0.5" />
++        <button
++          onClick={handleResetZoom}
++          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
++        >
++          Fit
++        </button>
++      </div>
++    </div>
++  )
++}
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+index fd9da8d..5af81b9 100644
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -1,6 +1,7 @@
+ import type {
+   UploadResponse,
+   CornersResponse,
++  ReferenceResponse,
+   PhotoStation,
+   PhotoStationSuggestionsResponse,
+   RedetectCornersResponse,
+@@ -156,6 +157,18 @@ export async function setCorners(
+   })
+ }
+ 
++export async function setReference(
++  sessionId: string,
++  p1: Point,
++  p2: Point,
++  lengthMm: number,
++): Promise<ReferenceResponse> {
++  return fetchApi(`/api/sessions/${sessionId}/reference`, {
++    method: 'POST',
++    body: JSON.stringify({ p1, p2, length_mm: lengthMm }),
++  })
++}
++
+ export interface TracerInfo {
+   id: string
+   label: string
+diff --git a/frontend/src/lib/reference.test.ts b/frontend/src/lib/reference.test.ts
+new file mode 100644
+index 0000000..ad443a4
+--- /dev/null
++++ b/frontend/src/lib/reference.test.ts
+@@ -0,0 +1,41 @@
++import { describe, expect, it } from 'vitest'
++import { MIN_REFERENCE_PX, parseLengthMm, pxLabel, referenceScale } from './reference'
++
++describe('reference scale (point to point)', () => {
++  it('is the real length over the pixel distance', () => {
++    expect(referenceScale({ x: 10, y: 20 }, { x: 210, y: 20 }, 100)).toEqual({ pxDistance: 200, mmPerPx: 0.5 })
++  })
++
++  it('measures the diagonal pair, not one axis', () => {
++    const scale = referenceScale({ x: 0, y: 0 }, { x: 3, y: 4 }, 10)
++    expect(scale?.pxDistance).toBeCloseTo(5, 6)
++    expect(scale?.mmPerPx).toBeCloseTo(2, 6)
++  })
++
++  it('accepts a pair exactly at the 5 px minimum', () => {
++    expect(referenceScale({ x: 0, y: 0 }, { x: MIN_REFERENCE_PX, y: 0 }, 5)?.mmPerPx).toBeCloseTo(1, 6)
++  })
++
++  it('refuses a pair closer than 5 px — it cannot scale', () => {
++    expect(referenceScale({ x: 0, y: 0 }, { x: 4.9, y: 0 }, 100)).toBeNull()
++    expect(referenceScale({ x: 7, y: 7 }, { x: 7, y: 7 }, 100)).toBeNull()
++  })
++
++  it('refuses a length that is not positive', () => {
++    expect(referenceScale({ x: 0, y: 0 }, { x: 100, y: 0 }, 0)).toBeNull()
++    expect(referenceScale({ x: 0, y: 0 }, { x: 100, y: 0 }, -5)).toBeNull()
++  })
++
++  it('parses a typed length, comma or dot', () => {
++    expect(parseLengthMm('100')).toBe(100)
++    expect(parseLengthMm(' 12,5 ')).toBeCloseTo(12.5, 6)
++    expect(parseLengthMm('')).toBeNull()
++    expect(parseLengthMm('0')).toBeNull()
++    expect(parseLengthMm('abc')).toBeNull()
++  })
++
++  it('labels the pixel distance', () => {
++    expect(pxLabel(4.2)).toBe('4.2 px')
++    expect(pxLabel(160)).toBe('160 px')
++  })
++})
+diff --git a/frontend/src/lib/reference.ts b/frontend/src/lib/reference.ts
+new file mode 100644
+index 0000000..d14f905
+--- /dev/null
++++ b/frontend/src/lib/reference.ts
+@@ -0,0 +1,26 @@
++import type { Point } from '@/types'
++
++export const MIN_REFERENCE_PX = 5
++
++export interface ReferenceScale {
++  pxDistance: number
++  mmPerPx: number
++}
++
++/** Millimetres per pixel from two points whose real distance is lengthMm.
++ *  Null when the pair cannot scale: shorter than MIN_REFERENCE_PX or a length that is not positive. */
++export function referenceScale(a: Point, b: Point, lengthMm: number): ReferenceScale | null {
++  const pxDistance = Math.hypot(b.x - a.x, b.y - a.y)
++  if (!(pxDistance >= MIN_REFERENCE_PX) || !(lengthMm > 0)) return null
++  return { pxDistance, mmPerPx: lengthMm / pxDistance }
++}
++
++/** Length typed by the user: accepts a comma decimal separator, refuses everything else. */
++export function parseLengthMm(raw: string): number | null {
++  const value = Number(raw.trim().replace(',', '.'))
++  return Number.isFinite(value) && value > 0 ? value : null
++}
++
++export function pxLabel(px: number): string {
++  return `${px.toFixed(px < 10 ? 1 : 0)} px`
++}
+diff --git a/frontend/src/types/index.ts b/frontend/src/types/index.ts
+index 50fa764..254ac54 100644
+--- a/frontend/src/types/index.ts
++++ b/frontend/src/types/index.ts
+@@ -74,6 +74,8 @@ export interface Session {
+   station_id: string | null
+   paper_size: PaperSize | null
+   scale_factor: number | null
++  scale_mode?: 'paper' | 'reference' | null
++  scale_reference?: ScaleReference | null
+   focal_length_35mm: number | null
+   photo_warnings: PhotoWarning[] | null
+   polygons: Polygon[] | null
+@@ -110,6 +112,19 @@ export interface CornersResponse {
+   station: PhotoStation | null
+ }
+ 
++export interface ScaleReference {
++  p1: Point
++  p2: Point
++  length_mm: number
++}
++
++export interface ReferenceResponse {
++  corrected_image_url: string
++  scale_factor: number
++  px_distance: number
++  reference: ScaleReference
++}
++
+ export interface PhotoStation {
+   id: string
+   name: string
