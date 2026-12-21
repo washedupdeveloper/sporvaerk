@@ -42,6 +42,7 @@ let
       ./../patches/tracefinity-flow-strip.patch
       ./../patches/tracefinity-bin-undo.patch
       ./../patches/tracefinity-units.patch
+      ./../patches/tracefinity-notch-symmetry.patch
     ];
   };
 

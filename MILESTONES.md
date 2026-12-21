@@ -532,3 +532,14 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   Height and the padding/wall line use `formatLength`, the canvas footer bin size
   `formatSize`. Values, editable fields and the API stay in millimetres.
 - New `patches/tracefinity-units.patch`; `units.test.ts` (4) and `UnitToggle.test.tsx` (2).
+
+## M26 — Finger-notch symmetry across the tool, on by default (done)
+
+- `centreAxis` (bbox middle, perpendicular to the longer side) drives notch symmetry unless
+  Mirror is on, in which case its axis is used.
+- Placement: within 3 mm of the axis → one centred notch; otherwise the notch + its mirror
+  twin; Shift on release → single.
+- Dragging keeps the twin reflected, creates one for a lone off-axis notch, collapses the
+  pair onto the axis; resize, rotate, inspector edits and Delete act on the pair.
+- New `patches/tracefinity-notch-symmetry.patch`; tests: centre-axis, pair, centred, Shift,
+  draft pair, and the `ToolEditor notch symmetry on move` describe.
