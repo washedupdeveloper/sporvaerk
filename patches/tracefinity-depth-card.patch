@@ -1,0 +1,211 @@
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 6cc1d10..fdf10fb 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -13,6 +13,7 @@ import { downloadExport } from '@/lib/download'
+ import type { BinConfig, BinData, PlacedTool, TextLabel } from '@/types'
+ import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert } from 'lucide-react'
+ import { Breadcrumb } from '@/components/Breadcrumb'
++import { PlacedToolsCard } from '@/components/PlacedToolsCard'
+ import { Alert } from '@/components/Alert'
+ import { useDebouncedSave } from '@/hooks/useDebouncedSave'
+ import { useProjectSource } from '@/hooks/useProjectSource'
+@@ -282,6 +283,10 @@ export default function BinPage() {
+     setPlacedTools(updated)
+   }, [])
+ 
++  const handleToolDepthOverride = useCallback((placedToolId: string, depth: number | null) => {
++    handlePlacedToolsChange(placedTools.map(t => t.id === placedToolId ? { ...t, depth_override: depth } : t))
++  }, [placedTools, handlePlacedToolsChange])
++
+   // auto-size: resize the grid to the placed layout. The tools are never moved here:
+   // a centring pass on every release pulled a tool off the padding boundary it was
+   // dropped against and shifted the tools the user had not touched.
+@@ -565,6 +570,13 @@ export default function BinPage() {
+               </div>
+             </div>
+           </div>
++
++          <PlacedToolsCard
++            tools={placedTools}
++            defaultCutoutDepth={config.cutout_depth}
++            maxCutoutDepth={calcMaxCutoutDepth(config.height_units)}
++            onSetDepthOverride={handleToolDepthOverride}
++          />
+         </div>
+ 
+         {/* export buttons */}
+diff --git a/frontend/src/components/BinEditorToolbar.depth.test.tsx b/frontend/src/components/BinEditorToolbar.depth.test.tsx
+index 39b5b77..1687824 100644
+--- a/frontend/src/components/BinEditorToolbar.depth.test.tsx
++++ b/frontend/src/components/BinEditorToolbar.depth.test.tsx
+@@ -31,6 +31,19 @@ describe('per-feature depth controls', () => {
+     expect(onSetCutoutDepthOverride).toHaveBeenCalledWith('placed', 0.25)
+   })
+ 
++  it('marks the inherited depth as Default and offers a reset once overridden', () => {
++    const onSetCutoutDepthOverride = vi.fn()
++    const { rerender } = render(<BinEditorToolbar {...props} selectedTool={{ ...selectedTool, depth_override: null }}
++      onSetCutoutDepthOverride={onSetCutoutDepthOverride} />)
++    expect(screen.getByText('Default')).toBeTruthy()
++    expect(screen.queryByLabelText(/Reset depth/)).toBeNull()
++    rerender(<BinEditorToolbar {...props} selectedTool={{ ...selectedTool, depth_override: 10 }}
++      onSetCutoutDepthOverride={onSetCutoutDepthOverride} />)
++    expect(screen.queryByText('Default')).toBeNull()
++    fireEvent.click(screen.getByLabelText('Reset depth to the bin default (14.25 mm)'))
++    expect(onSetCutoutDepthOverride).toHaveBeenCalledWith('placed', null)
++  })
++
+   it('allows a finger hole to reach the same maximum as its tool', () => {
+     const onSetHoleDepthOverride = vi.fn()
+     render(<BinEditorToolbar {...props} selectedTool={null} selectedHoleToolId="placed"
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index 2b3ce4b..e2ee9b0 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -16,7 +16,7 @@ interface DepthInputProps {
+   resetKey: string
+ }
+ 
+-function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey }: DepthInputProps) {
++export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey }: DepthInputProps) {
+   const [text, setText] = useState<string>(value == null ? '' : String(Math.min(maxDepth, Math.max(5, value))))
+ 
+   // sync local text when the selected item changes (resetKey switches)
+@@ -61,13 +61,22 @@ function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey }: Depth
+         }}
+         className="w-12 px-1 py-1 bg-elevated border border-border-subtle rounded-[6px] text-text-primary text-[10px] text-center outline-none focus:border-accent"
+       />
+-      {value != null && (
++      {value == null ? (
++        <span
++          className="px-1.5 py-0.5 rounded-[5px] border border-border-subtle text-[9px] uppercase tracking-wide text-text-muted"
++          title={`Inheriting the bin's cutout depth (${Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)} mm)`}
++        >
++          Default
++        </span>
++      ) : (
+         <button
++          type="button"
+           onClick={() => { setText(''); onCommit(null) }}
+-          className="text-[10px] text-text-muted hover:text-text-secondary px-1"
+-          title="Reset to default"
++          className="p-0.5 rounded-[5px] text-text-muted hover:text-text-primary hover:bg-[rgba(255,255,255,0.04)]"
++          aria-label={`Reset depth to the bin default (${Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)} mm)`}
++          title={`Reset to the bin's cutout depth (${Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)} mm)`}
+         >
+-          ×
++          <RotateCcw className="w-3 h-3" />
+         </button>
+       )}
+     </>
+diff --git a/frontend/src/components/PlacedToolsCard.test.tsx b/frontend/src/components/PlacedToolsCard.test.tsx
+new file mode 100644
+index 0000000..e887ecf
+--- /dev/null
++++ b/frontend/src/components/PlacedToolsCard.test.tsx
+@@ -0,0 +1,51 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { PlacedToolsCard } from './PlacedToolsCard'
++import type { PlacedTool } from '@/types'
++
++afterEach(cleanup)
++
++const tool = (over: Partial<PlacedTool> = {}): PlacedTool => ({
++  id: 'p1', tool_id: 't1', name: 'bahco-2101g', points: [], finger_holes: [], interior_rings: [],
++  rotation: 0, depth_override: null, ...over,
++})
++
++describe('placed tools card', () => {
++  it('lists each placed tool and marks the inherited depth as Default', () => {
++    render(<PlacedToolsCard
++      tools={[tool(), tool({ id: 'p2', name: 'bahco-4130', depth_override: 12 })]}
++      defaultCutoutDepth={20} maxCutoutDepth={30} onSetDepthOverride={() => {}} />)
++    expect(screen.getByText('bahco-2101g')).toBeTruthy()
++    const inputs = screen.getAllByRole('spinbutton') as HTMLInputElement[]
++    expect(inputs).toHaveLength(2)
++    expect(inputs[0].value).toBe('')
++    expect(inputs[0].placeholder).toBe('20.00')
++    expect(inputs[1].value).toBe('12')
++    expect(screen.getAllByText('Default')).toHaveLength(1)
++    expect(screen.getAllByLabelText(/Reset depth to the bin default/)).toHaveLength(1)
++  })
++
++  it('reports an override typed on the card', () => {
++    const onSetDepthOverride = vi.fn()
++    render(<PlacedToolsCard tools={[tool()]} defaultCutoutDepth={20} maxCutoutDepth={30}
++      onSetDepthOverride={onSetDepthOverride} />)
++    const input = screen.getByRole('spinbutton')
++    fireEvent.change(input, { target: { value: '14' } })
++    fireEvent.blur(input)
++    expect(onSetDepthOverride).toHaveBeenLastCalledWith('p1', 14)
++  })
++
++  it('resets an override back to the inherited depth', () => {
++    const onSetDepthOverride = vi.fn()
++    render(<PlacedToolsCard tools={[tool({ depth_override: 12 })]} defaultCutoutDepth={20} maxCutoutDepth={30}
++      onSetDepthOverride={onSetDepthOverride} />)
++    fireEvent.click(screen.getByLabelText('Reset depth to the bin default (20.00 mm)'))
++    expect(onSetDepthOverride).toHaveBeenLastCalledWith('p1', null)
++  })
++
++  it('says so when nothing is placed', () => {
++    render(<PlacedToolsCard tools={[]} defaultCutoutDepth={20} maxCutoutDepth={30} onSetDepthOverride={() => {}} />)
++    expect(screen.getByText(/No tools placed/i)).toBeTruthy()
++  })
++})
+diff --git a/frontend/src/components/PlacedToolsCard.tsx b/frontend/src/components/PlacedToolsCard.tsx
+new file mode 100644
+index 0000000..5e162a1
+--- /dev/null
++++ b/frontend/src/components/PlacedToolsCard.tsx
+@@ -0,0 +1,47 @@
++'use client'
++
++import type { PlacedTool } from '@/types'
++import { DepthInput } from '@/components/BinEditorToolbar'
++
++interface Props {
++  tools: PlacedTool[]
++  defaultCutoutDepth: number
++  maxCutoutDepth: number
++  onSetDepthOverride: (placedToolId: string, depth: number | null) => void
++}
++
++// one card per placed tool: its name and its pocket depth. The depth follows the bin's
++// cutout depth until it is overridden — the Default chip marks the inherited state and the
++// reset arrow returns to it (tooltrace-style per-tool cards, on the Tracefinity flow).
++export function PlacedToolsCard({ tools, defaultCutoutDepth, maxCutoutDepth, onSetDepthOverride }: Props) {
++  const inherited = Math.min(maxCutoutDepth, Math.max(5, defaultCutoutDepth)).toFixed(2)
++  return (
++    <div className="glass rounded-[10px] px-3 py-3" data-testid="placed-tools-card">
++      <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px] mb-2">Tools</h3>
++      {tools.length === 0 ? (
++        <p className="text-[11px] text-text-muted">No tools placed yet.</p>
++      ) : (
++        <ul className="space-y-1.5">
++          {tools.map((t) => (
++            <li
++              key={t.id}
++              className="flex items-center justify-between gap-1 text-[11px] text-text-secondary"
++              title={`Pocket depth for ${t.name || 'this tool'} (mm). Inherits the bin's cutout depth (${inherited} mm) until set.`}
++            >
++              <span className="truncate">{t.name || 'Tool'}</span>
++              <span className="flex items-center gap-1 flex-shrink-0">
++                <DepthInput
++                  value={t.depth_override}
++                  defaultDepth={defaultCutoutDepth}
++                  maxDepth={maxCutoutDepth}
++                  onCommit={(d) => onSetDepthOverride(t.id, d)}
++                  resetKey={`sidebar:${t.id}`}
++                />
++              </span>
++            </li>
++          ))}
++        </ul>
++      )}
++    </div>
++  )
++}

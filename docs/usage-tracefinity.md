@@ -166,6 +166,12 @@ printer), **Standard** (1.0 mm, the default), **Loose** (2.0 mm, easy drop-in) a
 (3.0 mm, foam or a rough printer). A click writes the value; the slider stays for anything in
 between and the active preset is highlighted.
 
+**Pocket depth per tool.** The Depth field of the selected tool or hole shows a `Default`
+chip while it follows the bin's Cutout Depth, and a reset arrow once you have typed a value
+of your own — the arrow returns to the bin default. The sidebar's **Tools** card lists every
+placed tool with the same field, so a bin with a mix of inherited and overridden depths reads
+at a glance.
+
 Two helpers sit in the bin editor (upstream has neither; they come from
 `patches/tracefinity-bin-layout.patch`):
 

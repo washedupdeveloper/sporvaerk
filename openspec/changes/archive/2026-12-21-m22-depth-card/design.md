@@ -1,0 +1,7 @@
+# Design — m22-depth-card
+
+| # | Decision | Options rejected | Falsifier |
+| --- | --- | --- | --- |
+| D1 | `DepthInput` becomes the shared depth control: a **`Default` chip** when `depth_override` is null (title names the inherited depth) and a **reset-arrow button** (`RotateCcw`, aria-label `Reset depth to the bin default (<mm> mm)`) when set, replacing the `×`. | Keeping the bare `×` and empty placeholder (the state was only implied); a text button "Reset" (the toolbar row is tight). | `BinEditorToolbar.depth.test.tsx` new case (Default chip with null, no reset; reset click -> null with `14.25 mm` default capped by max); `PlacedToolsCard.test.tsx` (Default count, reset click -> null). |
+| D2 | The card lives in the **left sidebar** under Dimensions as `PlacedToolsCard` (name + `DepthInput`, same default/max as the canvas), wired by `handleToolDepthOverride` through `handlePlacedToolsChange`. | A card per tool in the canvas (occludes the layout); a floating list (more chrome); selection sync from the card (extra plumbing, not needed to read and set depths). | `PlacedToolsCard.test.tsx` (list, Default vs 12, override commit, reset, empty state); page sidebar shows it live. |
+| D3 | No change to the backend: `depth_override` already persists per placed tool and per hole through the existing bin PUT. | A new route (none needed). | The card's `onCommit` ends in `handlePlacedToolsChange`, the same path the canvas uses (BinEditor `setCutoutDepthOverride`). |

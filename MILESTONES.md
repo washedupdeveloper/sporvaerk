@@ -496,3 +496,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   reads 40x24mm.
 - New `patches/tracefinity-editor-chips.patch`; new `BinConfigurator.clearance.test.tsx`
   (2 tests) + a ToolEditor notch test.
+
+## M22 — Per-tool depth card, a depth field that says Default (done)
+
+- `DepthInput` (selected tool, selected hole) shows a `Default` chip while `depth_override` is
+  null and a reset-arrow button — `Reset depth to the bin default (<mm> mm)` — once it is
+  set, replacing the `×`; the placeholder keeps showing the inherited depth.
+- The bin sidebar gains a **Tools** card (`PlacedToolsCard`): every placed tool with its name
+  and the same depth control, wired to `placedTools` via `handleToolDepthOverride`.
+- New `patches/tracefinity-depth-card.patch`; `PlacedToolsCard.test.tsx` (4 tests) and a
+  BinEditorToolbar depth test.
