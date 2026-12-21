@@ -18,3 +18,7 @@
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 15 files / 126 tests passed (`cutouts.test.ts` 17 tests incl. 8 new; `ToolEditor.test.tsx` 30 tests incl. 6 drag tests) |
 | Surface proof | `nix build .#checks.x86_64-linux.tracefinity-surface -L` | PASS, message names three cutouts drawn by dragging |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks) |
+| Live (phoenix) | `nix flake update sporvaerk` -> d276860, `sudo nixos-rebuild switch --flake .#workstation` (commit aaa6657) | pushed 3fca748..d276860; service active; `/health` 200, UI 200 |
+| Live frontend | fetched `/_next/static/chunks/44w8z-9ibs_no.js` (HTTP 200, 48 KB) from the launcher's `kq5vhqwss…-tracefinity-frontend-0.12.0` | `Pill` x2, `Rounded square` x2, `Sphere` x2; `Stadium slot (finger)` nowhere in the build |
+| Live backend source | the launcher's `br6hd45j…-tracefinity-0.12.0-src` | `rounded_square` 6 hits in `backend/app/services/stl_generator_manifold.py` |
+| OpenSpec | `nix run .#openspec -- validate --all --strict` | 9/9 after archive (+3 added, -1 removed) |
