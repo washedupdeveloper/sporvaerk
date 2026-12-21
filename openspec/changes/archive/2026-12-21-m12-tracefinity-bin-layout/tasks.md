@@ -22,7 +22,7 @@
 | Surface check | `nix build .#checks.x86_64-linux.tracefinity-surface -L` | PASS: help is side-effect free, version 0.12.0, unknown args refused, stadium slot shipped, birefnet-lite default, nest and rotation readout shipped |
 | E2E | `nix build .#checks.x86_64-linux.e2e-tracefinity -L` | `all scenarios passed` — 13 nest scenarios incl. gap 2.15 mm at 2 mm padding, 4×4 grid, deterministic, reload drift < 1e-6 mm, watertight STL 576 871.9 mm³; `PASS no children survive the launcher` |
 | Gate | `nix flake check --keep-going` | `all checks passed!` |
-| Live | served UI + nest endpoint on 127.0.0.1:3000 | pending (recorded after phoenix switch) |
+| Live | phoenix `nixos-rebuild switch --flake .#workstation`; `curl http://127.0.0.1:3000/bins/<id>` chunk greps; `POST /api/bins/<probe>/nest` | service `active`, health 200, ui 200; served chunks contain `Nest tools` (0sv6s9lk_smdp.js) and `rotate-readout` (35-qmi648s--m.js); probe bin 6×3 → nest p=2 → **5×3, rotations 180°/0°**, `nest_padding 2.0`, probe deleted; the user's `pliers-combo` left untouched (4×5, rotations 86.35°/91.72°) |
 
 ## Measured on the real pair (bahco-4130 + bahco-2101g, clearance 1.0, inset 2.6)
 
