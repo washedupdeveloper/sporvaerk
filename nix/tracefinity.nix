@@ -39,6 +39,7 @@ let
       ./../patches/tracefinity-cutout-snap.patch
       ./../patches/tracefinity-editor-chips.patch
       ./../patches/tracefinity-depth-card.patch
+      ./../patches/tracefinity-flow-strip.patch
     ];
   };
 
@@ -365,6 +366,7 @@ in
           src/components/BinConfigurator.padding.test.tsx \
           src/components/BinConfigurator.clearance.test.tsx \
           src/components/PlacedToolsCard.test.tsx \
+          src/components/FlowStrip.test.tsx \
           src/components/BinConfigurator.optimise.test.tsx \
           src/components/AuthGate.test.tsx \
           src/components/BinEditorToolbar.rotation.test.tsx \

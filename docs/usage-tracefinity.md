@@ -166,6 +166,11 @@ printer), **Standard** (1.0 mm, the default), **Loose** (2.0 mm, easy drop-in) a
 (3.0 mm, foam or a rough printer). A click writes the value; the slider stays for anything in
 between and the active preset is highlighted.
 
+**Flow strip.** Above the library a thin strip reads **Tools › Layout › 3D › Export** with
+each step ticked, highlighted or dimmed: Tools until the first tool is placed, Layout until
+the STL exists, then Export once it does. It is a reading of the state — the bin stays freely
+editable.
+
 **Pocket depth per tool.** The Depth field of the selected tool or hole shows a `Default`
 chip while it follows the bin's Cutout Depth, and a reset arrow once you have typed a value
 of your own — the arrow returns to the bin default. The sidebar's **Tools** card lists every

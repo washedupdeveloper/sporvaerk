@@ -1,0 +1,127 @@
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index fdf10fb..26ff62e 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -14,6 +14,7 @@ import type { BinConfig, BinData, PlacedTool, TextLabel } from '@/types'
+ import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert } from 'lucide-react'
+ import { Breadcrumb } from '@/components/Breadcrumb'
+ import { PlacedToolsCard } from '@/components/PlacedToolsCard'
++import { FlowStrip } from '@/components/FlowStrip'
+ import { Alert } from '@/components/Alert'
+ import { useDebouncedSave } from '@/hooks/useDebouncedSave'
+ import { useProjectSource } from '@/hooks/useProjectSource'
+@@ -646,6 +647,10 @@ export default function BinPage() {
+ 
+       {/* right of sidebar: library on top, then canvas + 3D preview below */}
+       <div className="flex-1 min-w-0 flex flex-col">
++        {/* flow strip - where the bin is in Tools -> Layout -> 3D -> Export */}
++        <div className="flex-shrink-0 bg-surface border-b border-border px-3 py-1.5">
++          <FlowStrip placedCount={placedTools.length} generated={!!stlUrl} canExport={!!hasExports} />
++        </div>
+         {/* library strip - full width */}
+         <div className="flex-shrink-0 bg-surface border-b border-border px-3 py-2">
+           <ToolBrowser
+diff --git a/frontend/src/components/FlowStrip.test.tsx b/frontend/src/components/FlowStrip.test.tsx
+new file mode 100644
+index 0000000..6974ebe
+--- /dev/null
++++ b/frontend/src/components/FlowStrip.test.tsx
+@@ -0,0 +1,43 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it } from 'vitest'
++import { cleanup, render, screen } from '@testing-library/react'
++import { FlowStrip } from './FlowStrip'
++
++afterEach(cleanup)
++
++function states() {
++  return [...screen.getByTestId('flow-strip').querySelectorAll('li > span[data-state]')]
++    .map(s => [s.getAttribute('data-step'), s.getAttribute('data-state'), s.getAttribute('aria-current')])
++}
++
++describe('flow strip', () => {
++  it('starts on Tools when the bin is empty', () => {
++    render(<FlowStrip placedCount={0} generated={false} canExport={false} />)
++    expect(states()).toEqual([
++      ['Tools', 'current', 'step'],
++      ['Layout', 'pending', null],
++      ['3D', 'pending', null],
++      ['Export', 'pending', null],
++    ])
++  })
++
++  it('points at Layout once a tool is placed and the bin is generating', () => {
++    render(<FlowStrip placedCount={2} generated={false} canExport={false} />)
++    expect(states()).toEqual([
++      ['Tools', 'done', null],
++      ['Layout', 'current', 'step'],
++      ['3D', 'pending', null],
++      ['Export', 'pending', null],
++    ])
++  })
++
++  it('marks Tools, Layout and 3D done and points at Export once the STL exists', () => {
++    render(<FlowStrip placedCount={2} generated canExport />)
++    expect(states()).toEqual([
++      ['Tools', 'done', null],
++      ['Layout', 'done', null],
++      ['3D', 'done', null],
++      ['Export', 'current', 'step'],
++    ])
++  })
++})
+diff --git a/frontend/src/components/FlowStrip.tsx b/frontend/src/components/FlowStrip.tsx
+new file mode 100644
+index 0000000..bdc7834
+--- /dev/null
++++ b/frontend/src/components/FlowStrip.tsx
+@@ -0,0 +1,49 @@
++'use client'
++
++import { Check } from 'lucide-react'
++
++interface Props {
++  placedCount: number
++  generated: boolean
++  canExport: boolean
++}
++
++type StepState = 'done' | 'current' | 'pending'
++
++// Tools -> Layout -> 3D -> Export, at a glance: what is done, what is next. The bin editor
++// stays freely editable (unlike a wizard) — this is a reading of the state, not a gate.
++export function FlowStrip({ placedCount, generated, canExport }: Props) {
++  const steps: { label: string; state: StepState }[] = [
++    { label: 'Tools', state: placedCount > 0 ? 'done' : 'current' },
++    { label: 'Layout', state: placedCount === 0 ? 'pending' : generated ? 'done' : 'current' },
++    { label: '3D', state: generated ? 'done' : 'pending' },
++    { label: 'Export', state: generated && canExport ? 'current' : 'pending' },
++  ]
++  const look: Record<StepState, string> = {
++    done: 'text-text-muted',
++    current: 'text-accent bg-accent-muted border border-accent rounded-[6px] px-1.5',
++    pending: 'text-text-muted/60',
++  }
++  return (
++    <ol className="flex items-center gap-2 text-[11px]" aria-label="Bin steps" data-testid="flow-strip">
++      {steps.map((s, i) => (
++        <li key={s.label} className="flex items-center gap-2">
++          {i > 0 && <span className="text-text-muted/40" aria-hidden="true">›</span>}
++          <span
++            data-step={s.label}
++            data-state={s.state}
++            aria-current={s.state === 'current' ? 'step' : undefined}
++            className={`flex items-center gap-1 ${look[s.state]}`}
++          >
++            {s.state === 'done' ? (
++              <Check className="w-3 h-3" aria-hidden="true" />
++            ) : (
++              <span className="tabular-nums" aria-hidden="true">{i + 1}</span>
++            )}
++            {s.label}
++          </span>
++        </li>
++      ))}
++    </ol>
++  )
++}

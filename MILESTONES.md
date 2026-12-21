@@ -506,3 +506,10 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   and the same depth control, wired to `placedTools` via `handleToolDepthOverride`.
 - New `patches/tracefinity-depth-card.patch`; `PlacedToolsCard.test.tsx` (4 tests) and a
   BinEditorToolbar depth test.
+
+## M23 — Flow strip: Tools › Layout › 3D › Export (done)
+
+- `FlowStrip` above the library strip in the bin editor: each step done (check), current
+  (`aria-current="step"`, accent) or pending, from `placedTools.length`, `!!stlUrl`,
+  `hasExports`. A reading of the state, not a gate.
+- New `patches/tracefinity-flow-strip.patch`; `FlowStrip.test.tsx` (3 states).
