@@ -77,6 +77,11 @@ Width, Height and Corner radius for the rounded square, Radius for the sphere, S
 square, and Rotation for the rectangular shapes. Type a value and press Enter; it is
 clamped like the drag handles and mirrored onto the partner when symmetric editing is on.
 
+Rotation snaps to the quarter turns: dragging the rotation handle — or drawing the pill —
+locks onto 0/90/180/270 degrees when it is within 7 degrees of one, the same magnet the bin
+editor uses for tools; hold Shift while dragging for a free angle. Values typed in the
+Rotation field are taken exactly.
+
 Every cutout cuts to the bin's **Cutout Depth** (or the per-cutout Depth override). The pill
 and the rounded square cut flat-bottomed pockets at that depth; the ball dish is lowered so
 its bowl bottoms out on the same floor (`depth − radius` below the surface), so past the

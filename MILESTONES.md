@@ -475,3 +475,14 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   + ~4 mm of glove), parameters to tweak it.
 - New `patches/tracefinity-cutout-params.patch` (applied last); backend tests 2 new cases,
   frontend 6 new tests.
+
+## M20 — Cutout rotation snaps to quarter turns (done)
+
+- Dragging a cutout's rotation handle snaps to 0/90/180/270 within 7 degrees (Shift for
+  free), using the bin editor's `snapRotationDegrees`; drawing a pill snaps its angle the
+  same way (`cutoutFromDrag(..., { snapAngle })`, Shift disables it). Typed rotations are
+  exact.
+- New `patches/tracefinity-cutout-snap.patch`; tests in `cutouts.test.ts` (4 snapping
+  cases) and `ToolEditor.test.tsx` (rotate-handle snap, shift-free).
+- `docs/research/tooltrace-ux-notes.md` records the tooltrace designer observations and a
+  ranked idea list for the editor.

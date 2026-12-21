@@ -21,4 +21,3 @@
 | Live bundle | `/_next/static/chunks/2e8wiobkje5u3.js` (HTTP 200, 51 KB) from the launcher's `df1p72rdb…-tracefinity-frontend-0.12.0` | `Cutout length`, `Cutout thickness`, `Corner radius`, `Cutout rotation`, `Rounded square` |
 | Live gizmo (browser, 764 x 385 px canvas) | selected a stadium cutout, read the handle radii against `unitsPerPx = 2.1489` | 4 corner handles at 12.89 units = **6 px**; rotation handle 21.49 units = **10 px**; inspector labels Length / Thickness / Rotation |
 | Live backend source | launcher's `4arbzzlb…-tracefinity-0.12.0-src` | `corner_radius` 4 hits in `stl_generator_manifold.py` (cutter + chamfer + helper) |
-

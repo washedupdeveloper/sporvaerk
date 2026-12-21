@@ -36,6 +36,7 @@ let
       ./../patches/tracefinity-logo-sporvaerk.patch
       ./../patches/tracefinity-cutouts.patch
       ./../patches/tracefinity-cutout-params.patch
+      ./../patches/tracefinity-cutout-snap.patch
     ];
   };
 
