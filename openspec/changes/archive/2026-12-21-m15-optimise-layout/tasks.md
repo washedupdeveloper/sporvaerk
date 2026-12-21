@@ -19,3 +19,6 @@
 | Optimiser vs nest on the real pair | `/tmp/m15_check.py` (live `/api/tools` points) | c1/p0: 4x3 wide ↔ 3x4 tall (12); c1/p2: 5x3 ↔ 3x5 (15); c5/p5: 5x4 ↔ 4x5 (20); `layout_violations == []` in all |
 | Synthetic 3-tool case | `/tmp/m15_check.py` | nest 4x4 (16 cells) vs optimise 5x3 (15 cells wide / 3x5 tall) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` |
+| Live (phoenix) | `nix flake update sporvaerk` -> 82fd282, `sudo nixos-rebuild switch --flake .#workstation` (commit a9fb7d4) | service active, `/health` 200, UI 200 |
+| Live bundle | grep the launcher's frontend store path (`xmsfihnrbb...-tracefinity-frontend-0.12.0`) and serve the chunks | `Optimise layout` and `Container orientation` in chunks `000bypnz5hx9l.js` and `0mrm5cc4pq5sl.js` (HTTP 200, 24 KB / 47 KB) |
+| Live optimise on the real pair | probe bin with bahco-4130 + bahco-2101g (clearance 1): `POST /api/bins/{id}/optimise` at padding 0 / 2 / 5, wide then tall | wide 4x3, 5x3, 6x3 (12 / 15 / 18 cells), tall 3x4, 3x5, 3x6; quarter-turn rotations [0,180] / [270,90]; `nest_padding` stored; empty bin -> 400 `bin has no tools placed`; probe deleted |
