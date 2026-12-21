@@ -56,7 +56,7 @@ index 758b692..8b3203b 100644
  
  class CreateBinRequest(BaseModel):
 diff --git a/backend/app/services/stl_generator_manifold.py b/backend/app/services/stl_generator_manifold.py
-index 994f20e..26a3e5f 100644
+index 994f20e..64ddb73 100644
 --- a/backend/app/services/stl_generator_manifold.py
 +++ b/backend/app/services/stl_generator_manifold.py
 @@ -10,7 +10,7 @@ import time
@@ -68,10 +68,19 @@ index 994f20e..26a3e5f 100644
  
  logger = logging.getLogger(__name__)
  
-@@ -1118,6 +1118,27 @@ def _make_finger_holes(
+@@ -1118,6 +1118,34 @@ def _make_finger_holes(
      return mf.Manifold.batch_boolean(cutters, mf.OpType.Add)
  
  
++def _channel_carrier(config: GenerateRequest) -> ScaledPolygon | None:
++    """The synthetic, outline-less polygon that carries the bin's finger channels."""
++    channels = getattr(config, "channels", None) or []
++    if not channels:
++        return None
++    fholes = [ScaledFingerHole.from_finger_hole(c) for c in channels]
++    return ScaledPolygon("channels", [], "channels", fholes, [], depth_override=None)
++
++
 +def _make_finger_channels(
 +    config: GenerateRequest,
 +    wall_top_z: float,
@@ -85,18 +94,16 @@ index 994f20e..26a3e5f 100644
 +    so it is cut with the very same cutters at the global cutout depth unless it carries a
 +    depth_override. Returns None when the bin has no channels.
 +    """
-+    channels = getattr(config, "channels", None) or []
-+    if not channels:
++    carrier = _channel_carrier(config)
++    if carrier is None:
 +        return None
-+    fholes = [ScaledFingerHole.from_finger_hole(c) for c in channels]
-+    carrier = ScaledPolygon("channels", [], "channels", fholes, [], depth_override=None)
 +    return _make_finger_holes([carrier], config, wall_top_z, max_depth, offset_x, offset_y)
 +
 +
  def _make_finger_hole_chamfers(
      polygons: list[ScaledPolygon],
      config,
-@@ -1497,6 +1518,14 @@ class ManifoldSTLGenerator:
+@@ -1497,13 +1525,24 @@ class ManifoldSTLGenerator:
                  cutters.append(fholes)
              logger.info("finger holes: %.2fs", time.monotonic() - t1)
  
@@ -111,6 +118,17 @@ index 994f20e..26a3e5f 100644
              chamfer_size = getattr(config, 'cutout_chamfer', 0.0)
              if chamfer_size > 0:
                  t1 = time.monotonic()
+                 chamfers = _make_chamfer_cutouts(polygons, config, wall_top_z, chamfer_size, max_depth, offset_x, offset_y)
+                 if chamfers:
+                     cutters.append(chamfers)
+-                fh_chamfers = _make_finger_hole_chamfers(polygons, config, wall_top_z, chamfer_size, max_depth, offset_x, offset_y)
++                # a channel's top edge is chamfered like the finger holes around it
++                carrier = _channel_carrier(config)
++                hole_polys = [*polygons, carrier] if carrier is not None else polygons
++                fh_chamfers = _make_finger_hole_chamfers(hole_polys, config, wall_top_z, chamfer_size, max_depth, offset_x, offset_y)
+                 if fh_chamfers:
+                     cutters.append(fh_chamfers)
+                 logger.info("chamfer cutouts: %.2fs", time.monotonic() - t1)
 diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
 index 719e988..2038f39 100644
 --- a/frontend/src/app/bins/[id]/page.tsx

@@ -100,7 +100,10 @@ may cross the tool outlines it joins, and since it cuts to the same depth as the
 turns them into one slot (the finger reaches every tool along it). Its Depth field sets its
 own cutout depth; **Remove cutout**
 deletes only the channel. Channels are saved with the bin, survive edits to any tool and are
-cut into the STL at the pocket depth. (Foam / DXF exports still follow tool outlines only.)
+cut into the STL at the pocket depth. With a cutout chamfer set, the channel's top edge is
+chamfered like the finger holes (clamped to its own depth). (Tracefinity has no foam / DXF
+export: foam cut sheets come from the planner's `outline2tray` -> `tray2foam` flow, which
+never sees a bin or a channel.)
 
 **Centred cutouts.** A cutout is placed as one cutout, its centre aligned to the tool's
 centre line — the middle of the outline's bounding box, perpendicular to its longer side

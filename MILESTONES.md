@@ -623,3 +623,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   `cutout_depth`, so their union is one opening of one depth (new backend join test).
 - `patches/tracefinity-finger-channels.patch` regenerated; +1 frontend test (4 in
   `BinEditor.channels.test.tsx`), +1 backend test (6 in `test_tracefinity_channels.py`).
+
+## M34 — A channel's top edge is chamfered like the pockets (done)
+
+- `_channel_carrier(config)` extracted; the chamfer pass hands the carrier to
+  `_make_finger_hole_chamfers`, so `cutout_chamfer > 0` eases the channel's top edge and
+  clamps it to the channel's own depth - 1 mm. The foam/DXF leftover is closed as moot:
+  Tracefinity has no DXF/foam export (the foam flow is the planner's `outline2tray` ->
+  `tray2foam`, which never sees a bin or a channel).
+- `patches/tracefinity-finger-channels.patch` regenerated; +3 backend tests
+  (`test_tracefinity_channels.py` now 21).

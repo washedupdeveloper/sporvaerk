@@ -3,7 +3,13 @@ import pytest
 
 from app.models.schemas import BinModel, BinUpdateRequest, FingerHole, GenerateRequest
 from app.services.polygon_scaler import ScaledPolygon
-from app.services.stl_generator_manifold import _make_finger_channels, _make_polygon_cutouts
+from app.services.stl_generator_manifold import (
+    ManifoldSTLGenerator,
+    _channel_carrier,
+    _make_finger_channels,
+    _make_finger_hole_chamfers,
+    _make_polygon_cutouts,
+)
 
 
 def _channel(**kw):
@@ -76,3 +82,46 @@ def test_channel_and_pocket_cut_from_the_same_top_to_the_same_floor():
     overlap_x = min(pb[3], cb[3]) - max(pb[0], cb[0])
     overlap_y = min(pb[4], cb[4]) - max(pb[1], cb[1])
     assert overlap_x > 1.0 and overlap_y > 1.0, (overlap_x, overlap_y)
+
+
+def test_channel_top_edge_is_chamfered_like_a_finger_hole():
+    cfg = GenerateRequest(cutout_depth=12.0, cutout_chamfer=2.0, channels=[_channel()])
+    carrier = _channel_carrier(cfg)
+    assert carrier is not None
+    chamfer = _make_finger_hole_chamfers(
+        [carrier], cfg, wall_top_z=30.0, chamfer_size=2.0, max_depth=20.0, offset_x=0.0, offset_y=0.0
+    )
+    assert chamfer is not None
+    bb = chamfer.bounding_box()
+    assert (bb[3] - bb[0]) == pytest.approx(64.0, abs=0.4)
+    assert (bb[4] - bb[1]) == pytest.approx(30.0, abs=0.4)
+    assert bb[2] == pytest.approx(28.0, abs=0.01)
+    assert bb[5] == pytest.approx(30.01, abs=0.02)
+
+
+def test_channel_chamfer_is_clamped_to_the_channel_depth():
+    # a 4 mm override resolves to the 5 mm minimum pocket -> eff chamfer = min(5, 5 - 1) = 4 mm
+    cfg = GenerateRequest(cutout_depth=12.0, cutout_chamfer=5.0, channels=[_channel(depth_override=4.0)])
+    chamfer = _make_finger_hole_chamfers(
+        [_channel_carrier(cfg)], cfg, wall_top_z=30.0, chamfer_size=5.0, max_depth=20.0, offset_x=0.0, offset_y=0.0
+    )
+    assert chamfer is not None
+    bb = chamfer.bounding_box()
+    assert (bb[5] - bb[2]) == pytest.approx(4.01, abs=0.05)
+    assert (bb[3] - bb[0]) == pytest.approx(68.0, abs=0.5)
+
+
+def test_bin_generation_chamfers_the_channel(tmp_path):
+    gen = ManifoldSTLGenerator()
+    # the pocket and the channel do not overlap, so the whole channel rim is a material edge
+    poly = ScaledPolygon("p1", [(8.0, 8.0), (40.0, 8.0), (40.0, 40.0), (8.0, 40.0)], "test")
+    base = dict(grid_x=2, grid_y=2, height_units=4, magnets=False, stacking_lip=False, bed_size=0, cutout_depth=12.0)
+    ch = [_channel(x=47.0, y=60.0, width=52.0)]
+    a, _ = gen.generate_bin([poly], GenerateRequest(**base), str(tmp_path / "a.stl"))
+    b, _ = gen.generate_bin([poly], GenerateRequest(**base, channels=ch), str(tmp_path / "b.stl"))
+    c, _ = gen.generate_bin([poly], GenerateRequest(**base, cutout_chamfer=2.0), str(tmp_path / "c.stl"))
+    d, _ = gen.generate_bin([poly], GenerateRequest(**base, cutout_chamfer=2.0, channels=ch), str(tmp_path / "d.stl"))
+    tool_chamfer = a.volume() - c.volume()
+    channel_chamfer = (b.volume() - d.volume()) - tool_chamfer
+    assert tool_chamfer > 0.0
+    assert channel_chamfer > 100.0
