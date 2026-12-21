@@ -49,15 +49,30 @@ read.
 Model weights are fixed-output derivations, so the first trace needs no network. The pin is
 checked against upstream's md5 table in `nix/tracefinity.nix`.
 
-## Finger slots (stadium)
+## Cutouts (pill, rounded square, sphere)
 
-The tool editor's cutout menu has **Stadium slot (finger)** — the capsule finger pocket
-tooltrace draws (a tube with rounded ends), added as a local patch on the 0.12.0 tag
-(`patches/tracefinity-stadium-finger-slot.patch`, see
-`docs/research/tooltrace-vs-tracefinity.md`). It creates a 40 x 20 mm capsule by default;
-drag a corner to change its length and diameter, use the rotation handle, and it is cut
-through the pocket depth like the rectangle finger holes (chamfer respected). `width` is the
-overall length, `height` the diameter of the rounded ends.
+The tool editor's cutout menu offers three shapes, all placed by dragging:
+
+- **Pill** — the capsule finger slot (a stadium, 40 x 20 mm by default): press at one end and
+  drag to the other; the length and the angle come from the drag, the thickness is 20 mm.
+  (`width` is the overall length, `height` the diameter of the rounded ends.)
+- **Rounded square** — a rounded-corner pocket (20 x 20 mm by default, corner radius a fifth
+  of the short side): press at a corner and drag to the opposite one.
+- **Sphere** — a ball dish (15 mm radius by default): press on one edge and drag to the
+  other; the drag is the diameter.
+
+A press without a drag (under 2 mm) is a click and places the default size at that point. The
+cutout is committed when the button is released, and the click that follows a release does
+not add a second one. In Select mode a cutout moves by dragging, resizes from its handles and
+— for the pill and the rounded square — rotates from the handle above it.
+
+Every cutout cuts to the bin's **Cutout Depth** (or the per-cutout Depth override). The pill
+and the rounded square cut flat-bottomed pockets at that depth; the ball dish is lowered so
+its bowl bottoms out on the same floor (`depth − radius` below the surface), so past the
+radius the opening narrows, and the dish never goes deeper than the ball's diameter. Shapes
+saved by older tools (cylinder, square, rectangle, filleted rectangle) keep generating as
+before; they are only gone from the menu. The rotation handle now matches the generated cut —
+a rotated cutout used to be cut mirrored relative to the canvas.
 
 ## No login (open auth)
 

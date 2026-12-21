@@ -16,8 +16,10 @@ let
   # pocket tooltrace draws, a tube with rounded ends (tooltrace-vs-tracefinity.md) -- the
   # bin-layout helpers (quarter-turn rotation snapping with a degree readout, Nest tools
   # with a parametric padding, Optimise layout), the brand rename that makes the HTML
-  # title, header and setup/login copy say sporvaerk, and the sporvaerk logo (icons in
-  # public/ come from assets/logo/). They apply in order.
+  # title, header and setup/login copy say sporvaerk, the sporvaerk logo (icons in
+  # public/ come from assets/logo/), and the three-cutout palette (pill, rounded square,
+  # sphere) drawn by dragging, with the ball dish reaching the cutout depth. They apply in
+  # order.
   src = pkgs.applyPatches {
     name = "tracefinity-${version}-src";
     src = pkgs.fetchFromGitHub {
@@ -31,6 +33,7 @@ let
       ./../patches/tracefinity-bin-layout.patch
       ./../patches/tracefinity-brand-sporvaerk.patch
       ./../patches/tracefinity-logo-sporvaerk.patch
+      ./../patches/tracefinity-cutouts.patch
     ];
   };
 
@@ -259,8 +262,11 @@ in
             echo "unknown argument accepted" >&2; exit 1
           fi
           grep -q 'unknown argument' err.txt
-          # the patched editor ships the stadium finger slot (the build compiled the patched TS)
-          grep -rq 'Stadium slot' ${frontend}
+          # the three-cutout palette is in the bundle (the build compiled the patched TS):
+          # pill, rounded square, sphere, drawn by dragging
+          grep -rq 'Rounded square' ${frontend}
+          grep -rq 'Pill' ${frontend}
+          grep -rq 'Sphere' ${frontend}
           # the bin-layout patch is in the bundle: the Nest button, the Padding control and
           # the live rotation readout
           grep -rq 'Nest tools' ${frontend}
@@ -277,7 +283,7 @@ in
           test -f ${frontend}/public/favicon-32.png
           test -f ${frontend}/public/apple-touch-icon.png
           test ! -e ${frontend}/public/favicon.svg
-          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer, nest, optimise layout, rotation readout, the sporvaerk brand and logo shipped" > $out
+          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, three cutouts drawn by dragging, birefnet-lite default tracer, nest, optimise layout, rotation readout, the sporvaerk brand and logo shipped" > $out
         '';
 
     # The stadium finger slot patch: schema, capsule profile, cutter, chamfer, bin volume.
@@ -292,6 +298,22 @@ in
           export HOME=$TMPDIR
           export PYTHONPATH=$TMPDIR/backend
           pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_stadium.py} | tee $out
+          test ''${PIPESTATUS[0]} -eq 0
+        '';
+
+    # The three cutouts: rounded square cutter/chamfer, the ball dish reaching the cutout
+    # depth (capped at its diameter), the rotation direction, a bin with all three.
+    unit-tracefinity-cutouts =
+      pkgs.runCommand "unit-tracefinity-cutouts"
+        {
+          nativeBuildInputs = [ testEnv ];
+        }
+        ''
+          cp -r ${src}/backend backend
+          chmod -R u+w backend
+          export HOME=$TMPDIR
+          export PYTHONPATH=$TMPDIR/backend
+          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';
 
@@ -332,6 +354,7 @@ in
         export HOME=$TMPDIR
         pnpm exec vitest run \
           src/lib/rotation.test.ts \
+          src/lib/cutouts.test.ts \
           src/lib/binPadding.test.ts \
         src/lib/padding.test.ts \
           src/components/BinConfigurator.padding.test.tsx \

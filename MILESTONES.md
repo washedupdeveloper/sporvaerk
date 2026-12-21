@@ -441,3 +441,20 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Checks: `tracefinity-surface` asserts the icon files exist, `icon-96.png` is referenced and
   `favicon.svg` is gone; e2e checks the served HTML links, PNG/ICO magic bytes, and
   `/favicon.svg` → 404.
+
+## M18 — Three cutouts, drawn by dragging (done)
+
+- The tool editor's cutout menu offers three shapes: **Pill** (stadium, 40 x 20 mm),
+  **Rounded square** (new `rounded_square` shape, 20 x 20 mm, corner radius 20 % of the short
+  side, flat floor) and **Sphere** (the ball dish, r15). Older shapes stay valid in the schema,
+  the generator and the overlay, so saved tools keep cutting.
+- A press in a cutout mode starts a draw: the drag spans the whole shape (pill end to end —
+  length and angle from the drag — rounded square corner to corner, sphere edge to edge) with
+  a live preview; the release commits it and the click that follows is ignored; a release
+  under 2 mm is a click placing the default size at the press point.
+- The ball dish now reaches the resolved cutout depth: centre `depth − radius` below the top,
+  capped at `2r − 0.5 mm`, chamfer ring sized to the narrowed rim. A rotated cutout is cut
+  with the sign the canvas draws (was mirrored).
+- New `patches/tracefinity-cutouts.patch` (applied last), `unit-tracefinity-cutouts`
+  (`tests/test_tracefinity_cutouts.py`, 10 passed), `src/lib/cutouts.test.ts` + `ToolEditor`
+  drag tests in `unit-tracefinity-frontend`, surface greps the three labels.
