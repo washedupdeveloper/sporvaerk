@@ -508,7 +508,7 @@ index 0000000..5559204
 +                                final.interior_rings, final.rotation % 360.0)
 +    return [r for r in results if r is not None], gx, gy
 diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
-index 018a353..5c985c7 100644
+index 018a353..50202d6 100644
 --- a/frontend/src/app/bins/[id]/page.tsx
 +++ b/frontend/src/app/bins/[id]/page.tsx
 @@ -6,7 +6,7 @@ import { BinEditor } from '@/components/BinEditor'
@@ -524,7 +524,7 @@ index 018a353..5c985c7 100644
    requiredGridUnits,
  } from '@/lib/constants'
  import { useTheme } from '@/hooks/useTheme'
-+import { paddingViolations, requiredToolGapMm, requiredWallMarginMm } from '@/lib/padding'
++import { paddingViolations, requiredPocketGapMm, requiredPocketWallMm } from '@/lib/padding'
  import { cn } from '@/lib/utils'
  
  function InfoBanner({ children }: { children: React.ReactNode }) {
@@ -627,9 +627,9 @@ index 018a353..5c985c7 100644
                <div className="flex justify-between"><span>Width</span><span>{binW} mm</span></div>
                <div className="flex justify-between"><span>Depth</span><span>{binH} mm</span></div>
                <div className="flex justify-between"><span>Height</span><span>{(config.height_units * 7 + effectiveRimUnits * 7 + (config.stacking_lip ? 4.4 : 0)).toFixed(1)} mm</span></div>
-+              <div className="flex justify-between" title="Pocket gap between tools, and material from each pocket to the outer wall (inset + clearance + padding)">
++              <div className="flex justify-between" title="The rib kept between two pockets, and the material kept between a pocket and the inner bin wall (inset + padding)">
 +                <span>Padding</span>
-+                <span>{requiredToolGapMm(paddingFit).toFixed(1)} mm · wall {requiredWallMarginMm(paddingFit).toFixed(1)} mm</span>
++                <span>{requiredPocketGapMm(paddingFit).toFixed(1)} mm · wall {requiredPocketWallMm(paddingFit).toFixed(1)} mm</span>
 +              </div>
              </div>
            </div>
@@ -1300,10 +1300,10 @@ index 9a4395e..8f267aa 100644
  export function gridCellCount(gridX: number, gridY: number): number {
 diff --git a/frontend/src/lib/padding.test.ts b/frontend/src/lib/padding.test.ts
 new file mode 100644
-index 0000000..6b0667b
+index 0000000..8a2ad0c
 --- /dev/null
 +++ b/frontend/src/lib/padding.test.ts
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,99 @@
 +import { describe, expect, it } from 'vitest'
 +import {
 +  clampTranslation,
@@ -1312,6 +1312,8 @@ index 0000000..6b0667b
 +  paddingViolations,
 +  placementIsValid,
 +  polygonGap,
++  requiredPocketGapMm,
++  requiredPocketWallMm,
 +  requiredToolGapMm,
 +  requiredWallMarginMm,
 +} from './padding'
@@ -1333,6 +1335,8 @@ index 0000000..6b0667b
 +    // the wall needs the inset, the pocket clearance and the padding
 +    expect(requiredWallMarginMm(fit)).toBe(2.6 + 1 + 5)
 +    expect(haloRadiusMm(fit)).toBe(1 + 2.5)
++    expect(requiredPocketGapMm(fit)).toBe(5)
++    expect(requiredPocketWallMm(fit)).toBe(2.6 + 5)
 +    expect(interiorInsetMm(fit)).toBe(2.6)
 +    expect(interiorInsetMm({ ...fit, stackingLip: false })).toBe(1.6)
 +  })
@@ -1349,8 +1353,9 @@ index 0000000..6b0667b
 +    expect(v).toHaveLength(1)
 +    expect(v[0].kind).toBe('tool-gap')
 +    expect(v[0].toolIds).toEqual(['a', 'c'])
-+    expect(v[0].gapMm).toBeCloseTo(6.9, 6)
-+    expect(v[0].requiredMm).toBe(7)
++    // reported in pocket terms: the 6.9 mm outline gap minus both 1 mm clearances is 4.9 mm
++    expect(v[0].gapMm).toBeCloseTo(4.9, 6)
++    expect(v[0].requiredMm).toBe(5)
 +  })
 +
 +  it('flags a tool closer to the bin wall than inset + clearance + padding', () => {
@@ -1361,7 +1366,9 @@ index 0000000..6b0667b
 +    const v = paddingViolations([{ id: 'a', points: bad }], fit, 168, 168)
 +    expect(v).toHaveLength(1)
 +    expect(v[0].kind).toBe('wall')
-+    expect(v[0].gapMm).toBeCloseTo(8.5, 6)
++    // pocket edge is 8.5 - 1 clearance = 7.5 mm from the bin edge; padding needs 2.6 + 5 = 7.6
++    expect(v[0].gapMm).toBeCloseTo(7.5, 6)
++    expect(v[0].requiredMm).toBeCloseTo(7.6, 6)
 +  })
 +
 +  it('counts the far wall as well as the near wall', () => {
@@ -1398,10 +1405,10 @@ index 0000000..6b0667b
 +})
 diff --git a/frontend/src/lib/padding.ts b/frontend/src/lib/padding.ts
 new file mode 100644
-index 0000000..436ab6f
+index 0000000..61ace1d
 --- /dev/null
 +++ b/frontend/src/lib/padding.ts
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,262 @@
 +// Padding: the solid material kept between the tool pockets and between a pocket and the bin wall.
 +//
 +// The pocket cut for a tool is its outline grown by the cutout clearance. Two tools whose
@@ -1451,6 +1458,16 @@ index 0000000..436ab6f
 +/** Radius of the visible padding halo around an outline: the pocket plus half the rib. */
 +export function haloRadiusMm(fit: PaddingConfig): number {
 +  return fit.clearance + fit.padding / 2
++}
++
++/** The rib the padding asks for between two pockets (the padding itself). */
++export function requiredPocketGapMm(fit: PaddingConfig): number {
++  return fit.padding
++}
++
++/** The material the padding asks for between a pocket and the inner wall. */
++export function requiredPocketWallMm(fit: PaddingConfig): number {
++  return interiorInsetMm(fit) + fit.padding
 +}
 +
 +export function normaliseFit(fit: Partial<PaddingConfig> & { cutout_clearance?: number; nest_padding?: number }): PaddingConfig {
@@ -1579,26 +1596,31 @@ index 0000000..436ab6f
 +  const out: PaddingViolation[] = []
 +  const needGap = requiredToolGapMm(fit)
 +  const needWall = requiredWallMarginMm(fit)
++  // report in pocket terms: the outline gap minus both clearances is the rib the user sees
++  const needPocketGap = requiredPocketGapMm(fit)
++  const needPocketWall = requiredPocketWallMm(fit)
 +  for (let i = 0; i < tools.length; i++) {
 +    const margin = wallMargin(tools[i].points, binWidthMm, binHeightMm)
 +    if (margin < needWall - 1e-6) {
++      const pocketMargin = Math.max(0, margin - fit.clearance)
 +      out.push({
 +        kind: 'wall',
 +        toolIds: [tools[i].id],
-+        gapMm: Math.max(0, margin),
-+        requiredMm: needWall,
-+        message: `${Math.max(0, margin).toFixed(1)} mm to the wall, padding needs ${needWall.toFixed(1)} mm`,
++        gapMm: pocketMargin,
++        requiredMm: needPocketWall,
++        message: `${pocketMargin.toFixed(1)} mm from the wall, padding needs ${needPocketWall.toFixed(1)} mm`,
 +      })
 +    }
 +    for (let j = i + 1; j < tools.length; j++) {
 +      const gap = polygonGap(tools[i].points, tools[j].points, needGap + 1)
 +      if (gap < needGap - 1e-6) {
++        const pocketGap = Math.max(0, gap - 2 * fit.clearance)
 +        out.push({
 +          kind: 'tool-gap',
 +          toolIds: [tools[i].id, tools[j].id],
-+          gapMm: gap,
-+          requiredMm: needGap,
-+          message: `${gap.toFixed(1)} mm between pockets, padding needs ${needGap.toFixed(1)} mm`,
++          gapMm: pocketGap,
++          requiredMm: needPocketGap,
++          message: `${pocketGap.toFixed(1)} mm between pockets, padding needs ${needPocketGap.toFixed(1)} mm`,
 +        })
 +      }
 +    }
