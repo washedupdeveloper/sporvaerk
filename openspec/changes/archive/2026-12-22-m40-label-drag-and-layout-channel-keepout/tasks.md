@@ -16,4 +16,12 @@
 | e2e proof | `nix flake check --keep-going -L` | `all checks passed!`; e2e-tracefinity: PASS a finger channel is saved near the far corner, PASS nest keeps the finger channel inside the wall keep-out, PASS optimise keeps the finger channel inside the wall keep-out |
 | Type check | `nix build .#tracefinity --no-link` | rc 0 |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!` (pre-commit, treefmt, deadnix, statix, pins); openspec validate --all --strict 10 passed |
-| Live (phoenix) | pending | pending |
+| Live (phoenix) | `nix flake update sporvaerk` to 36a5331, then `sudo nixos-rebuild switch --flake .#workstation` | nixos-system-workstation-26.11.20261020.5adc508 (dnbbf8paihl8w3c1lab0bsvbqdf4ig53); service active; `/health` 200 |
+| Live backend source | `grep -c` in the launcher's TRACEFINITY_BACKEND | `clamp_channels_to_wall` x3 across nesting.py and routes.py (1 and 2); `channel_half_extents` x2 in nesting.py |
+| Live bundle | served `/_next/static/chunks/0pqhstj5syb9j.js` (HTTP 200, 58,684 B, sha256 06f212c0604ec740, 16 hex) | byte-identical to the chunk in the store frontend build |
+| Live channel probe (temp bin probe-m40-ch, deleted) | channel at (222, 42) in a 6 x 4 grid, then `POST /api/bins/{id}/nest` and `/optimise` at padding 10 | nest: grid 5 x 4, channel (166.40, 42.00); optimise wide: grid 5 x 4, channel (166.40, 42.00); keep-out 13.6 mm held on all four walls both times; RESULT PASS |
+| Cleanup | `GET /api/bins` and `GET /api/tools` after `DELETE /api/bins/50174c33-9507-42fd-a703-b9090359598e` | bins left: nest-probe only (5 x 4, 2 tools, 2 labels, 0 channels); tools bahco-2101g and bahco-4130 unchanged |
+
+## Open
+
+- Live label drag not clicked through in a browser: the browser input channel timed out (Input.dispatchMouseEvent and Runtime.evaluate both hung in two sessions). The label drag is proven by the jsdom test on the same patched source that built the served chunk; the channel keep-out is proven live through the API.
