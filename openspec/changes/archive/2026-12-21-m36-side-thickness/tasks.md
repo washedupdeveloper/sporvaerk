@@ -18,5 +18,6 @@
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 28 files / 220 passed (+4 `thickness.test.ts`, +2 `ThicknessDialog.test.tsx`: length prefilled 160 from the outline, setReference('side-1', {20,40}, {120,40}, 160) then traceTools; extremes 95 px at 0.1 -> readout 9.5 mm, Save -> setToolThickness('tool-1','side-1',{60,15},{60,110}) and onSaved/onClose) |
 | E2E proof | `nix build .#checks.x86_64-linux.e2e-tracefinity -L` | `all scenarios passed`: side photo uploaded as a side session, scaled by the 60 mm pair, silhouette traced, `thickness-extremes` 9.5 mm at 0.1000 mm/px, stored on the tool with the side session, side session absent from `GET /api/sessions` |
 | Gate | `nix flake check --keep-going` | `all checks passed!`; `openspec validate --all --strict` 10 passed |
-| Live | deploy + probe | pending |
-| Live | deploy + probe | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> 42e4c93, `sudo nixos-rebuild switch --flake .#workstation` | service active; `/health` 200 |
+| Live probe (temp tool + sessions, all deleted) | side fixture 10 px/mm uploaded `kind=side` -> reference 600 px = 60 mm -> 0.10000 mm/px; isnet silhouette; `GET thickness-extremes` 9.5 mm, p1=(710,150) p2=(710,245) | stored on the temp tool: 9.5 mm with the side session, re-read from `GET /api/tools/{id}`; side session absent from `GET /api/sessions`; cleanup restored the 2 user tools |
+| Live bundle | chunk `/_next/static/chunks/0pqhstj5syb9j.js` (HTTP 200, 58,684 B, sha256 06f212c0604ec740) byte-identical to the store | carries `Measure from side photo`; backend src has `thickness-extremes` |
