@@ -670,3 +670,16 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   the matching placeholder; cutouts inherit their holder tool's default
   (`selectedHoleToolDepth`); the cutout overlay's default depth follows the thickness.
 - `patches/tracefinity-thickness-depth.patch`; tests: 42 backend, 28 files / 223 frontend.
+
+## M38 — sporvaerk core: one handle editor, one depth rule, one outline (done)
+
+- Frontend: `lib/imageEditor.ts` (pure fit / client->image / zoom-pan / zoom clamp / default
+  frames), `components/ImageHandleEditor.tsx` (the one handle editor; `PaperCornerEditor` 388 ->
+  31 lines, `ReferenceScaleEditor` 373 -> 47), `lib/pocketDepth.ts` (`clampPocketDepth`,
+  `resolvePocketDepth`; the 19 inline `min(maxDepth, max(5, ...))` clamps are gone; `toolDepth`
+  moved out of `lib/thickness.ts`), `clampTranslation` delegates to `clampBodyTranslation`.
+- Backend: `_hole_outline_cs(fh)` is the one outline for square / rectangle / filleted
+  rectangle / stadium / rounded square; the generator's cutter (stadium, rounded square) and
+  the chamfer both build from it; circle and cylinder have none.
+- Tests: frontend 30 files / 231 (+7 `imageEditor.test.ts`, +2 `pocketDepth.test.ts`, -1 moved
+  `toolDepth`), backend 45 (+3 `test_tracefinity_core.py`); geometry tests unchanged.

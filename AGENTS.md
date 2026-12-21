@@ -40,6 +40,21 @@ A per-system file in `nix/` is imported inside `perSystem`, so it sets `packages
 `flake.nix`; elsewhere take `root` from `_module.args` (a path that crosses an `import` turns
 into a store path, which `fileset.toSource` refuses).
 
+## Core modules (sporvaerk's additions)
+
+One implementation per rule, each with its own unit test — extend these instead of adding a
+second copy (the sporvaerk code lives in `patches/tracefinity-core-dedupe.patch` and the
+milestone patches before it):
+
+| Rule | Frontend | Backend |
+| --- | --- | --- |
+| photo with draggable handles (drag, zoom at cursor, pan) | `components/ImageHandleEditor.tsx` + pure maths in `lib/imageEditor.ts`; `PaperCornerEditor`, `ReferenceScaleEditor` are wrappers | — |
+| scale from a point pair (`mm/px = length / px`, 5 px minimum) | `lib/reference.ts` | `services/image_processor.py` `reference_scale_factor` |
+| thickness from a side profile (round up to 0.1 mm) | `lib/thickness.ts` | `services/thickness.py` (`thickness_mm`, `profile_extremes`) |
+| pocket depth (`override -> thickness -> cutout_depth`, 5 mm floor, max depth) | `lib/pocketDepth.ts` (`clampPocketDepth`, `resolvePocketDepth`) | `services/thickness.py` `effective_depth_override` + `_resolve_pocket_depth` in `stl_generator_manifold.py` |
+| drag limit bisection against padding / walls | `lib/padding.ts` (`clampBodyTranslation`, `clampTranslation` delegates) | — |
+| finger-hole outline (flat shapes) | — | `stl_generator_manifold.py` `_hole_outline_cs` (cutter + chamfer) |
+
 ## Conventions
 
 - **No package manager at run time.** No `pip install`, `npx`, `npm install -g`, `uv` or

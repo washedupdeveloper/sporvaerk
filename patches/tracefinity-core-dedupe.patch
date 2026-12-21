@@ -1,0 +1,1756 @@
+diff --git a/backend/app/services/stl_generator_manifold.py b/backend/app/services/stl_generator_manifold.py
+index 64ddb73..a624847 100644
+--- a/backend/app/services/stl_generator_manifold.py
++++ b/backend/app/services/stl_generator_manifold.py
+@@ -1024,6 +1024,38 @@ def _make_chamfer_cutouts(
+     return mf.Manifold.batch_boolean(cutters, mf.OpType.Add)
+ 
+ 
++def _hole_outline_cs(fh):
++    """A finger hole's flat outline as a centred cross-section, rotated like the hole.
++
++    The one place that knows what square / rectangle / stadium / rounded_square look like:
++    the pocket cutter and the top-edge chamfer both build from it. Circle and cylinder have
++    no flat outline (a ball dish and a drill): None.
++    """
++    import manifold3d as mf
++
++    shape = getattr(fh, "shape", "circle")
++    rotation = getattr(fh, "rotation", 0.0)
++    if shape in ("circle", "cylinder"):
++        return None
++    if shape == "square":
++        cs = mf.CrossSection.square((fh.radius_mm * 2, fh.radius_mm * 2), center=True)
++    elif shape in ("rectangle", "filleted_rectangle"):
++        w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
++        h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
++        cs = mf.CrossSection.square((w, h), center=True)
++    elif shape == "stadium":
++        w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
++        h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
++        cs = _cs(_stadium_profile_pts(w, h))
++    elif shape == "rounded_square":
++        w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
++        h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
++        cs = _cs(_rounded_rect_pts(w, h, _rounded_square_radius(w, h, getattr(fh, "corner_radius", None))))
++    else:
++        return None
++    return cs.rotate(-rotation) if rotation else cs
++
++
+ def _make_finger_holes(
+     polygons: list[ScaledPolygon],
+     config: GenerateRequest,
+@@ -1087,22 +1119,10 @@ def _make_finger_holes(
+                     cutter = _make_filleted_rectangle_cutter(
+                         w, h, pocket_depth, wall_top_z, -rotation, fh_x, fh_y
+                     )
+-                elif shape == 'stadium':
+-                    w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
+-                    h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
+-                    cs = _cs(_stadium_profile_pts(w, h))
+-                    if rotation:
+-                        cs = cs.rotate(-rotation)
+-                    cutter = (
+-                        mf.Manifold.extrude(cs, pocket_depth + 0.01)
+-                        .translate((fh_x, fh_y, wall_top_z - pocket_depth))
+-                    )
+-                elif shape == 'rounded_square':
+-                    w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
+-                    h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
+-                    cs = _cs(_rounded_rect_pts(w, h, _rounded_square_radius(w, h, getattr(fh, 'corner_radius', None))))
+-                    if rotation:
+-                        cs = cs.rotate(-rotation)
++                elif shape in ('stadium', 'rounded_square'):
++                    cs = _hole_outline_cs(fh)
++                    if cs is None:
++                        continue
+                     cutter = (
+                         mf.Manifold.extrude(cs, pocket_depth + 0.01)
+                         .translate((fh_x, fh_y, wall_top_z - pocket_depth))
+@@ -1174,33 +1194,16 @@ def _make_finger_hole_chamfers(
+             if eff_chamfer <= 0:
+                 continue
+             try:
+-                if shape == 'circle' or shape == 'cylinder':
++                cs = _hole_outline_cs(fh)
++                if cs is None:
++                    if shape not in ('circle', 'cylinder'):
++                        continue
+                     r = fh.radius_mm
+                     if shape == 'circle':
+                         # the chamfer ring sits on the dish rim, not on the ball equator
+                         r = max(_sphere_rim_radius(r, _sphere_dish_depth(r, pocket_depth)), 0.05)
+                     cs = mf.CrossSection.circle(r, circular_segments=ROUND_SEGS)
+-                    cs_outer = cs.offset(eff_chamfer, mf.JoinType.Round)
+-                elif shape == 'square':
+-                    size = fh.radius_mm * 2
+-                    cs = mf.CrossSection.square((size, size), center=True)
+-                    if rotation:
+-                        cs = cs.rotate(-rotation)
+-                    cs_outer = cs.offset(eff_chamfer, mf.JoinType.Round)
+-                elif shape in ('rectangle', 'filleted_rectangle', 'stadium', 'rounded_square'):
+-                    w = fh.width_mm if fh.width_mm else fh.radius_mm * 2
+-                    h = fh.height_mm if fh.height_mm else fh.radius_mm * 2
+-                    if shape == 'stadium':
+-                        cs = _cs(_stadium_profile_pts(w, h))
+-                    elif shape == 'rounded_square':
+-                        cs = _cs(_rounded_rect_pts(w, h, _rounded_square_radius(w, h, getattr(fh, 'corner_radius', None))))
+-                    else:
+-                        cs = mf.CrossSection.square((w, h), center=True)
+-                    if rotation:
+-                        cs = cs.rotate(-rotation)
+-                    cs_outer = cs.offset(eff_chamfer, mf.JoinType.Round)
+-                else:
+-                    continue
++                cs_outer = cs.offset(eff_chamfer, mf.JoinType.Round)
+ 
+                 if cs_outer.is_empty() or cs_outer.area() <= 0:
+                     continue
+diff --git a/frontend/src/components/BinConfigurator.tsx b/frontend/src/components/BinConfigurator.tsx
+index f5feb67..ba83526 100644
+--- a/frontend/src/components/BinConfigurator.tsx
++++ b/frontend/src/components/BinConfigurator.tsx
+@@ -5,6 +5,7 @@ import { Info } from 'lucide-react'
+ import type { BinConfig } from '@/types'
+ import { NumericInput } from '@/components/NumericInput'
+ import { createPartialBinsValues } from '@/lib/binDefaults'
++import { clampPocketDepth } from '@/lib/pocketDepth'
+ import { maxGridUnitsForOtherAxis } from '@/lib/constants'
+ import { BED_SIZE_MAX_MM, BED_SIZE_MIN_MM } from '@/lib/settings'
+ import { cn } from '@/lib/utils'
+@@ -238,14 +239,14 @@ export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange,
+         unit="u"
+         onChange={(v) => {
+           const newMax = calcMaxCutoutDepth(v)
+-          update({ height_units: v, cutout_depth: Math.min(Math.max(5, config.cutout_depth), newMax) })
++          update({ height_units: v, cutout_depth: clampPocketDepth(config.cutout_depth, newMax) })
+         }}
+       />
+ 
+       <SliderRow
+         label="Cutout Depth"
+         help={`How deep the tool pocket is cut into the bin. Max ${maxCutoutDepth.toFixed(2)}mm at ${config.height_units}u height.`}
+-        value={Math.min(Math.max(5, config.cutout_depth), maxCutoutDepth)}
++        value={clampPocketDepth(config.cutout_depth, maxCutoutDepth)}
+         min={Math.min(5, maxCutoutDepth)}
+         max={maxCutoutDepth}
+         step={0.25}
+@@ -408,7 +409,7 @@ export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange,
+             update({
+               stacking_lip: v,
+               rim_units: v ? config.rim_units : 0,
+-              cutout_depth: Math.min(Math.max(5, config.cutout_depth), newMax),
++              cutout_depth: clampPocketDepth(config.cutout_depth, newMax),
+             })
+           }}
+           label="Stacking lip"
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 7b90d61..9e2465b 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -8,7 +8,7 @@ import { normaliseDegrees, snapQuarterTurn, snapRotationDegrees } from '@/lib/ro
+ import { bodyPlacementIsValid, clampBodyTranslation, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
+ import { CHANNELS_ID, CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, cutoutFootprint, isRectangularCutout, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
+-import { toolDepth } from '@/lib/thickness'
++import { resolvePocketDepth } from '@/lib/pocketDepth'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+ 
+ interface Props {
+@@ -647,7 +647,7 @@ export function BinEditor({
+   const selectedHoleToolDepth = selection?.type === 'hole' && selection.toolId !== CHANNELS_ID
+     ? (() => {
+         const holder = placedTools.find(t => t.id === selection.toolId)
+-        return holder ? toolDepth(holder, defaultCutoutDepth, maxCutoutDepth) : null
++        return holder ? resolvePocketDepth(holder, defaultCutoutDepth, maxCutoutDepth) : null
+       })()
+     : null
+ 
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index ca5d62c..9a3b68e 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -7,7 +7,7 @@ import { SNAP_GRID_MIN, SNAP_GRID_MAX } from '@/lib/constants'
+ import { cutoutShapeLabel, isRectangularCutout } from '@/lib/cutouts'
+ import { NumericInput } from '@/components/NumericInput'
+ import { formatRotationDegrees } from '@/lib/rotation'
+-import { toolDepth } from '@/lib/thickness'
++import { clampPocketDepth, resolvePocketDepth } from '@/lib/pocketDepth'
+ 
+ interface DepthInputProps {
+   value: number | null | undefined
+@@ -20,11 +20,11 @@ interface DepthInputProps {
+ }
+ 
+ export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey, defaultLabel }: DepthInputProps) {
+-  const [text, setText] = useState<string>(value == null ? '' : String(Math.min(maxDepth, Math.max(5, value))))
++  const [text, setText] = useState<string>(value == null ? '' : String(clampPocketDepth(value, maxDepth)))
+ 
+   // sync local text when the selected item changes (resetKey switches)
+   useEffect(() => {
+-    setText(value == null ? '' : String(Math.min(maxDepth, Math.max(5, value))))
++    setText(value == null ? '' : String(clampPocketDepth(value, maxDepth)))
+   }, [resetKey, value, maxDepth])
+ 
+   const commit = (raw: string) => {
+@@ -36,10 +36,10 @@ export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey,
+     const n = parseFloat(trimmed)
+     if (Number.isNaN(n)) {
+       // revert local text to last committed value
+-      setText(value == null ? '' : String(Math.min(maxDepth, Math.max(5, value))))
++      setText(value == null ? '' : String(clampPocketDepth(value, maxDepth)))
+       return
+     }
+-    const clamped = Math.min(maxDepth, Math.max(5, n))
++    const clamped = clampPocketDepth(n, maxDepth)
+     setText(String(clamped))
+     onCommit(clamped)
+   }
+@@ -49,7 +49,7 @@ export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey,
+       <input
+         type="number"
+         value={text}
+-        placeholder={Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)}
++        placeholder={clampPocketDepth(defaultDepth, maxDepth).toFixed(2)}
+         min={Math.min(5, maxDepth)}
+         max={maxDepth}
+         step={0.25}
+@@ -58,7 +58,7 @@ export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey,
+         onKeyDown={e => {
+           if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur()
+           if (e.key === 'Escape') {
+-            setText(value == null ? '' : String(Math.min(maxDepth, Math.max(5, value))))
++            setText(value == null ? '' : String(clampPocketDepth(value, maxDepth)))
+             ;(e.currentTarget as HTMLInputElement).blur()
+           }
+         }}
+@@ -67,7 +67,7 @@ export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey,
+       {value == null ? (
+         <span
+           className="px-1.5 py-0.5 rounded-[5px] border border-border-subtle text-[9px] uppercase tracking-wide text-text-muted"
+-          title={`Inheriting the ${defaultLabel ? defaultLabel.toLowerCase() : "bin's cutout depth"} (${Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)} mm)`}
++          title={`Inheriting the ${defaultLabel ? defaultLabel.toLowerCase() : "bin's cutout depth"} (${clampPocketDepth(defaultDepth, maxDepth).toFixed(2)} mm)`}
+         >
+           {defaultLabel ?? 'Default'}
+         </span>
+@@ -76,8 +76,8 @@ export function DepthInput({ value, defaultDepth, maxDepth, onCommit, resetKey,
+           type="button"
+           onClick={() => { setText(''); onCommit(null) }}
+           className="p-0.5 rounded-[5px] text-text-muted hover:text-text-primary hover:bg-[rgba(255,255,255,0.04)]"
+-          aria-label={`Reset depth to the bin default (${Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)} mm)`}
+-          title={`Reset to the bin's cutout depth (${Math.min(maxDepth, Math.max(5, defaultDepth)).toFixed(2)} mm)`}
++          aria-label={`Reset depth to the bin default (${clampPocketDepth(defaultDepth, maxDepth).toFixed(2)} mm)`}
++          title={`Reset to the bin's cutout depth (${clampPocketDepth(defaultDepth, maxDepth).toFixed(2)} mm)`}
+         >
+           <RotateCcw className="w-3 h-3" />
+         </button>
+@@ -152,7 +152,7 @@ export function BinEditorToolbar({
+   onAddChannel,
+   onRotateTool,
+ }: Props) {
+-  const toolDefault = selectedTool ? toolDepth(selectedTool, defaultCutoutDepth, maxCutoutDepth) : null
++  const toolDefault = selectedTool ? resolvePocketDepth(selectedTool, defaultCutoutDepth, maxCutoutDepth) : null
+   const measuredLabel = toolDefault?.measured ? `Measured ${toolDefault.depth.toFixed(1)} mm` : undefined
+ 
+   return (
+@@ -269,7 +269,7 @@ export function BinEditorToolbar({
+           )}
+           <div
+             className="flex items-center gap-1 text-[10px] text-text-muted"
+-            title={`Cutout depth (mm). ${toolDefault?.measured ? 'Measured thickness' : 'Default'}: ${(toolDefault?.depth ?? Math.min(maxCutoutDepth, Math.max(5, defaultCutoutDepth))).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm.`}
++            title={`Cutout depth (mm). ${toolDefault?.measured ? 'Measured thickness' : 'Default'}: ${(toolDefault?.depth ?? clampPocketDepth(defaultCutoutDepth, maxCutoutDepth)).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm.`}
+           >
+             <span>Depth</span>
+             <DepthInput
+@@ -365,7 +365,7 @@ export function BinEditorToolbar({
+           </span>
+           <div
+             className="flex items-center gap-1 text-[10px] text-text-muted"
+-            title={`Cutout depth (mm). Default: ${Math.min(maxCutoutDepth, Math.max(5, selectedHoleToolDepth?.depth ?? defaultCutoutDepth)).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm. Set deeper than the tool to clear protruding features.`}
++            title={`Cutout depth (mm). Default: ${clampPocketDepth(selectedHoleToolDepth?.depth ?? defaultCutoutDepth, maxCutoutDepth).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm. Set deeper than the tool to clear protruding features.`}
+           >
+             <span>Depth</span>
+             <DepthInput
+diff --git a/frontend/src/components/ImageHandleEditor.tsx b/frontend/src/components/ImageHandleEditor.tsx
+new file mode 100644
+index 0000000..6276d87
+--- /dev/null
++++ b/frontend/src/components/ImageHandleEditor.tsx
+@@ -0,0 +1,346 @@
++'use client'
++
++import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react'
++import { ZOOM_FACTOR } from '@/lib/constants'
++import {
++  HANDLE_HIT_RADIUS,
++  HANDLE_RADIUS,
++  clampZoom,
++  clientToImage,
++  fitSize,
++  zoomPan,
++  type ImageSize,
++} from '@/lib/imageEditor'
++import type { Point } from '@/types'
++
++/** What a decoration (a paper quadrilateral, a measured span) is drawn against. */
++export interface HandleView {
++  points: Point[] // the handles as drawn now (the draft while one is dragged)
++  scale: number // image pixels -> fitted pixels
++  zoom: number
++}
++
++interface Props {
++  imageUrl: string
++  points: Point[]
++  onPointsChange: (points: Point[]) => void
++  /** the handles a fresh photo starts with (its size is only known after it loads) */
++  defaultPoints: (image: ImageSize) => Point[]
++  /** extra SVG under the handles */
++  decorate?: (view: HandleView) => ReactNode
++  /** data-testid for a handle, when a test drives one */
++  handleTestId?: (index: number) => string
++}
++
++type DragState =
++  | { type: 'point'; index: number }
++  | { type: 'pan'; startClientX: number; startClientY: number; origPanX: number; origPanY: number }
++  | null
++
++/**
++ * A photo with a few draggable handles: drag them, scroll to zoom at the cursor, drag the
++ * background to pan. The one interaction engine behind the paper-corner frame, the
++ * point-to-point reference and the thickness handles.
++ */
++export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoints, decorate, handleTestId }: Props) {
++  const wrapperRef = useRef<HTMLDivElement>(null)
++  const containerRef = useRef<HTMLDivElement>(null)
++  const draftPointsRef = useRef<Point[] | null>(null)
++  const pendingPointRef = useRef<Point | null>(null)
++  const rafRef = useRef<number | null>(null)
++  const [imageSize, setImageSize] = useState<ImageSize>({ width: 0, height: 0 })
++  const [fitted, setFitted] = useState<ImageSize>({ width: 0, height: 0 })
++  const [dragging, setDragging] = useState<DragState>(null)
++  const [draftPoints, setDraftPoints] = useState<Point[] | null>(null)
++  const [zoom, setZoom] = useState(1)
++  const [pan, setPan] = useState({ x: 0, y: 0 })
++  const zoomRef = useRef(zoom)
++  const panRef = useRef(pan)
++  useEffect(() => { zoomRef.current = zoom }, [zoom])
++  useEffect(() => { panRef.current = pan }, [pan])
++  const displayPoints = draftPoints ?? points
++
++  useEffect(() => {
++    let cancelled = false
++    const img = new Image()
++    img.onload = () => {
++      if (cancelled) return
++      const size = { width: img.width, height: img.height }
++      setImageSize(size)
++      const start = defaultPoints(size)
++      if (points.length !== start.length) onPointsChange(start)
++    }
++    img.src = imageUrl
++    return () => { cancelled = true }
++  }, [imageUrl])
++
++  useEffect(() => {
++    return () => {
++      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
++    }
++  }, [])
++
++  // fit the photo to the space it has while preserving its aspect ratio
++  useEffect(() => {
++    function updateSize() {
++      if (!wrapperRef.current) return
++      setFitted(fitSize(imageSize, wrapperRef.current.clientWidth, wrapperRef.current.clientHeight))
++    }
++    updateSize()
++    window.addEventListener('resize', updateSize)
++    return () => window.removeEventListener('resize', updateSize)
++  }, [imageSize])
++
++  const displayScale = imageSize.width > 0 && fitted.width > 0 ? fitted.width / imageSize.width : 1
++
++  const getScaledPoint = useCallback(
++    (clientX: number, clientY: number): Point => {
++      if (!containerRef.current) return { x: 0, y: 0 }
++      return clientToImage(clientX, clientY, containerRef.current.getBoundingClientRect(), imageSize)
++    },
++    [imageSize]
++  )
++
++  const startDrag = useCallback((index: number) => {
++    draftPointsRef.current = points
++    setDraftPoints(points)
++    setDragging({ type: 'point', index })
++  }, [points])
++
++  const handleMouseDown = (index: number) => (e: React.MouseEvent) => {
++    e.preventDefault()
++    e.stopPropagation()
++    startDrag(index)
++  }
++
++  const handleTouchStart = (index: number) => (e: React.TouchEvent) => {
++    e.preventDefault()
++    e.stopPropagation()
++    startDrag(index)
++  }
++
++  const queueDraftPoint = useCallback(
++    (index: number, point: Point) => {
++      pendingPointRef.current = point
++      if (rafRef.current !== null) return
++
++      rafRef.current = requestAnimationFrame(() => {
++        rafRef.current = null
++        const pending = pendingPointRef.current
++        pendingPointRef.current = null
++        if (!pending) return
++
++        setDraftPoints((current) => {
++          const base = current ?? draftPointsRef.current ?? points
++          const updated = [...base]
++          updated[index] = pending
++          draftPointsRef.current = updated
++          return updated
++        })
++      })
++    },
++    [points]
++  )
++
++  const updateDrag = useCallback(
++    (clientX: number, clientY: number) => {
++      if (!dragging || dragging.type !== 'point') return
++      queueDraftPoint(dragging.index, getScaledPoint(clientX, clientY))
++    },
++    [dragging, getScaledPoint, queueDraftPoint]
++  )
++
++  const handleMouseMove = useCallback(
++    (e: MouseEvent) => {
++      if (!dragging) return
++      if (dragging.type === 'pan') {
++        const dx = e.clientX - dragging.startClientX
++        const dy = e.clientY - dragging.startClientY
++        const pixPerImg = displayScale * zoomRef.current
++        setPan({ x: dragging.origPanX - dx / pixPerImg, y: dragging.origPanY - dy / pixPerImg })
++        return
++      }
++      updateDrag(e.clientX, e.clientY)
++    },
++    [dragging, updateDrag, displayScale]
++  )
++
++  const handleTouchMove = useCallback(
++    (e: TouchEvent) => {
++      if (!dragging || dragging.type !== 'point') return
++      e.preventDefault()
++      const t = e.touches[0]
++      if (!t) return
++      updateDrag(t.clientX, t.clientY)
++    },
++    [dragging, updateDrag]
++  )
++
++  const finishDrag = useCallback(() => {
++    if (!dragging) return
++    if (dragging.type === 'pan') {
++      setDragging(null)
++      return
++    }
++    if (dragging.type !== 'point') return
++    if (rafRef.current !== null) {
++      cancelAnimationFrame(rafRef.current)
++      rafRef.current = null
++    }
++
++    const pending = pendingPointRef.current
++    pendingPointRef.current = null
++    let finalPoints = draftPointsRef.current ?? points
++    if (pending) {
++      finalPoints = [...finalPoints]
++      finalPoints[dragging.index] = pending
++    }
++
++    draftPointsRef.current = null
++    setDraftPoints(null)
++    setDragging(null)
++    onPointsChange(finalPoints)
++  }, [points, dragging, onPointsChange])
++
++  const handleMouseUp = useCallback(() => finishDrag(), [finishDrag])
++  const handleTouchEnd = useCallback(() => { finishDrag() }, [finishDrag])
++
++  useEffect(() => {
++    if (dragging !== null) {
++      window.addEventListener('mousemove', handleMouseMove)
++      window.addEventListener('mouseup', handleMouseUp)
++      window.addEventListener('touchmove', handleTouchMove, { passive: false })
++      window.addEventListener('touchend', handleTouchEnd)
++      return () => {
++        window.removeEventListener('mousemove', handleMouseMove)
++        window.removeEventListener('mouseup', handleMouseUp)
++        window.removeEventListener('touchmove', handleTouchMove)
++        window.removeEventListener('touchend', handleTouchEnd)
++      }
++    }
++  }, [dragging, handleMouseMove, handleMouseUp, handleTouchMove, handleTouchEnd])
++
++  // scroll-to-zoom, keeping the point under the cursor fixed
++  useEffect(() => {
++    const wrapper = wrapperRef.current
++    if (!wrapper) return
++    const handleWheel = (e: WheelEvent) => {
++      e.preventDefault()
++      const factor = e.deltaY < 0 ? ZOOM_FACTOR : 1 / ZOOM_FACTOR
++      const oldZoom = zoomRef.current
++      const newZoom = clampZoom(oldZoom * factor)
++      if (newZoom === oldZoom) return
++
++      if (!containerRef.current) {
++        setZoom(newZoom)
++        return
++      }
++
++      const cursor = clientToImage(e.clientX, e.clientY, containerRef.current.getBoundingClientRect(), imageSize)
++      setPan(zoomPan(oldZoom, newZoom, cursor, panRef.current, imageSize))
++      setZoom(newZoom)
++    }
++    wrapper.addEventListener('wheel', handleWheel, { passive: false })
++    return () => wrapper.removeEventListener('wheel', handleWheel)
++  }, [imageSize])
++
++  const handleWrapperMouseDown = (e: React.MouseEvent) => {
++    if (e.button !== 0) return
++    // only the background pans: a handle stops propagation
++    e.preventDefault()
++    setDragging({
++      type: 'pan',
++      startClientX: e.clientX,
++      startClientY: e.clientY,
++      origPanX: pan.x,
++      origPanY: pan.y,
++    })
++  }
++
++  const handleResetZoom = () => {
++    setZoom(1)
++    setPan({ x: 0, y: 0 })
++  }
++
++  if (!imageSize.width || !fitted.width) {
++    return (
++      <div ref={wrapperRef} className="w-full h-full">
++        <div className="bg-inset rounded-lg aspect-[4/3]" />
++      </div>
++    )
++  }
++
++  return (
++    <div
++      ref={wrapperRef}
++      className="w-full h-full flex items-center justify-center relative overflow-hidden"
++      style={{ cursor: dragging?.type === 'pan' ? 'grabbing' : zoom > 1 ? 'grab' : 'default' }}
++      onMouseDown={handleWrapperMouseDown}
++    >
++      <div
++        ref={containerRef}
++        className="relative bg-inset rounded-lg overflow-visible"
++        style={{
++          width: fitted.width,
++          height: fitted.height,
++          transform: `scale(${zoom}) translate(${-pan.x * displayScale}px, ${-pan.y * displayScale}px)`,
++          transformOrigin: 'center center',
++        }}
++      >
++        <img src={imageUrl} alt="Uploaded" className="w-full h-full" draggable={false} />
++
++        <svg className="absolute inset-0 w-full h-full pointer-events-none">
++          {decorate?.({ points: displayPoints, scale: displayScale, zoom })}
++
++          {displayPoints.map((point, index) => (
++            <g key={index}>
++              <circle
++                cx={point.x * displayScale}
++                cy={point.y * displayScale}
++                r={HANDLE_HIT_RADIUS / zoom}
++                fill="transparent"
++                className="pointer-events-auto cursor-move touch-none"
++                onMouseDown={handleMouseDown(index)}
++                onTouchStart={handleTouchStart(index)}
++                data-testid={handleTestId?.(index)}
++              />
++              <circle
++                cx={point.x * displayScale}
++                cy={point.y * displayScale}
++                r={HANDLE_RADIUS / zoom}
++                fill="#27272a"
++                stroke="rgb(90, 180, 222)"
++                strokeWidth={2 / zoom}
++                className="pointer-events-none"
++              />
++            </g>
++          ))}
++        </svg>
++      </div>
++
++      {/* zoom controls */}
++      <div className="absolute bottom-3.5 right-3.5 z-20 glass-toolbar px-1 py-0.5 flex items-center gap-0.5 text-[11px]" onMouseDown={e => e.stopPropagation()}>
++        <button
++          onClick={() => setZoom(z => clampZoom(z / ZOOM_FACTOR))}
++          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
++        >
++          -
++        </button>
++        <span className="px-1.5 text-text-secondary min-w-[36px] text-center">{Math.round(zoom * 100)}%</span>
++        <button
++          onClick={() => setZoom(z => clampZoom(z * ZOOM_FACTOR))}
++          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
++        >
++          +
++        </button>
++        <div className="h-3.5 w-px bg-border-subtle mx-0.5" />
++        <button
++          onClick={handleResetZoom}
++          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
++        >
++          Fit
++        </button>
++      </div>
++    </div>
++  )
++}
+diff --git a/frontend/src/components/PaperCornerEditor.tsx b/frontend/src/components/PaperCornerEditor.tsx
+index 7ab1947..3e19eea 100644
+--- a/frontend/src/components/PaperCornerEditor.tsx
++++ b/frontend/src/components/PaperCornerEditor.tsx
+@@ -1,7 +1,7 @@
+ 'use client'
+ 
+-import { useState, useRef, useEffect, useCallback } from 'react'
+-import { ZOOM_FACTOR } from '@/lib/constants'
++import { ImageHandleEditor } from '@/components/ImageHandleEditor'
++import { insetQuad } from '@/lib/imageEditor'
+ import type { Point } from '@/types'
+ 
+ interface Props {
+@@ -10,379 +10,22 @@ interface Props {
+   onCornersChange: (corners: Point[]) => void
+ }
+ 
+-const HANDLE_RADIUS = 12
+-const HANDLE_HIT_RADIUS = 24
+-
+-type DragState =
+-  | { type: 'corner'; index: number }
+-  | { type: 'pan'; startClientX: number; startClientY: number; origPanX: number; origPanY: number }
+-  | null
+-
++// The four paper corners over the uploaded photo: the shared handle editor with a frame.
+ export function PaperCornerEditor({ imageUrl, corners, onCornersChange }: Props) {
+-  const wrapperRef = useRef<HTMLDivElement>(null)
+-  const containerRef = useRef<HTMLDivElement>(null)
+-  const draftCornersRef = useRef<Point[] | null>(null)
+-  const pendingPointRef = useRef<Point | null>(null)
+-  const rafRef = useRef<number | null>(null)
+-  const [imageSize, setImageSize] = useState({ width: 0, height: 0 })
+-  const [fitted, setFitted] = useState({ width: 0, height: 0 })
+-  const [dragging, setDragging] = useState<DragState>(null)
+-  const [draftCorners, setDraftCorners] = useState<Point[] | null>(null)
+-  const [zoom, setZoom] = useState(1)
+-  const [pan, setPan] = useState({ x: 0, y: 0 })
+-  const zoomRef = useRef(zoom)
+-  const panRef = useRef(pan)
+-  useEffect(() => { zoomRef.current = zoom }, [zoom])
+-  useEffect(() => { panRef.current = pan }, [pan])
+-  const displayCorners = draftCorners ?? corners
+-
+-  useEffect(() => {
+-    let cancelled = false
+-    const img = new Image()
+-    img.onload = () => {
+-      if (cancelled) return
+-      setImageSize({ width: img.width, height: img.height })
+-
+-      if (corners.length === 0) {
+-        const margin = Math.min(img.width, img.height) * 0.1
+-        onCornersChange([
+-          { x: margin, y: margin },
+-          { x: img.width - margin, y: margin },
+-          { x: img.width - margin, y: img.height - margin },
+-          { x: margin, y: img.height - margin },
+-        ])
+-      }
+-    }
+-    img.src = imageUrl
+-    return () => { cancelled = true }
+-  }, [imageUrl])
+-
+-  useEffect(() => {
+-    return () => {
+-      if (rafRef.current !== null) {
+-        cancelAnimationFrame(rafRef.current)
+-      }
+-    }
+-  }, [])
+-
+-  // fit container to available space while preserving aspect ratio
+-  useEffect(() => {
+-    function updateSize() {
+-      if (!wrapperRef.current || !imageSize.width || !imageSize.height) return
+-      const availW = wrapperRef.current.clientWidth
+-      const availH = wrapperRef.current.clientHeight
+-      const imgAspect = imageSize.width / imageSize.height
+-      let w = availW
+-      let h = w / imgAspect
+-      if (h > availH) {
+-        h = availH
+-        w = h * imgAspect
+-      }
+-      setFitted({ width: Math.floor(w), height: Math.floor(h) })
+-    }
+-    updateSize()
+-    window.addEventListener('resize', updateSize)
+-    return () => window.removeEventListener('resize', updateSize)
+-  }, [imageSize])
+-
+-  const displayScale = imageSize.width > 0 && fitted.width > 0 ? fitted.width / imageSize.width : 1
+-
+-  // convert client coords to image-space coords, accounting for zoom and pan
+-  const getScaledPoint = useCallback(
+-    (clientX: number, clientY: number): Point => {
+-      if (!containerRef.current) return { x: 0, y: 0 }
+-
+-      // getBoundingClientRect reflects the CSS transform, giving us
+-      // the actual on-screen position and size of the scaled container
+-      const rect = containerRef.current.getBoundingClientRect()
+-      const scaleX = imageSize.width / rect.width
+-      const scaleY = imageSize.height / rect.height
+-
+-      return {
+-        x: Math.max(0, Math.min(imageSize.width, (clientX - rect.left) * scaleX)),
+-        y: Math.max(0, Math.min(imageSize.height, (clientY - rect.top) * scaleY)),
+-      }
+-    },
+-    [imageSize]
+-  )
+-
+-  const startDrag = useCallback((index: number) => {
+-    draftCornersRef.current = corners
+-    setDraftCorners(corners)
+-    setDragging({ type: 'corner', index })
+-  }, [corners])
+-
+-  const handleMouseDown = (index: number) => (e: React.MouseEvent) => {
+-    e.preventDefault()
+-    e.stopPropagation()
+-    startDrag(index)
+-  }
+-
+-  const handleTouchStart = (index: number) => (e: React.TouchEvent) => {
+-    e.preventDefault()
+-    e.stopPropagation()
+-    startDrag(index)
+-  }
+-
+-  const queueDraftCorner = useCallback(
+-    (index: number, point: Point) => {
+-      pendingPointRef.current = point
+-      if (rafRef.current !== null) return
+-
+-      rafRef.current = requestAnimationFrame(() => {
+-        rafRef.current = null
+-        const pending = pendingPointRef.current
+-        pendingPointRef.current = null
+-        if (!pending) return
+-
+-        setDraftCorners((current) => {
+-          const base = current ?? draftCornersRef.current ?? corners
+-          const updated = [...base]
+-          updated[index] = pending
+-          draftCornersRef.current = updated
+-          return updated
+-        })
+-      })
+-    },
+-    [corners]
+-  )
+-
+-  const updateDrag = useCallback(
+-    (clientX: number, clientY: number) => {
+-      if (!dragging || dragging.type !== 'corner') return
+-      const point = getScaledPoint(clientX, clientY)
+-      queueDraftCorner(dragging.index, point)
+-    },
+-    [dragging, getScaledPoint, queueDraftCorner]
+-  )
+-
+-  const handleMouseMove = useCallback(
+-    (e: MouseEvent) => {
+-      if (!dragging) return
+-      if (dragging.type === 'pan') {
+-        const dx = e.clientX - dragging.startClientX
+-        const dy = e.clientY - dragging.startClientY
+-        // pan is in image-pixel units; convert screen pixels by dividing
+-        // by the combined displayScale * zoom
+-        const pixPerImg = displayScale * zoomRef.current
+-        setPan({ x: dragging.origPanX - dx / pixPerImg, y: dragging.origPanY - dy / pixPerImg })
+-        return
+-      }
+-      updateDrag(e.clientX, e.clientY)
+-    },
+-    [dragging, updateDrag, displayScale]
+-  )
+-
+-  const handleTouchMove = useCallback(
+-    (e: TouchEvent) => {
+-      if (!dragging || dragging.type !== 'corner') return
+-      e.preventDefault()
+-      const t = e.touches[0]
+-      if (!t) return
+-      updateDrag(t.clientX, t.clientY)
+-    },
+-    [dragging, updateDrag]
+-  )
+-
+-  const finishDrag = useCallback(() => {
+-    if (!dragging) return
+-    if (dragging.type === 'pan') {
+-      setDragging(null)
+-      return
+-    }
+-    if (dragging.type !== 'corner') return
+-    if (rafRef.current !== null) {
+-      cancelAnimationFrame(rafRef.current)
+-      rafRef.current = null
+-    }
+-
+-    const pending = pendingPointRef.current
+-    pendingPointRef.current = null
+-    let finalCorners = draftCornersRef.current ?? corners
+-    if (pending) {
+-      finalCorners = [...finalCorners]
+-      finalCorners[dragging.index] = pending
+-    }
+-
+-    draftCornersRef.current = null
+-    setDraftCorners(null)
+-    setDragging(null)
+-    onCornersChange(finalCorners)
+-  }, [corners, dragging, onCornersChange])
+-
+-  const handleMouseUp = useCallback(() => {
+-    finishDrag()
+-  }, [finishDrag])
+-
+-  const handleTouchEnd = useCallback(() => {
+-    finishDrag()
+-  }, [finishDrag])
+-
+-  useEffect(() => {
+-    if (dragging !== null) {
+-      window.addEventListener('mousemove', handleMouseMove)
+-      window.addEventListener('mouseup', handleMouseUp)
+-      window.addEventListener('touchmove', handleTouchMove, { passive: false })
+-      window.addEventListener('touchend', handleTouchEnd)
+-      return () => {
+-        window.removeEventListener('mousemove', handleMouseMove)
+-        window.removeEventListener('mouseup', handleMouseUp)
+-        window.removeEventListener('touchmove', handleTouchMove)
+-        window.removeEventListener('touchend', handleTouchEnd)
+-      }
+-    }
+-  }, [dragging, handleMouseMove, handleMouseUp, handleTouchMove, handleTouchEnd])
+-
+-  // scroll-to-zoom with cursor-aware panning
+-  useEffect(() => {
+-    const wrapper = wrapperRef.current
+-    if (!wrapper) return
+-    const handleWheel = (e: WheelEvent) => {
+-      e.preventDefault()
+-      const factor = e.deltaY < 0 ? ZOOM_FACTOR : 1 / ZOOM_FACTOR
+-      const oldZoom = zoomRef.current
+-      const newZoom = Math.min(20, Math.max(0.5, oldZoom * factor))
+-      if (newZoom === oldZoom) return
+-
+-      if (!containerRef.current) {
+-        setZoom(newZoom)
+-        return
+-      }
+-
+-      const rect = containerRef.current.getBoundingClientRect()
+-      const curPan = panRef.current
+-
+-      // image-pixel coord under cursor (rect already reflects CSS transform)
+-      const imgX = (e.clientX - rect.left) * (imageSize.width / rect.width)
+-      const imgY = (e.clientY - rect.top) * (imageSize.height / rect.height)
+-
+-      // keep the point under cursor fixed across zoom change.
+-      // derived from the CSS transform chain (see comment above getScaledPoint).
+-      const halfW = imageSize.width / 2
+-      const halfH = imageSize.height / 2
+-      const ratio = 1 / newZoom - 1 / oldZoom
+-      setPan({
+-        x: curPan.x + (imgX - halfW) * ratio,
+-        y: curPan.y + (imgY - halfH) * ratio,
+-      })
+-      setZoom(newZoom)
+-    }
+-    wrapper.addEventListener('wheel', handleWheel, { passive: false })
+-    return () => wrapper.removeEventListener('wheel', handleWheel)
+-  }, [displayScale, imageSize])
+-
+-  // background mousedown on wrapper = pan
+-  const handleWrapperMouseDown = (e: React.MouseEvent) => {
+-    if (e.button !== 0) return
+-    // only start pan if the click target is the wrapper itself or the image
+-    // (not a handle, which calls stopPropagation)
+-    e.preventDefault()
+-    setDragging({
+-      type: 'pan',
+-      startClientX: e.clientX,
+-      startClientY: e.clientY,
+-      origPanX: pan.x,
+-      origPanY: pan.y,
+-    })
+-  }
+-
+-  const handleResetZoom = () => {
+-    setZoom(1)
+-    setPan({ x: 0, y: 0 })
+-  }
+-
+-  if (!imageSize.width || !fitted.width) {
+-    return (
+-      <div ref={wrapperRef} className="w-full h-full">
+-        <div className="bg-inset rounded-lg aspect-[4/3]" />
+-      </div>
+-    )
+-  }
+-
+   return (
+-    <div
+-      ref={wrapperRef}
+-      className="w-full h-full flex items-center justify-center relative overflow-hidden"
+-      style={{ cursor: dragging?.type === 'pan' ? 'grabbing' : zoom > 1 ? 'grab' : 'default' }}
+-      onMouseDown={handleWrapperMouseDown}
+-    >
+-      <div
+-        ref={containerRef}
+-        className="relative bg-inset rounded-lg overflow-visible"
+-        style={{
+-          width: fitted.width,
+-          height: fitted.height,
+-          transform: `scale(${zoom}) translate(${-pan.x * displayScale}px, ${-pan.y * displayScale}px)`,
+-          transformOrigin: 'center center',
+-        }}
+-      >
+-        <img
+-          src={imageUrl}
+-          alt="Uploaded"
+-          className="w-full h-full"
+-          draggable={false}
++    <ImageHandleEditor
++      imageUrl={imageUrl}
++      points={corners}
++      onPointsChange={onCornersChange}
++      defaultPoints={insetQuad}
++      decorate={({ points, scale, zoom }) => points.length === 4 ? (
++        <polygon
++          points={points.map((c) => `${c.x * scale},${c.y * scale}`).join(' ')}
++          fill="rgba(90, 180, 222, 0.1)"
++          stroke="rgb(90, 180, 222)"
++          strokeWidth={2 / zoom}
+         />
+-
+-        <svg className="absolute inset-0 w-full h-full pointer-events-none">
+-          {displayCorners.length === 4 && (
+-            <polygon
+-              points={displayCorners
+-                .map((c) => `${c.x * displayScale},${c.y * displayScale}`)
+-                .join(' ')}
+-              fill="rgba(90, 180, 222, 0.1)"
+-              stroke="rgb(90, 180, 222)"
+-              strokeWidth={2 / zoom}
+-            />
+-          )}
+-
+-          {displayCorners.map((corner, index) => (
+-            <g key={index}>
+-              <circle
+-                cx={corner.x * displayScale}
+-                cy={corner.y * displayScale}
+-                r={HANDLE_HIT_RADIUS / zoom}
+-                fill="transparent"
+-                className="pointer-events-auto cursor-move touch-none"
+-                onMouseDown={handleMouseDown(index)}
+-                onTouchStart={handleTouchStart(index)}
+-              />
+-              <circle
+-                cx={corner.x * displayScale}
+-                cy={corner.y * displayScale}
+-                r={HANDLE_RADIUS / zoom}
+-                fill="#27272a"
+-                stroke="rgb(90, 180, 222)"
+-                strokeWidth={2 / zoom}
+-                className="pointer-events-none"
+-              />
+-            </g>
+-          ))}
+-        </svg>
+-      </div>
+-
+-      {/* zoom controls */}
+-      <div className="absolute bottom-3.5 right-3.5 z-20 glass-toolbar px-1 py-0.5 flex items-center gap-0.5 text-[11px]" onMouseDown={e => e.stopPropagation()}>
+-        <button
+-          onClick={() => setZoom(z => Math.max(0.5, z / ZOOM_FACTOR))}
+-          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
+-        >
+-          -
+-        </button>
+-        <span className="px-1.5 text-text-secondary min-w-[36px] text-center">{Math.round(zoom * 100)}%</span>
+-        <button
+-          onClick={() => setZoom(z => Math.min(20, z * ZOOM_FACTOR))}
+-          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
+-        >
+-          +
+-        </button>
+-        <div className="h-3.5 w-px bg-border-subtle mx-0.5" />
+-        <button
+-          onClick={handleResetZoom}
+-          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
+-        >
+-          Fit
+-        </button>
+-      </div>
+-    </div>
++      ) : null}
++    />
+   )
+ }
+diff --git a/frontend/src/components/PlacedToolsCard.tsx b/frontend/src/components/PlacedToolsCard.tsx
+index 5e162a1..42252df 100644
+--- a/frontend/src/components/PlacedToolsCard.tsx
++++ b/frontend/src/components/PlacedToolsCard.tsx
+@@ -1,6 +1,7 @@
+ 'use client'
+ 
+ import type { PlacedTool } from '@/types'
++import { clampPocketDepth } from '@/lib/pocketDepth'
+ import { DepthInput } from '@/components/BinEditorToolbar'
+ 
+ interface Props {
+@@ -14,7 +15,7 @@ interface Props {
+ // cutout depth until it is overridden — the Default chip marks the inherited state and the
+ // reset arrow returns to it (tooltrace-style per-tool cards, on the Tracefinity flow).
+ export function PlacedToolsCard({ tools, defaultCutoutDepth, maxCutoutDepth, onSetDepthOverride }: Props) {
+-  const inherited = Math.min(maxCutoutDepth, Math.max(5, defaultCutoutDepth)).toFixed(2)
++  const inherited = clampPocketDepth(defaultCutoutDepth, maxCutoutDepth).toFixed(2)
+   return (
+     <div className="glass rounded-[10px] px-3 py-3" data-testid="placed-tools-card">
+       <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px] mb-2">Tools</h3>
+diff --git a/frontend/src/components/ReferenceScaleEditor.tsx b/frontend/src/components/ReferenceScaleEditor.tsx
+index 558ff74..f16628a 100644
+--- a/frontend/src/components/ReferenceScaleEditor.tsx
++++ b/frontend/src/components/ReferenceScaleEditor.tsx
+@@ -1,7 +1,7 @@
+ 'use client'
+ 
+-import { useState, useRef, useEffect, useCallback } from 'react'
+-import { ZOOM_FACTOR } from '@/lib/constants'
++import { ImageHandleEditor } from '@/components/ImageHandleEditor'
++import { middlePair } from '@/lib/imageEditor'
+ import type { Point } from '@/types'
+ 
+ interface Props {
+@@ -10,364 +10,38 @@ interface Props {
+   onPointsChange: (points: Point[]) => void
+ }
+ 
+-const HANDLE_RADIUS = 12
+-const HANDLE_HIT_RADIUS = 24
+-
+-type DragState =
+-  | { type: 'point'; index: number }
+-  | { type: 'pan'; startClientX: number; startClientY: number; origPanX: number; origPanY: number }
+-  | null
+-
+-// The two ends of a known length on the photo (the point-to-point reference). Same interaction
+-// as the paper corner editor: drag the handles, scroll to zoom, drag the background to pan.
++// The two ends of a known length on the photo (the point-to-point reference): the shared
++// handle editor with the measured span drawn between them.
+ export function ReferenceScaleEditor({ imageUrl, points, onPointsChange }: Props) {
+-  const wrapperRef = useRef<HTMLDivElement>(null)
+-  const containerRef = useRef<HTMLDivElement>(null)
+-  const draftPointsRef = useRef<Point[] | null>(null)
+-  const pendingPointRef = useRef<Point | null>(null)
+-  const rafRef = useRef<number | null>(null)
+-  const [imageSize, setImageSize] = useState({ width: 0, height: 0 })
+-  const [fitted, setFitted] = useState({ width: 0, height: 0 })
+-  const [dragging, setDragging] = useState<DragState>(null)
+-  const [draftPoints, setDraftPoints] = useState<Point[] | null>(null)
+-  const [zoom, setZoom] = useState(1)
+-  const [pan, setPan] = useState({ x: 0, y: 0 })
+-  const zoomRef = useRef(zoom)
+-  const panRef = useRef(pan)
+-  useEffect(() => { zoomRef.current = zoom }, [zoom])
+-  useEffect(() => { panRef.current = pan }, [pan])
+-  const displayPoints = draftPoints ?? points
+-
+-  useEffect(() => {
+-    let cancelled = false
+-    const img = new Image()
+-    img.onload = () => {
+-      if (cancelled) return
+-      setImageSize({ width: img.width, height: img.height })
+-
+-      if (points.length !== 2) {
+-        // a horizontal pair across the middle third: a sensible start to drag outwards
+-        onPointsChange([
+-          { x: img.width * 0.35, y: img.height * 0.5 },
+-          { x: img.width * 0.65, y: img.height * 0.5 },
+-        ])
+-      }
+-    }
+-    img.src = imageUrl
+-    return () => { cancelled = true }
+-  }, [imageUrl])
+-
+-  useEffect(() => {
+-    return () => {
+-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+-    }
+-  }, [])
+-
+-  // fit container to available space while preserving aspect ratio
+-  useEffect(() => {
+-    function updateSize() {
+-      if (!wrapperRef.current || !imageSize.width || !imageSize.height) return
+-      const availW = wrapperRef.current.clientWidth
+-      const availH = wrapperRef.current.clientHeight
+-      const imgAspect = imageSize.width / imageSize.height
+-      let w = availW
+-      let h = w / imgAspect
+-      if (h > availH) {
+-        h = availH
+-        w = h * imgAspect
+-      }
+-      setFitted({ width: Math.floor(w), height: Math.floor(h) })
+-    }
+-    updateSize()
+-    window.addEventListener('resize', updateSize)
+-    return () => window.removeEventListener('resize', updateSize)
+-  }, [imageSize])
+-
+-  const displayScale = imageSize.width > 0 && fitted.width > 0 ? fitted.width / imageSize.width : 1
+-
+-  const getScaledPoint = useCallback(
+-    (clientX: number, clientY: number): Point => {
+-      if (!containerRef.current) return { x: 0, y: 0 }
+-      const rect = containerRef.current.getBoundingClientRect()
+-      const scaleX = imageSize.width / rect.width
+-      const scaleY = imageSize.height / rect.height
+-      return {
+-        x: Math.max(0, Math.min(imageSize.width, (clientX - rect.left) * scaleX)),
+-        y: Math.max(0, Math.min(imageSize.height, (clientY - rect.top) * scaleY)),
+-      }
+-    },
+-    [imageSize]
+-  )
+-
+-  const startDrag = useCallback((index: number) => {
+-    draftPointsRef.current = points
+-    setDraftPoints(points)
+-    setDragging({ type: 'point', index })
+-  }, [points])
+-
+-  const handleMouseDown = (index: number) => (e: React.MouseEvent) => {
+-    e.preventDefault()
+-    e.stopPropagation()
+-    startDrag(index)
+-  }
+-
+-  const handleTouchStart = (index: number) => (e: React.TouchEvent) => {
+-    e.preventDefault()
+-    e.stopPropagation()
+-    startDrag(index)
+-  }
+-
+-  const queueDraftPoint = useCallback(
+-    (index: number, point: Point) => {
+-      pendingPointRef.current = point
+-      if (rafRef.current !== null) return
+-
+-      rafRef.current = requestAnimationFrame(() => {
+-        rafRef.current = null
+-        const pending = pendingPointRef.current
+-        pendingPointRef.current = null
+-        if (!pending) return
+-
+-        setDraftPoints((current) => {
+-          const base = current ?? draftPointsRef.current ?? points
+-          const updated = [...base]
+-          updated[index] = pending
+-          draftPointsRef.current = updated
+-          return updated
+-        })
+-      })
+-    },
+-    [points]
+-  )
+-
+-  const updateDrag = useCallback(
+-    (clientX: number, clientY: number) => {
+-      if (!dragging || dragging.type !== 'point') return
+-      queueDraftPoint(dragging.index, getScaledPoint(clientX, clientY))
+-    },
+-    [dragging, getScaledPoint, queueDraftPoint]
+-  )
+-
+-  const handleMouseMove = useCallback(
+-    (e: MouseEvent) => {
+-      if (!dragging) return
+-      if (dragging.type === 'pan') {
+-        const dx = e.clientX - dragging.startClientX
+-        const dy = e.clientY - dragging.startClientY
+-        const pixPerImg = displayScale * zoomRef.current
+-        setPan({ x: dragging.origPanX - dx / pixPerImg, y: dragging.origPanY - dy / pixPerImg })
+-        return
+-      }
+-      updateDrag(e.clientX, e.clientY)
+-    },
+-    [dragging, updateDrag, displayScale]
+-  )
+-
+-  const handleTouchMove = useCallback(
+-    (e: TouchEvent) => {
+-      if (!dragging || dragging.type !== 'point') return
+-      e.preventDefault()
+-      const t = e.touches[0]
+-      if (!t) return
+-      updateDrag(t.clientX, t.clientY)
+-    },
+-    [dragging, updateDrag]
+-  )
+-
+-  const finishDrag = useCallback(() => {
+-    if (!dragging) return
+-    if (dragging.type === 'pan') {
+-      setDragging(null)
+-      return
+-    }
+-    if (dragging.type !== 'point') return
+-    if (rafRef.current !== null) {
+-      cancelAnimationFrame(rafRef.current)
+-      rafRef.current = null
+-    }
+-
+-    const pending = pendingPointRef.current
+-    pendingPointRef.current = null
+-    let finalPoints = draftPointsRef.current ?? points
+-    if (pending) {
+-      finalPoints = [...finalPoints]
+-      finalPoints[dragging.index] = pending
+-    }
+-
+-    draftPointsRef.current = null
+-    setDraftPoints(null)
+-    setDragging(null)
+-    onPointsChange(finalPoints)
+-  }, [points, dragging, onPointsChange])
+-
+-  const handleMouseUp = useCallback(() => finishDrag(), [finishDrag])
+-  const handleTouchEnd = useCallback(() => { finishDrag() }, [finishDrag])
+-
+-  useEffect(() => {
+-    if (dragging !== null) {
+-      window.addEventListener('mousemove', handleMouseMove)
+-      window.addEventListener('mouseup', handleMouseUp)
+-      window.addEventListener('touchmove', handleTouchMove, { passive: false })
+-      window.addEventListener('touchend', handleTouchEnd)
+-      return () => {
+-        window.removeEventListener('mousemove', handleMouseMove)
+-        window.removeEventListener('mouseup', handleMouseUp)
+-        window.removeEventListener('touchmove', handleTouchMove)
+-        window.removeEventListener('touchend', handleTouchEnd)
+-      }
+-    }
+-  }, [dragging, handleMouseMove, handleMouseUp, handleTouchMove, handleTouchEnd])
+-
+-  // scroll-to-zoom with cursor-aware panning
+-  useEffect(() => {
+-    const wrapper = wrapperRef.current
+-    if (!wrapper) return
+-    const handleWheel = (e: WheelEvent) => {
+-      e.preventDefault()
+-      const factor = e.deltaY < 0 ? ZOOM_FACTOR : 1 / ZOOM_FACTOR
+-      const oldZoom = zoomRef.current
+-      const newZoom = Math.min(20, Math.max(0.5, oldZoom * factor))
+-      if (newZoom === oldZoom) return
+-
+-      if (!containerRef.current) {
+-        setZoom(newZoom)
+-        return
+-      }
+-
+-      const rect = containerRef.current.getBoundingClientRect()
+-      const curPan = panRef.current
+-      const imgX = (e.clientX - rect.left) * (imageSize.width / rect.width)
+-      const imgY = (e.clientY - rect.top) * (imageSize.height / rect.height)
+-      const halfW = imageSize.width / 2
+-      const halfH = imageSize.height / 2
+-      const ratio = 1 / newZoom - 1 / oldZoom
+-      setPan({
+-        x: curPan.x + (imgX - halfW) * ratio,
+-        y: curPan.y + (imgY - halfH) * ratio,
+-      })
+-      setZoom(newZoom)
+-    }
+-    wrapper.addEventListener('wheel', handleWheel, { passive: false })
+-    return () => wrapper.removeEventListener('wheel', handleWheel)
+-  }, [displayScale, imageSize])
+-
+-  const handleWrapperMouseDown = (e: React.MouseEvent) => {
+-    if (e.button !== 0) return
+-    e.preventDefault()
+-    setDragging({
+-      type: 'pan',
+-      startClientX: e.clientX,
+-      startClientY: e.clientY,
+-      origPanX: pan.x,
+-      origPanY: pan.y,
+-    })
+-  }
+-
+-  const handleResetZoom = () => {
+-    setZoom(1)
+-    setPan({ x: 0, y: 0 })
+-  }
+-
+-  if (!imageSize.width || !fitted.width) {
+-    return (
+-      <div ref={wrapperRef} className="w-full h-full">
+-        <div className="bg-inset rounded-lg aspect-[4/3]" />
+-      </div>
+-    )
+-  }
+-
+   return (
+-    <div
+-      ref={wrapperRef}
+-      className="w-full h-full flex items-center justify-center relative overflow-hidden"
+-      style={{ cursor: dragging?.type === 'pan' ? 'grabbing' : zoom > 1 ? 'grab' : 'default' }}
+-      onMouseDown={handleWrapperMouseDown}
+-    >
+-      <div
+-        ref={containerRef}
+-        className="relative bg-inset rounded-lg overflow-visible"
+-        style={{
+-          width: fitted.width,
+-          height: fitted.height,
+-          transform: `scale(${zoom}) translate(${-pan.x * displayScale}px, ${-pan.y * displayScale}px)`,
+-          transformOrigin: 'center center',
+-        }}
+-      >
+-        <img src={imageUrl} alt="Uploaded" className="w-full h-full" draggable={false} />
+-
+-        <svg className="absolute inset-0 w-full h-full pointer-events-none">
+-          {displayPoints.length === 2 && (
+-            <>
+-              <line
+-                x1={displayPoints[0].x * displayScale}
+-                y1={displayPoints[0].y * displayScale}
+-                x2={displayPoints[1].x * displayScale}
+-                y2={displayPoints[1].y * displayScale}
+-                stroke="rgb(250, 204, 21)"
+-                strokeWidth={2 / zoom}
+-                strokeDasharray={`${8 / zoom} ${6 / zoom}`}
+-              />
+-              <line
+-                x1={displayPoints[0].x * displayScale}
+-                y1={displayPoints[0].y * displayScale}
+-                x2={displayPoints[1].x * displayScale}
+-                y2={displayPoints[1].y * displayScale}
+-                stroke="rgb(250, 204, 21)"
+-                strokeOpacity={0.35}
+-                strokeWidth={10 / zoom}
+-              />
+-            </>
+-          )}
+-
+-          {displayPoints.map((point, index) => (
+-            <g key={index}>
+-              <circle
+-                cx={point.x * displayScale}
+-                cy={point.y * displayScale}
+-                r={HANDLE_HIT_RADIUS / zoom}
+-                fill="transparent"
+-                className="pointer-events-auto cursor-move touch-none"
+-                onMouseDown={handleMouseDown(index)}
+-                onTouchStart={handleTouchStart(index)}
+-                data-testid={`reference-handle-${index}`}
+-              />
+-              <circle
+-                cx={point.x * displayScale}
+-                cy={point.y * displayScale}
+-                r={HANDLE_RADIUS / zoom}
+-                fill="#27272a"
+-                stroke="rgb(250, 204, 21)"
+-                strokeWidth={2 / zoom}
+-                className="pointer-events-none"
+-              />
+-            </g>
+-          ))}
+-        </svg>
+-      </div>
+-
+-      {/* zoom controls */}
+-      <div className="absolute bottom-3.5 right-3.5 z-20 glass-toolbar px-1 py-0.5 flex items-center gap-0.5 text-[11px]" onMouseDown={e => e.stopPropagation()}>
+-        <button
+-          onClick={() => setZoom(z => Math.max(0.5, z / ZOOM_FACTOR))}
+-          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
+-        >
+-          -
+-        </button>
+-        <span className="px-1.5 text-text-secondary min-w-[36px] text-center">{Math.round(zoom * 100)}%</span>
+-        <button
+-          onClick={() => setZoom(z => Math.min(20, z * ZOOM_FACTOR))}
+-          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
+-        >
+-          +
+-        </button>
+-        <div className="h-3.5 w-px bg-border-subtle mx-0.5" />
+-        <button
+-          onClick={handleResetZoom}
+-          className="px-2 py-1 rounded-[7px] text-text-muted hover:text-text-primary hover:bg-border/50 transition-colors"
+-        >
+-          Fit
+-        </button>
+-      </div>
+-    </div>
++    <ImageHandleEditor
++      imageUrl={imageUrl}
++      points={points}
++      onPointsChange={onPointsChange}
++      defaultPoints={middlePair}
++      handleTestId={(index) => `reference-handle-${index}`}
++      decorate={({ points: shown, scale, zoom }) => shown.length === 2 ? (
++        <>
++          <line
++            x1={shown[0].x * scale}
++            y1={shown[0].y * scale}
++            x2={shown[1].x * scale}
++            y2={shown[1].y * scale}
++            stroke="rgb(250, 204, 21)"
++            strokeWidth={2 / zoom}
++            strokeDasharray={`${8 / zoom} ${6 / zoom}`}
++          />
++          <line
++            x1={shown[0].x * scale}
++            y1={shown[0].y * scale}
++            x2={shown[1].x * scale}
++            y2={shown[1].y * scale}
++            stroke="rgb(250, 204, 21)"
++            strokeOpacity={0.35}
++            strokeWidth={10 / zoom}
++          />
++        </>
++      ) : null}
++    />
+   )
+ }
+diff --git a/frontend/src/lib/imageEditor.test.ts b/frontend/src/lib/imageEditor.test.ts
+new file mode 100644
+index 0000000..fe373c9
+--- /dev/null
++++ b/frontend/src/lib/imageEditor.test.ts
+@@ -0,0 +1,54 @@
++import { describe, expect, it } from 'vitest'
++import { MAX_ZOOM, MIN_ZOOM, clampZoom, clientToImage, fitSize, insetQuad, middlePair, zoomPan } from './imageEditor'
++
++describe('image handle editor helpers', () => {
++  it('fits an image inside the box, capped by whichever side runs out first', () => {
++    expect(fitSize({ width: 400, height: 200 }, 100, 100)).toEqual({ width: 100, height: 50 })
++    expect(fitSize({ width: 200, height: 400 }, 100, 100)).toEqual({ width: 50, height: 100 })
++    expect(fitSize({ width: 400, height: 200 }, 100.7, 100)).toEqual({ width: 100, height: 50 })
++    expect(fitSize({ width: 0, height: 0 }, 100, 100)).toEqual({ width: 0, height: 0 })
++  })
++
++  it('maps client coordinates to image pixels through the element rect', () => {
++    const image = { width: 400, height: 200 }
++    const rect = { left: 10, top: 20, width: 50, height: 25 }
++    expect(clientToImage(35, 32.5, rect, image)).toEqual({ x: 200, y: 100 })
++    expect(clientToImage(10, 20, rect, image)).toEqual({ x: 0, y: 0 })
++  })
++
++  it('clamps a pointer that leaves the image', () => {
++    const image = { width: 400, height: 200 }
++    const rect = { left: 0, top: 0, width: 100, height: 50 }
++    expect(clientToImage(-30, 90, rect, image)).toEqual({ x: 0, y: 200 })
++  })
++
++  it('leaves the pan alone when the zoom does not change or the cursor is at the centre', () => {
++    const image = { width: 400, height: 200 }
++    const pan = { x: 12, y: -4 }
++    expect(zoomPan(2, 2, { x: 300, y: 40 }, pan, image)).toEqual(pan)
++    expect(zoomPan(1, 4, { x: 200, y: 100 }, pan, image)).toEqual(pan)
++  })
++
++  it('moves the pan against the cursor when zooming off-centre', () => {
++    const image = { width: 400, height: 200 }
++    // zoom out from 2 to 1 with the cursor right of centre: pan shifts right by half the offset
++    const pan = zoomPan(2, 1, { x: 300, y: 100 }, { x: 0, y: 0 }, image)
++    expect(pan.x).toBeCloseTo((300 - 200) * (1 / 1 - 1 / 2), 6)
++    expect(pan.y).toBeCloseTo(0, 6)
++  })
++
++  it('keeps the zoom inside its range', () => {
++    expect(clampZoom(0.1)).toBe(MIN_ZOOM)
++    expect(clampZoom(100)).toBe(MAX_ZOOM)
++    expect(clampZoom(2.5)).toBe(2.5)
++  })
++
++  it('starts a paper frame inset from the edges and a measurement across the middle', () => {
++    expect(insetQuad({ width: 1000, height: 500 })).toEqual([
++      { x: 50, y: 50 }, { x: 950, y: 50 }, { x: 950, y: 450 }, { x: 50, y: 450 },
++    ])
++    expect(middlePair({ width: 200, height: 100 })).toEqual([
++      { x: 70, y: 50 }, { x: 130, y: 50 },
++    ])
++  })
++})
+diff --git a/frontend/src/lib/imageEditor.ts b/frontend/src/lib/imageEditor.ts
+new file mode 100644
+index 0000000..65c11bf
+--- /dev/null
++++ b/frontend/src/lib/imageEditor.ts
+@@ -0,0 +1,76 @@
++import type { Point } from '@/types'
++
++export interface ImageSize {
++  width: number
++  height: number
++}
++
++export const MIN_ZOOM = 0.5
++export const MAX_ZOOM = 20
++export const HANDLE_RADIUS = 12
++export const HANDLE_HIT_RADIUS = 24
++/** how far the paper-corner frame starts in from the photo's edges */
++export const CORNER_MARGIN_FRACTION = 0.1
++
++/** Keep a zoom inside the editor's range. */
++export function clampZoom(zoom: number): number {
++  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
++}
++
++/** Fit an image inside a box, keeping its aspect ratio (floored pixels). */
++export function fitSize(image: ImageSize, availableWidth: number, availableHeight: number): ImageSize {
++  if (!image.width || !image.height || availableWidth <= 0 || availableHeight <= 0) {
++    return { width: 0, height: 0 }
++  }
++  const aspect = image.width / image.height
++  let width = availableWidth
++  let height = width / aspect
++  if (height > availableHeight) {
++    height = availableHeight
++    width = height * aspect
++  }
++  return { width: Math.floor(width), height: Math.floor(height) }
++}
++
++/** Client coordinates -> image pixels, clamped to the image, through the element's (transformed) rect. */
++export function clientToImage(
++  clientX: number,
++  clientY: number,
++  rect: { left: number; top: number; width: number; height: number },
++  image: ImageSize,
++): Point {
++  const scaleX = rect.width > 0 ? image.width / rect.width : 1
++  const scaleY = rect.height > 0 ? image.height / rect.height : 1
++  return {
++    x: Math.max(0, Math.min(image.width, (clientX - rect.left) * scaleX)),
++    y: Math.max(0, Math.min(image.height, (clientY - rect.top) * scaleY)),
++  }
++}
++
++/** The pan that keeps the image point under the cursor fixed across a zoom change. */
++export function zoomPan(oldZoom: number, newZoom: number, cursor: Point, pan: Point, image: ImageSize): Point {
++  const ratio = 1 / newZoom - 1 / oldZoom
++  return {
++    x: pan.x + (cursor.x - image.width / 2) * ratio,
++    y: pan.y + (cursor.y - image.height / 2) * ratio,
++  }
++}
++
++/** Four handles inset from the image's edges: a fresh paper-corner frame. */
++export function insetQuad(image: ImageSize): Point[] {
++  const margin = Math.min(image.width, image.height) * CORNER_MARGIN_FRACTION
++  return [
++    { x: margin, y: margin },
++    { x: image.width - margin, y: margin },
++    { x: image.width - margin, y: image.height - margin },
++    { x: margin, y: image.height - margin },
++  ]
++}
++
++/** A horizontal pair across the middle third: a fresh measurement reference. */
++export function middlePair(image: ImageSize): Point[] {
++  return [
++    { x: image.width * 0.35, y: image.height * 0.5 },
++    { x: image.width * 0.65, y: image.height * 0.5 },
++  ]
++}
+diff --git a/frontend/src/lib/padding.ts b/frontend/src/lib/padding.ts
+index 15207ea..4178525 100644
+--- a/frontend/src/lib/padding.ts
++++ b/frontend/src/lib/padding.ts
+@@ -294,16 +294,6 @@ export function clampTranslation(
+   to: { dx: number; dy: number },
+   iterations = 10,
+ ): { dx: number; dy: number } {
+-  const moved = (dx: number, dy: number) => points.map(p => ({ x: p.x + dx, y: p.y + dy }))
+-  if (placementIsValid(moved(to.dx, to.dy), others, fit, binWidthMm, binHeightMm)) return to
+-  let lo = 0
+-  let hi = 1
+-  for (let k = 0; k < iterations; k++) {
+-    const mid = (lo + hi) / 2
+-    const dx = from.dx + (to.dx - from.dx) * mid
+-    const dy = from.dy + (to.dy - from.dy) * mid
+-    if (placementIsValid(moved(dx, dy), others, fit, binWidthMm, binHeightMm)) lo = mid
+-    else hi = mid
+-  }
+-  return { dx: from.dx + (to.dx - from.dx) * lo, dy: from.dy + (to.dy - from.dy) * lo }
++  // one outline is the one-polygon case of a body: the same validity check and the same bisection
++  return clampBodyTranslation([points], others, fit, binWidthMm, binHeightMm, from, to, iterations)
+ }
+diff --git a/frontend/src/lib/pocketDepth.test.ts b/frontend/src/lib/pocketDepth.test.ts
+new file mode 100644
+index 0000000..e81b64a
+--- /dev/null
++++ b/frontend/src/lib/pocketDepth.test.ts
+@@ -0,0 +1,25 @@
++import { describe, expect, it } from 'vitest'
++import { MIN_POCKET_DEPTH_MM, clampPocketDepth, resolvePocketDepth } from './pocketDepth'
++
++describe('pocket depth rule', () => {
++  it('clamps to the 5 mm floor and the bin maximum', () => {
++    expect(clampPocketDepth(2, 21)).toBe(MIN_POCKET_DEPTH_MM)
++    expect(clampPocketDepth(30, 21)).toBe(21)
++    expect(clampPocketDepth(12, 21)).toBe(12)
++    // a shallow bin caps below the floor: the max wins
++    expect(clampPocketDepth(20, 0.25)).toBe(0.25)
++  })
++
++  it('inherits the measured thickness as the pocket depth', () => {
++    // no thickness: the bin's cutout depth, clamped
++    expect(resolvePocketDepth({ depth_override: null }, 20, 21)).toEqual({ depth: 20, measured: false })
++    expect(resolvePocketDepth({ depth_override: null }, 20, 14.25)).toEqual({ depth: 14.25, measured: false })
++    // a measured tool: its thickness, flagged so the chip can say "Measured"
++    expect(resolvePocketDepth({ depth_override: null, thickness_mm: 9.5 }, 20, 21)).toEqual({ depth: 9.5, measured: true })
++    // an override of its own is not "measured" (the chip is replaced by the reset button)
++    expect(resolvePocketDepth({ depth_override: 12, thickness_mm: 9.5 }, 20, 21)).toEqual({ depth: 9.5, measured: false })
++    // the floor and the maximum still hold
++    expect(resolvePocketDepth({ depth_override: null, thickness_mm: 2 }, 20, 21)).toEqual({ depth: 5, measured: true })
++    expect(resolvePocketDepth({ depth_override: null, thickness_mm: 99 }, 20, 21)).toEqual({ depth: 21, measured: true })
++  })
++})
+diff --git a/frontend/src/lib/pocketDepth.ts b/frontend/src/lib/pocketDepth.ts
+new file mode 100644
+index 0000000..6702985
+--- /dev/null
++++ b/frontend/src/lib/pocketDepth.ts
+@@ -0,0 +1,28 @@
++import type { PlacedTool } from '@/types'
++
++/** the generator never cuts a pocket shallower than this (nor past the bin's maximum) */
++export const MIN_POCKET_DEPTH_MM = 5
++
++/** The generator's pocket-depth clamp: `min(maxDepth, max(5, value))`. */
++export function clampPocketDepth(value: number, maxDepth: number): number {
++  return Math.min(maxDepth, Math.max(MIN_POCKET_DEPTH_MM, value))
++}
++
++export interface PocketDepth {
++  depth: number
++  measured: boolean
++}
++
++/** The pocket depth a placed tool inherits with no override of its own: its measured thickness,
++ *  else the bin's cutout depth, clamped like the generator. `measured` marks a tool that carries
++ *  a thickness and has not been overridden (the Depth field then reads "Measured N mm"). */
++export function resolvePocketDepth(
++  tool: Pick<PlacedTool, 'depth_override' | 'thickness_mm'>,
++  cutoutDepth: number,
++  maxDepth: number,
++): PocketDepth {
++  const thickness = tool.thickness_mm
++  const measured = tool.depth_override == null && thickness != null
++  const base = thickness != null ? thickness : cutoutDepth
++  return { depth: clampPocketDepth(base, maxDepth), measured }
++}
+diff --git a/frontend/src/lib/thickness.test.ts b/frontend/src/lib/thickness.test.ts
+index bd29d0d..7d700a0 100644
+--- a/frontend/src/lib/thickness.test.ts
++++ b/frontend/src/lib/thickness.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest'
+-import { MAX_THICKNESS_MM, roundUpTenth, thicknessMm, toolDepth, toolLengthMm } from './thickness'
++import { MAX_THICKNESS_MM, roundUpTenth, thicknessMm, toolLengthMm } from './thickness'
+ 
+ describe('thickness from a side profile', () => {
+   it('rounds up to the next tenth, like the backend', () => {
+@@ -30,17 +30,4 @@ describe('thickness from a side profile', () => {
+     expect(toolLengthMm([])).toBe(0)
+     expect(toolLengthMm([{ x: 0, y: 0 }, { x: 10, y: 40 }])).toBe(40)
+   })
+-
+-  it('inherits the measured thickness as the pocket depth default', () => {
+-    // no thickness: the bin's cutout depth, clamped like the generator
+-    expect(toolDepth({ depth_override: null }, 20, 21)).toEqual({ depth: 20, measured: false })
+-    expect(toolDepth({ depth_override: null }, 20, 14.25)).toEqual({ depth: 14.25, measured: false })
+-    // a measured tool: its thickness, flagged so the chip can say "Measured"
+-    expect(toolDepth({ depth_override: null, thickness_mm: 9.5 }, 20, 21)).toEqual({ depth: 9.5, measured: true })
+-    // an override of its own is not "measured" (the chip is replaced by the reset button)
+-    expect(toolDepth({ depth_override: 12, thickness_mm: 9.5 }, 20, 21)).toEqual({ depth: 9.5, measured: false })
+-    // the 5 mm floor and the max depth still hold
+-    expect(toolDepth({ depth_override: null, thickness_mm: 2 }, 20, 21)).toEqual({ depth: 5, measured: true })
+-    expect(toolDepth({ depth_override: null, thickness_mm: 99 }, 20, 21)).toEqual({ depth: 21, measured: true })
+-  })
+ })
+diff --git a/frontend/src/lib/thickness.ts b/frontend/src/lib/thickness.ts
+index 71e170b..f1325a0 100644
+--- a/frontend/src/lib/thickness.ts
++++ b/frontend/src/lib/thickness.ts
+@@ -2,27 +2,6 @@ import type { Point } from '@/types'
+ 
+ export const MIN_THICKNESS_MM = 0.1
+ export const MAX_THICKNESS_MM = 200
+-// the generator never cuts a pocket shallower than this (and never past max depth)
+-export const MIN_POCKET_DEPTH_MM = 5
+-
+-export interface ToolDepth {
+-  depth: number
+-  measured: boolean
+-}
+-
+-/** The pocket depth a placed tool inherits with no override of its own: its measured thickness,
+- *  else the bin's cutout depth, clamped like the generator (5 mm floor, max depth). `measured`
+- *  marks a tool that carries a thickness and has not been overridden. */
+-export function toolDepth(
+-  tool: { depth_override?: number | null; thickness_mm?: number | null },
+-  cutoutDepth: number,
+-  maxDepth: number,
+-): ToolDepth {
+-  const thickness = tool.thickness_mm
+-  const measured = tool.depth_override == null && thickness != null
+-  const base = thickness != null ? thickness : cutoutDepth
+-  return { depth: Math.min(maxDepth, Math.max(MIN_POCKET_DEPTH_MM, base)), measured }
+-}
+ 
+ /** Millimetres rounded up to the next 0.1 mm — the same rule the backend applies (12.31 -> 12.4). */
+ export function roundUpTenth(value: number): number {
