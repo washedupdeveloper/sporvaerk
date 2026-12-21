@@ -63,6 +63,20 @@ square-on (a 5 deg tilt under-reads 9.5 mm as 9.46 mm). The paper-corner path is
 can still be chosen instead afterwards, because the original upload is kept; a session records
 which scale was used (`scale_mode`: `paper` or `reference`).
 
+## Thickness from a side photo
+
+Open a tool and use the **Side profile** card (top right): **Measure from side photo** opens the
+thickness dialog. Photograph the tool standing on its edge, the whole tool in frame and the
+camera square-on, then upload it. Give one known length on the tool — the outline's long side
+is prefilled: drag the two handles onto its ends and press **Use this length** (the pair scales
+the photo, `mm/px = length / pixels`, exactly as in the section above). The tracer then finds
+the silhouette and places two thickness handles on the thickest part of the profile, the top
+edge and the surface under it; drag them if the mask was off, then press **Save N mm**. The
+number is the pixel distance between the handles times the photo's scale, rounded up to the
+next 0.1 mm, and it is stored on the tool as `thickness_mm` together with the side session,
+the reference pair and the handles, so it can be re-measured later. Side photos are sessions of
+kind `side` and do not appear in the trace session list.
+
 ## Cutouts (pill, rounded square, sphere)
 
 The tool editor's cutout menu offers three shapes, all placed by dragging:

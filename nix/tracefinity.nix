@@ -50,6 +50,7 @@ let
       ./../patches/tracefinity-bin-cutout-handles.patch
       ./../patches/tracefinity-finger-channels.patch
       ./../patches/tracefinity-reference-scale.patch
+      ./../patches/tracefinity-side-thickness.patch
     ];
   };
 
@@ -329,7 +330,7 @@ in
           chmod -R u+w backend
           export HOME=$TMPDIR
           export PYTHONPATH=$TMPDIR/backend
-          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} ${./../tests/test_tracefinity_channels.py} ${./../tests/test_tracefinity_reference.py} | tee $out
+          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} ${./../tests/test_tracefinity_channels.py} ${./../tests/test_tracefinity_reference.py} ${./../tests/test_tracefinity_thickness.py} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';
 
@@ -371,6 +372,8 @@ in
         pnpm exec vitest run \
           src/lib/rotation.test.ts \
           src/lib/reference.test.ts \
+          src/lib/thickness.test.ts \
+          src/components/ThicknessDialog.test.tsx \
           src/lib/cutouts.test.ts \
           src/lib/units.test.ts \
           src/components/UnitToggle.test.tsx \

@@ -645,3 +645,17 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - `patches/tracefinity-reference-scale.patch` registered in `nix/tracefinity.nix`; tests:
   7 backend (`test_tracefinity_reference.py`), 7 `reference.test.ts`, 3 trace page tests (the
   page test now runs in the gate), and the e2e reference session.
+
+## M36 — Thickness from a side profile photo (done)
+
+- `services/thickness.py`: `round_up_tenth`, `thickness_mm`, `profile_extremes` (convex hull
+  -> minimum-area rectangle -> the top of the thickest column and the base edge under it).
+- `Session.kind` (`top` | `side`); `POST /upload?kind=side`; `GET /api/sessions/{id}/thickness-extremes`;
+  `POST /api/tools/{id}/thickness` -> `Tool.thickness_mm` + `thickness_measurement`; side
+  sessions are skipped by `GET /api/sessions`; `ToolSummary.thickness_mm`.
+- Tool page **Side profile** card + `ThicknessDialog` (photo -> reference pair, length
+  prefilled from the outline -> trace + extremes -> two draggable handles -> save);
+  `lib/thickness.ts`; `patches/tracefinity-side-thickness.patch`.
+- Tests: 12 backend (`test_tracefinity_thickness.py`, cutouts check now 39), 4
+  `thickness.test.ts` + 2 `ThicknessDialog.test.tsx` (frontend 28 files / 220), and the e2e
+  side-profile scenario (a generated 10 px/mm fixture, 9.5 mm head).

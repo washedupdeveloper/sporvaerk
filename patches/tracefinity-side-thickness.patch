@@ -1,0 +1,885 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index c8d7cec..6636c52 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -75,6 +75,9 @@ from app.models.schemas import (
+     SessionSummary,
+     SessionUpdateRequest,
+     StatusResponse,
++    ThicknessExtremesResponse,
++    ThicknessMeasurement,
++    ThicknessRequest,
+     Tool,
+     ToolDetailResponse,
+     ToolListResponse,
+@@ -91,6 +94,8 @@ from app.services.generation_lock import generation_lock
+ from app.services.geometry import optimal_rotation_angle as _optimal_rotation_angle
+ from app.services.image_ingest import ImageTooLargeError, ingest_image
+ from app.services.image_processor import ImageProcessor, reference_scale_factor
++from app.services.thickness import profile_extremes as _profile_extremes
++from app.services.thickness import thickness_mm as _thickness_mm
+ from app.services.image_service import generate_tool_thumbnail
+ from app.services.nesting import NestInput, nest_placed_tools, optimise_placed_tools
+ from shapely.geometry import Polygon as ShapelyPolygon
+@@ -879,10 +884,13 @@ async def upload_image(
+     image: UploadFile = File(...),
+     station_id: str | None = Form(None),
+     capture_crop: str | None = Form(None),
++    kind: str | None = Form(None),
+     user_id: str = Depends(get_user_id),
+ ):
+     if not image.content_type or not image.content_type.startswith("image/"):
+         raise HTTPException(status_code=400, detail="file must be an image")
++    if kind not in (None, "top", "side"):
++        raise HTTPException(status_code=400, detail="kind must be top or side")
+ 
+     user_sessions, _, _ = get_stores(user_id)
+     up = _user_path(user_id)
+@@ -948,6 +956,7 @@ async def upload_image(
+             corners=detected,
+             detected_corners=detected,
+             focal_length_35mm=focal_length,
++            kind=kind or "top",
+         )
+ 
+         station_suggestion = None
+@@ -1486,6 +1495,8 @@ async def list_sessions(request: Request, user_id: str = Depends(get_user_id)):
+     all_sessions = user_sessions.all()
+     summaries = []
+     for sid, session in all_sessions.items():
++        if session.kind == "side":
++            continue  # side profiles scale tools; they are not top-view trace sessions
+         thumbnail_url = None
+         if session.corrected_image_path:
+             thumbnail_url = f"/storage/{session.corrected_image_path}"
+@@ -1669,11 +1680,65 @@ async def list_tools(request: Request, user_id: str = Depends(get_user_id)):
+             project_ids=tool.project_ids,
+             review_status=tool.review_status,
+             needs_cleanup=tool.needs_cleanup,
++            thickness_mm=tool.thickness_mm,
+         ))
+     summaries.sort(key=lambda t: t.created_at or "", reverse=True)
+     return ToolListResponse(tools=summaries)
+ 
+ 
++@router.get("/sessions/{session_id}/thickness-extremes", response_model=ThicknessExtremesResponse)
++async def get_thickness_extremes(request: Request, session_id: str, user_id: str = Depends(get_user_id)):
++    """The two points of a traced side silhouette that span its greatest thickness."""
++    user_sessions, _, _ = get_stores(user_id)
++    session = user_sessions.get(session_id)
++    if not session:
++        raise HTTPException(status_code=404, detail="session not found")
++    if not session.scale_factor:
++        raise HTTPException(status_code=400, detail="scale the side photo first")
++    poly = max(session.polygons or [], key=lambda p: len(p.points), default=None)
++    if not poly or len(poly.points) < 3:
++        raise HTTPException(status_code=400, detail="trace the side photo first")
++    try:
++        p1, p2 = _profile_extremes([(p.x, p.y) for p in poly.points])
++        mm = _thickness_mm(p1, p2, session.scale_factor)
++    except ValueError as err:
++        raise HTTPException(status_code=400, detail=str(err))
++    return ThicknessExtremesResponse(
++        p1=Point(x=p1[0], y=p1[1]),
++        p2=Point(x=p2[0], y=p2[1]),
++        thickness_mm=mm,
++        scale_factor=session.scale_factor,
++    )
++
++
++@router.post("/tools/{tool_id}/thickness", response_model=Tool)
++async def set_tool_thickness(request: Request, tool_id: str, req: ThicknessRequest, user_id: str = Depends(get_user_id)):
++    """Store the measured thickness on the tool, with the side session and pair it came from."""
++    user_sessions, user_tools, _ = get_stores(user_id)
++    tool = user_tools.get(tool_id)
++    if not tool:
++        raise HTTPException(status_code=404, detail="tool not found")
++    session = user_sessions.get(req.session_id)
++    if not session:
++        raise HTTPException(status_code=404, detail="side session not found")
++    if not session.scale_factor:
++        raise HTTPException(status_code=400, detail="scale the side photo first")
++    try:
++        mm = _thickness_mm((req.p1.x, req.p1.y), (req.p2.x, req.p2.y), session.scale_factor)
++    except ValueError as err:
++        raise HTTPException(status_code=400, detail=str(err))
++    tool.thickness_mm = mm
++    tool.thickness_measurement = ThicknessMeasurement(
++        session_id=req.session_id,
++        reference=session.scale_reference,
++        scale_factor=session.scale_factor,
++        p1=req.p1,
++        p2=req.p2,
++    )
++    user_tools.set(tool_id, tool)
++    return tool
++
++
+ @router.get("/tools/{tool_id}", response_model=ToolDetailResponse)
+ async def get_tool(request: Request, tool_id: str, user_id: str = Depends(get_user_id)):
+     user_sessions, user_tools, _ = get_stores(user_id)
+diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
+index 32de4c6..7d4a882 100644
+--- a/backend/app/models/schemas.py
++++ b/backend/app/models/schemas.py
+@@ -136,6 +136,27 @@ class ReferenceResponse(BaseModel):
+     reference: ScaleReference
+ 
+ 
++class ThicknessMeasurement(BaseModel):
++    session_id: str  # the side-profile session the number came from
++    reference: ScaleReference | None = None
++    scale_factor: float
++    p1: Point  # the two thickness points, side-photo pixels
++    p2: Point
++
++
++class ThicknessRequest(BaseModel):
++    session_id: str
++    p1: Point
++    p2: Point
++
++
++class ThicknessExtremesResponse(BaseModel):
++    p1: Point
++    p2: Point
++    thickness_mm: float
++    scale_factor: float
++
++
+ class RedetectCornersResponse(BaseModel):
+     corners: list[Point]
+ 
+@@ -322,6 +343,7 @@ class Session(BaseModel):
+     scale_factor: float | None = None
+     scale_mode: Literal["paper", "reference"] | None = None
+     scale_reference: ScaleReference | None = None
++    kind: Literal["top", "side"] = "top"
+     focal_length_35mm: float | None = None
+     photo_warnings: list[PhotoWarning] | None = None
+     polygons: list[Polygon] | None = None
+@@ -458,6 +480,8 @@ class Tool(BaseModel):
+     review_status: str | None = None
+     needs_cleanup: bool = False
+     thumbnail_path: str | None = None
++    thickness_mm: float | None = None  # measured from a side-profile photo
++    thickness_measurement: ThicknessMeasurement | None = None
+     created_at: str | None = None
+ 
+ 
+@@ -483,6 +507,7 @@ class ToolSummary(BaseModel):
+     project_ids: list[str] = []
+     review_status: str | None = None
+     needs_cleanup: bool = False
++    thickness_mm: float | None = None
+ 
+ 
+ class ToolUpdateRequest(BaseModel):
+diff --git a/backend/app/services/thickness.py b/backend/app/services/thickness.py
+new file mode 100644
+index 0000000..44c8a92
+--- /dev/null
++++ b/backend/app/services/thickness.py
+@@ -0,0 +1,151 @@
++"""Thickness from a side-profile photo: the silhouette's extremes and mm from a point pair.
++
++A side photo shows the tool standing on its edge; the profile silhouette spans the tool's
++thickness perpendicular to its long axis. The number is geometry only: the pixel distance
++between two points times the photo's scale (mm/px, from the point-to-point reference), rounded
++up to the next 0.1 mm.
++"""
++from __future__ import annotations
++
++import math
++
++MIN_THICKNESS_MM = 0.1
++MAX_THICKNESS_MM = 200.0
++# how wide a column under the thickest point counts as "the same place" (share of length)
++COLUMN_WIDTH_FRACTION = 0.04
++
++
++def round_up_tenth(value: float) -> float:
++    """Round a millimetre measurement up to the next 0.1 mm (12.31 -> 12.4, 12.3 -> 12.3)."""
++    return math.ceil(round(value * 10.0, 6)) / 10.0
++
++
++def thickness_mm(p1: tuple[float, float], p2: tuple[float, float], scale_factor: float) -> float:
++    """The thickness two points span at the session's mm/px, rounded up to 0.1 mm."""
++    if not scale_factor > 0:
++        raise ValueError("scale factor must be positive")
++    span = math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * scale_factor
++    value = round_up_tenth(span)
++    if not (MIN_THICKNESS_MM <= value <= MAX_THICKNESS_MM):
++        raise ValueError(
++            f"thickness {value:.1f} mm is outside {MIN_THICKNESS_MM:g}-{MAX_THICKNESS_MM:g} mm"
++        )
++    return value
++
++
++def _convex_hull(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
++    pts = sorted(set(points))
++    if len(pts) <= 2:
++        return pts
++
++    def cross(o, a, b):
++        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
++
++    lower: list[tuple[float, float]] = []
++    for p in pts:
++        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
++            lower.pop()
++        lower.append(p)
++    upper: list[tuple[float, float]] = []
++    for p in reversed(pts):
++        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
++            upper.pop()
++        upper.append(p)
++    return lower[:-1] + upper[:-1]
++
++
++def _axes(hull: list[tuple[float, float]]):
++    """Long axis (u) and thickness axis (v) of the minimum-area bounding rectangle."""
++    best = None
++    n = len(hull)
++    for i in range(n):
++        x0, y0 = hull[i]
++        x1, y1 = hull[(i + 1) % n]
++        dx, dy = x1 - x0, y1 - y0
++        length = math.hypot(dx, dy)
++        if length < 1e-9:
++            continue
++        ux, uy = dx / length, dy / length
++        vx, vy = -uy, ux
++        us = [p[0] * ux + p[1] * uy for p in hull]
++        vs = [p[0] * vx + p[1] * vy for p in hull]
++        w, h = max(us) - min(us), max(vs) - min(vs)
++        area = w * h
++        if best is None or area < best[0]:
++            # u is the long side of this rectangle
++            if w >= h:
++                best = (area, (ux, uy), (vx, vy), w)
++            else:
++                best = (area, (vx, vy), (-ux, -uy), h)
++    if best is None:
++        raise ValueError("the silhouette has no measurable direction")
++    return best[1], best[2], best[3]
++
++
++def profile_extremes(points: list[tuple[float, float]]):
++    """The two points of a side silhouette that span its greatest thickness.
++
++    p1 is the silhouette point furthest along the thickness axis; p2 is where the hull's base
++    edge crosses the column under p1 -- the surface the tool rests on. The base is the wide
++    side of the silhouette (the surface), the top is the narrow one. Points are in the side
++    photo's pixels, like the traced polygon.
++    """
++    if len(points) < 3:
++        raise ValueError("the silhouette needs at least 3 points")
++    hull = _convex_hull(points)
++    if len(hull) < 3:
++        raise ValueError("the silhouette has no area")
++    (ux, uy), (vx, vy), length = _axes(hull)
++    us = [p[0] * ux + p[1] * uy for p in hull]
++    vs = [p[0] * vx + p[1] * vy for p in hull]
++    if length <= 0:
++        raise ValueError("the silhouette has no length")
++    vmin, vmax = min(vs), max(vs)
++    if vmax - vmin < 1e-9:
++        raise ValueError("the silhouette has no thickness")
++    window = COLUMN_WIDTH_FRACTION * length
++
++    def u_span(indices):
++        values = [us[i] for i in indices]
++        return max(values) - min(values) if values else 0.0
++
++    # the base is the side the silhouette lies along (the widest side, the surface the tool
++    # rests on); the narrow side is the top of the profile
++    near_min = [i for i in range(len(hull)) if vs[i] <= vmin + window]
++    near_max = [i for i in range(len(hull)) if vs[i] >= vmax - window]
++    base_is_min = u_span(near_min) >= u_span(near_max)
++    if base_is_min:
++        tops = [i for i in range(len(hull)) if vs[i] >= vmax - 1e-6]
++    else:
++        tops = [i for i in range(len(hull)) if vs[i] <= vmin + 1e-6]
++    if not tops:
++        raise ValueError("the silhouette has no thickness")
++    top = tops[0]
++    u0 = us[top]
++    want_max = not base_is_min
++
++    # where the base side of the hull crosses the column under the top point
++    best_v = None
++    n = len(hull)
++    for i in range(n):
++        j = (i + 1) % n
++        u1, u2, v1, v2 = us[i], us[j], vs[i], vs[j]
++        if abs(u2 - u1) < 1e-12:
++            if abs(u1 - u0) < 1e-9:
++                for v in (v1, v2):
++                    if best_v is None or (v > best_v if want_max else v < best_v):
++                        best_v = v
++            continue
++        if (u0 - u1) * (u0 - u2) > 1e-12:
++            continue
++        t = (u0 - u1) / (u2 - u1)
++        if t < -1e-9 or t > 1 + 1e-9:
++            continue
++        v = v1 + t * (v2 - v1)
++        if best_v is None or (v > best_v if want_max else v < best_v):
++            best_v = v
++    if best_v is None:
++        raise ValueError("the silhouette has no base under its thickest point")
++    p1 = hull[top]
++    p2 = (u0 * ux + best_v * vx, u0 * uy + best_v * vy)
++    return p1, p2
+diff --git a/frontend/src/app/tools/[id]/page.tsx b/frontend/src/app/tools/[id]/page.tsx
+index da8c4df..de6cea5 100644
+--- a/frontend/src/app/tools/[id]/page.tsx
++++ b/frontend/src/app/tools/[id]/page.tsx
+@@ -3,12 +3,13 @@
+ import { useState, useEffect, useCallback, useMemo } from 'react'
+ import { useParams } from 'next/navigation'
+ import Link from 'next/link'
+-import { Loader2, Check, Download, Folder } from 'lucide-react'
++import { Loader2, Check, Download, Folder, Ruler } from 'lucide-react'
+ import { getTool, updateTool, autoRotateTool, getToolSvgUrl, getImageUrl, listProjects } from '@/lib/api'
+ import { useDebouncedSave } from '@/hooks/useDebouncedSave'
+ import { useProjectSource } from '@/hooks/useProjectSource'
+ import { projectNameMap } from '@/lib/projectSelectors'
+ import { ToolEditor } from '@/components/ToolEditor'
++import { ThicknessDialog } from '@/components/ThicknessDialog'
+ import { Alert } from '@/components/Alert'
+ import { Breadcrumb } from '@/components/Breadcrumb'
+ import type { Tool, Point, FingerHole, AffineMatrix, BinProjectSummary } from '@/types'
+@@ -26,6 +27,7 @@ export default function ToolPage() {
+   const [autoRotating, setAutoRotating] = useState(false)
+   const [sourceImageHidden, setSourceImageHidden] = useState(false)
+   const [sourceImageOpacity, setSourceImageOpacity] = useState(0.45)
++  const [thicknessOpen, setThicknessOpen] = useState(false)
+ 
+   const imageContext = tool?.image_context
+   const sourceImageContext = useMemo(
+@@ -198,6 +200,31 @@ export default function ToolPage() {
+         </div>
+       </div>
+ 
++      <div className="absolute top-3.5 right-3.5 z-20 glass-toolbar px-3 py-2 min-w-[220px] max-w-[280px]">
++        <div className="flex items-center gap-1.5 text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">
++          <Ruler className="w-3 h-3" />
++          Side profile
++        </div>
++        <p className="mt-1.5 text-[12px] text-text-primary" data-testid="tool-thickness">
++          {tool.thickness_mm != null ? `${tool.thickness_mm.toFixed(1)} mm thick` : 'Not measured'}
++        </p>
++        <button
++          type="button"
++          onClick={() => setThicknessOpen(true)}
++          className="mt-1.5 w-full rounded-[7px] px-2 py-1 text-[11px] font-medium bg-accent-muted text-accent hover:bg-accent-muted/80 transition-colors"
++        >
++          {tool.thickness_mm != null ? 'Re-measure thickness' : 'Measure from side photo'}
++        </button>
++      </div>
++
++      {thicknessOpen && (
++        <ThicknessDialog
++          tool={tool}
++          onClose={() => setThicknessOpen(false)}
++          onSaved={(updated) => setTool(updated)}
++        />
++      )}
++
+       {/* editor fills the entire area */}
+       <ToolEditor
+         key={toolId}
+diff --git a/frontend/src/components/ThicknessDialog.test.tsx b/frontend/src/components/ThicknessDialog.test.tsx
+new file mode 100644
+index 0000000..3b172ee
+--- /dev/null
++++ b/frontend/src/components/ThicknessDialog.test.tsx
+@@ -0,0 +1,123 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
++import { ThicknessDialog } from './ThicknessDialog'
++import type { Tool } from '@/types'
++
++const mocks = vi.hoisted(() => ({
++  uploadSideImage: vi.fn(),
++  setReference: vi.fn(),
++  traceTools: vi.fn(),
++  getThicknessExtremes: vi.fn(),
++  setToolThickness: vi.fn(),
++}))
++
++vi.mock('@/lib/api', () => ({
++  getImageUrl: (path: string) => path,
++  uploadSideImage: mocks.uploadSideImage,
++  setReference: mocks.setReference,
++  traceTools: mocks.traceTools,
++  getThicknessExtremes: mocks.getThicknessExtremes,
++  setToolThickness: mocks.setToolThickness,
++}))
++
++vi.mock('@/components/ReferenceScaleEditor', () => ({
++  ReferenceScaleEditor: ({ onPointsChange }: {
++    onPointsChange: (points: { x: number; y: number }[]) => void
++  }) => (
++    <button type="button" onClick={() => onPointsChange([{ x: 20, y: 40 }, { x: 120, y: 40 }])}>
++      place the handles
++    </button>
++  ),
++}))
++
++const tool = {
++  id: 'tool-1',
++  name: 'spanner',
++  points: [{ x: -80, y: -25 }, { x: 80, y: -25 }, { x: 80, y: 25 }, { x: -80, y: 25 }],
++  finger_holes: [],
++  interior_rings: [],
++  smoothed: true,
++  smooth_level: 0.5,
++  source_session_id: null,
++  image_context: null,
++  category: null,
++  drawer: null,
++  tags: [],
++  project_ids: [],
++  review_status: null,
++  needs_cleanup: false,
++  created_at: null,
++} as Tool
++
++beforeEach(() => {
++  mocks.uploadSideImage.mockReset().mockResolvedValue({
++    session_id: 'side-1',
++    image_url: '/storage/default/uploads/side-1.jpg',
++    detected_corners: null,
++    image_width: 900,
++    image_height: 395,
++    corner_source: 'none',
++    station_id: null,
++    station_suggestion: null,
++  })
++  mocks.setReference.mockReset().mockResolvedValue({
++    corrected_image_url: '/storage/default/uploads/side-1.jpg',
++    scale_factor: 0.1,
++    px_distance: 600,
++    reference: { p1: { x: 20, y: 40 }, p2: { x: 120, y: 40 }, length_mm: 160 },
++  })
++  mocks.traceTools.mockReset().mockResolvedValue({ polygons: [], mask_url: null })
++  mocks.getThicknessExtremes.mockReset().mockResolvedValue({
++    p1: { x: 60, y: 15 },
++    p2: { x: 60, y: 110 },
++    thickness_mm: 9.5,
++    scale_factor: 0.1,
++  })
++  mocks.setToolThickness.mockReset().mockResolvedValue({ ...tool, thickness_mm: 9.5 })
++})
++
++afterEach(cleanup)
++
++async function uploadAndScale() {
++  const onClose = vi.fn()
++  const onSaved = vi.fn()
++  render(<ThicknessDialog tool={tool} onClose={onClose} onSaved={onSaved} />)
++  const file = new File(['x'], 'side.jpg', { type: 'image/jpeg' })
++  fireEvent.change(screen.getByLabelText('Side photo'), { target: { files: [file] } })
++  await waitFor(() => expect(mocks.uploadSideImage).toHaveBeenCalledWith(file))
++  fireEvent.click(await screen.findByRole('button', { name: 'place the handles' }))
++  return { onClose, onSaved }
++}
++
++describe('ThicknessDialog', () => {
++  it('prefills the known length with the tool length and scales the photo with the pair', async () => {
++    await uploadAndScale()
++
++    const length = screen.getByLabelText('Known length on the tool (mm)') as HTMLInputElement
++    expect(length.value).toBe('160')
++    expect(screen.getByTestId('side-reference-readout').textContent).toBe('100 px = 160 mm')
++
++    fireEvent.click(screen.getByRole('button', { name: 'Use this length' }))
++
++    await waitFor(() => expect(mocks.setReference).toHaveBeenCalledWith(
++      'side-1', { x: 20, y: 40 }, { x: 120, y: 40 }, 160,
++    ))
++    expect(mocks.traceTools).toHaveBeenCalledWith('side-1', 'google', undefined, undefined)
++  })
++
++  it('seeds the thickness handles from the profile extremes and saves the rounded number', async () => {
++    const { onSaved, onClose } = await uploadAndScale()
++    fireEvent.click(screen.getByRole('button', { name: 'Use this length' }))
++
++    // 95 px between the extremes at 0.1 mm/px = 9.5 mm
++    expect((await screen.findByTestId('side-thickness-readout')).textContent).toBe('9.5 mm')
++    fireEvent.click(screen.getByRole('button', { name: 'Save 9.5 mm' }))
++
++    await waitFor(() => expect(mocks.setToolThickness).toHaveBeenCalledWith(
++      'tool-1', 'side-1', { x: 60, y: 15 }, { x: 60, y: 110 },
++    ))
++    await waitFor(() => expect(onSaved).toHaveBeenCalled())
++    expect(onClose).toHaveBeenCalled()
++  })
++})
+diff --git a/frontend/src/components/ThicknessDialog.tsx b/frontend/src/components/ThicknessDialog.tsx
+new file mode 100644
+index 0000000..94560b2
+--- /dev/null
++++ b/frontend/src/components/ThicknessDialog.tsx
+@@ -0,0 +1,194 @@
++'use client'
++
++import { useCallback, useState } from 'react'
++import { Loader2, X } from 'lucide-react'
++import { ReferenceScaleEditor } from '@/components/ReferenceScaleEditor'
++import { Alert } from '@/components/Alert'
++import {
++  getImageUrl,
++  getThicknessExtremes,
++  setReference,
++  setToolThickness,
++  traceTools,
++  uploadSideImage,
++} from '@/lib/api'
++import { parseLengthMm, pxLabel } from '@/lib/reference'
++import { thicknessMm, toolLengthMm } from '@/lib/thickness'
++import type { Point, Tool } from '@/types'
++
++interface Props {
++  tool: Tool
++  onClose: () => void
++  onSaved: (tool: Tool) => void
++}
++
++type Step = 'photo' | 'scale' | 'thickness'
++
++// Measure a tool's thickness from a side-profile photo: upload, give one known length (the
++// pair scales the photo), let the tracer find the silhouette's extremes, confirm the two
++// thickness points, save. The number lives on the tool as thickness_mm.
++export function ThicknessDialog({ tool, onClose, onSaved }: Props) {
++  const [step, setStep] = useState<Step>('photo')
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState<string | null>(null)
++  const [sessionId, setSessionId] = useState<string | null>(null)
++  const [imageUrl, setImageUrl] = useState('')
++  const [length, setLength] = useState(() => String(Math.round(toolLengthMm(tool.points) * 10) / 10))
++  const [referencePoints, setReferencePoints] = useState<Point[]>([])
++  const [scaleFactor, setScaleFactor] = useState<number | null>(null)
++  const [thicknessPoints, setThicknessPoints] = useState<Point[]>([])
++
++  const referencePx = referencePoints.length === 2
++    ? Math.hypot(referencePoints[1].x - referencePoints[0].x, referencePoints[1].y - referencePoints[0].y)
++    : null
++  const measured = thicknessPoints.length === 2 && scaleFactor !== null
++    ? thicknessMm(thicknessPoints[0], thicknessPoints[1], scaleFactor)
++    : null
++
++  const handleFile = useCallback(async (file: File | null) => {
++    if (!file) return
++    setBusy(true)
++    setError(null)
++    try {
++      const up = await uploadSideImage(file)
++      setSessionId(up.session_id)
++      setImageUrl(getImageUrl(up.image_url))
++      setStep('scale')
++    } catch (err) {
++      setError(err instanceof Error ? err.message : 'the side photo could not be uploaded')
++    } finally {
++      setBusy(false)
++    }
++  }, [])
++
++  const handleScale = useCallback(async () => {
++    const mm = parseLengthMm(length)
++    if (!sessionId || referencePoints.length !== 2 || mm === null) return
++    setBusy(true)
++    setError(null)
++    try {
++      const ref = await setReference(sessionId, referencePoints[0], referencePoints[1], mm)
++      setScaleFactor(ref.scale_factor)
++      await traceTools(sessionId, 'google', undefined, undefined)
++      const extremes = await getThicknessExtremes(sessionId)
++      setThicknessPoints([extremes.p1, extremes.p2])
++      setStep('thickness')
++    } catch (err) {
++      setError(err instanceof Error ? err.message : 'the side photo could not be traced')
++    } finally {
++      setBusy(false)
++    }
++  }, [length, referencePoints, sessionId])
++
++  const handleSave = useCallback(async () => {
++    if (!sessionId || thicknessPoints.length !== 2) return
++    setBusy(true)
++    setError(null)
++    try {
++      const updated = await setToolThickness(tool.id, sessionId, thicknessPoints[0], thicknessPoints[1])
++      onSaved(updated)
++      onClose()
++    } catch (err) {
++      setError(err instanceof Error ? err.message : 'the thickness could not be saved')
++    } finally {
++      setBusy(false)
++    }
++  }, [onClose, onSaved, sessionId, thicknessPoints, tool.id])
++
++  return (
++    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-label="Thickness from a side photo">
++      <div className="glass rounded-xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
++        <div className="flex items-center justify-between px-4 py-3 border-b border-border-subtle">
++          <h2 className="text-sm font-semibold text-text-primary">Thickness from a side photo</h2>
++          <button type="button" onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-glass-hover text-text-muted hover:text-text-primary">
++            <X className="w-4 h-4" />
++          </button>
++        </div>
++
++        <div className="p-4 space-y-3 overflow-y-auto">
++          {error && <Alert variant="error">{error}</Alert>}
++
++          {step === 'photo' && (
++            <div className="space-y-2">
++              <p className="text-xs text-text-muted">
++                Photograph the tool standing on its edge, square-on, with the whole tool in frame.
++              </p>
++              <label className="text-xs text-text-primary" htmlFor="side-photo">Side photo</label>
++              <input
++                id="side-photo"
++                type="file"
++                accept="image/*"
++                disabled={busy}
++                onChange={(e) => handleFile(e.target.files?.[0] ?? null)}
++                className="block w-full text-sm text-text-primary"
++              />
++            </div>
++          )}
++
++          {step === 'scale' && sessionId && (
++            <div className="grid gap-3 md:grid-cols-[1fr_240px]">
++              <div className="h-[52vh] min-h-[240px] rounded-lg bg-inset">
++                <ReferenceScaleEditor imageUrl={imageUrl} points={referencePoints} onPointsChange={setReferencePoints} />
++              </div>
++              <div className="space-y-2">
++                <label htmlFor="side-reference-length" className="text-xs text-text-primary">Known length on the tool (mm)</label>
++                <input
++                  id="side-reference-length"
++                  type="number"
++                  min={1}
++                  step={0.1}
++                  inputMode="decimal"
++                  value={length}
++                  onChange={(e) => setLength(e.target.value)}
++                  className="w-full min-h-11 px-3 text-sm border border-border-subtle rounded bg-elevated text-text-primary focus:outline-none focus:border-accent"
++                />
++                <p className="text-xs text-text-muted">
++                  Drag the two handles onto the ends of that length (the tool&apos;s own length is prefilled).
++                </p>
++                <p className="text-xs text-text-muted" data-testid="side-reference-readout">
++                  {referencePx !== null ? `${pxLabel(referencePx)} = ${length || '0'} mm` : 'No measurement yet.'}
++                </p>
++                <button
++                  type="button"
++                  onClick={handleScale}
++                  disabled={busy || referencePoints.length !== 2 || parseLengthMm(length) === null}
++                  className="btn-primary w-full py-2 text-sm inline-flex items-center justify-center gap-1.5"
++                >
++                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
++                  Use this length
++                </button>
++              </div>
++            </div>
++          )}
++
++          {step === 'thickness' && sessionId && (
++            <div className="grid gap-3 md:grid-cols-[1fr_240px]">
++              <div className="h-[52vh] min-h-[240px] rounded-lg bg-inset">
++                <ReferenceScaleEditor imageUrl={imageUrl} points={thicknessPoints} onPointsChange={setThicknessPoints} />
++              </div>
++              <div className="space-y-2">
++                <p className="text-xs text-text-primary">Thickness</p>
++                <p className="text-lg font-semibold text-text-primary" data-testid="side-thickness-readout">
++                  {measured !== null ? `${measured.toFixed(1)} mm` : '—'}
++                </p>
++                <p className="text-xs text-text-muted">
++                  The tracer placed the handles at the thickest point of the profile. Drag them onto the tool&apos;s
++                  top and bottom edges if it is wrong.
++                </p>
++                <button
++                  type="button"
++                  onClick={handleSave}
++                  disabled={busy || measured === null}
++                  className="btn-primary w-full py-2 text-sm inline-flex items-center justify-center gap-1.5"
++                >
++                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
++                  {measured !== null ? `Save ${measured.toFixed(1)} mm` : 'Save thickness'}
++                </button>
++              </div>
++            </div>
++          )}
++        </div>
++      </div>
++    </div>
++  )
++}
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+index 5af81b9..73a2870 100644
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -28,6 +28,7 @@ import type {
+   PlacedTool,
+   TextLabel,
+   PaperSize,
++  ThicknessExtremesResponse,
+   AuthStatus,
+   Account,
+   LoginResult,
+@@ -169,6 +170,29 @@ export async function setReference(
+   })
+ }
+ 
++export async function uploadSideImage(file: File): Promise<UploadResponse> {
++  const formData = new FormData()
++  formData.append('image', file)
++  formData.append('kind', 'side')
++  return fetchForm('/api/upload', formData)
++}
++
++export async function getThicknessExtremes(sessionId: string): Promise<ThicknessExtremesResponse> {
++  return fetchApi(`/api/sessions/${sessionId}/thickness-extremes`)
++}
++
++export async function setToolThickness(
++  toolId: string,
++  sessionId: string,
++  p1: Point,
++  p2: Point,
++): Promise<Tool> {
++  return fetchApi(`/api/tools/${toolId}/thickness`, {
++    method: 'POST',
++    body: JSON.stringify({ session_id: sessionId, p1, p2 }),
++  })
++}
++
+ export interface TracerInfo {
+   id: string
+   label: string
+diff --git a/frontend/src/lib/thickness.test.ts b/frontend/src/lib/thickness.test.ts
+new file mode 100644
+index 0000000..7d700a0
+--- /dev/null
++++ b/frontend/src/lib/thickness.test.ts
+@@ -0,0 +1,33 @@
++import { describe, expect, it } from 'vitest'
++import { MAX_THICKNESS_MM, roundUpTenth, thicknessMm, toolLengthMm } from './thickness'
++
++describe('thickness from a side profile', () => {
++  it('rounds up to the next tenth, like the backend', () => {
++    expect(roundUpTenth(12.31)).toBe(12.4)
++    expect(roundUpTenth(12.3)).toBe(12.3)
++    expect(roundUpTenth(9.25)).toBe(9.3)
++    expect(roundUpTenth(0.01)).toBe(0.1)
++  })
++
++  it('is the pair span times the side photo scale, rounded up', () => {
++    // 76 px at 0.125 mm/px = 9.5 mm
++    expect(thicknessMm({ x: 0, y: 0 }, { x: 0, y: 76 }, 0.125)).toBe(9.5)
++    // 3-4-5 at 0.1 -> 0.5 mm
++    expect(thicknessMm({ x: 10, y: 10 }, { x: 13, y: 14 }, 0.1)).toBe(0.5)
++    // 74 px * 0.125 = 9.25 -> 9.3, up not nearest
++    expect(thicknessMm({ x: 0, y: 0 }, { x: 0, y: 74 }, 0.125)).toBe(9.3)
++  })
++
++  it('refuses a zero span or an absurd one', () => {
++    expect(thicknessMm({ x: 5, y: 5 }, { x: 5, y: 5 }, 0.1)).toBeNull()
++    expect(thicknessMm({ x: 0, y: 0 }, { x: 0, y: 5000 }, 0.1)).toBeNull()
++    expect(MAX_THICKNESS_MM).toBe(200)
++  })
++
++  it('prefills the reference with the tool\'s long side', () => {
++    const outline = [{ x: -80, y: -25 }, { x: 80, y: -25 }, { x: 80, y: 25 }, { x: -80, y: 25 }]
++    expect(toolLengthMm(outline)).toBe(160)
++    expect(toolLengthMm([])).toBe(0)
++    expect(toolLengthMm([{ x: 0, y: 0 }, { x: 10, y: 40 }])).toBe(40)
++  })
++})
+diff --git a/frontend/src/lib/thickness.ts b/frontend/src/lib/thickness.ts
+new file mode 100644
+index 0000000..f1325a0
+--- /dev/null
++++ b/frontend/src/lib/thickness.ts
+@@ -0,0 +1,25 @@
++import type { Point } from '@/types'
++
++export const MIN_THICKNESS_MM = 0.1
++export const MAX_THICKNESS_MM = 200
++
++/** Millimetres rounded up to the next 0.1 mm — the same rule the backend applies (12.31 -> 12.4). */
++export function roundUpTenth(value: number): number {
++  return Math.ceil(Number((value * 10).toFixed(6))) / 10
++}
++
++/** The thickness a pair of points spans at the side photo's mm/px, rounded up; null when out of range. */
++export function thicknessMm(a: Point, b: Point, scaleFactor: number): number | null {
++  const span = Math.hypot(b.x - a.x, b.y - a.y) * scaleFactor
++  if (!(span > 0) || !(scaleFactor > 0)) return null
++  const rounded = roundUpTenth(span)
++  return rounded >= MIN_THICKNESS_MM && rounded <= MAX_THICKNESS_MM ? rounded : null
++}
++
++/** Long side of the outline's bounding box in mm: the side photo's reference length prefill. */
++export function toolLengthMm(points: Point[]): number {
++  if (points.length === 0) return 0
++  const xs = points.map((p) => p.x)
++  const ys = points.map((p) => p.y)
++  return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
++}
+diff --git a/frontend/src/types/index.ts b/frontend/src/types/index.ts
+index 254ac54..c006ab2 100644
+--- a/frontend/src/types/index.ts
++++ b/frontend/src/types/index.ts
+@@ -76,6 +76,7 @@ export interface Session {
+   scale_factor: number | null
+   scale_mode?: 'paper' | 'reference' | null
+   scale_reference?: ScaleReference | null
++  kind?: 'top' | 'side'
+   focal_length_35mm: number | null
+   photo_warnings: PhotoWarning[] | null
+   polygons: Polygon[] | null
+@@ -125,6 +126,21 @@ export interface ReferenceResponse {
+   reference: ScaleReference
+ }
+ 
++export interface ThicknessMeasurement {
++  session_id: string
++  reference: ScaleReference | null
++  scale_factor: number
++  p1: Point
++  p2: Point
++}
++
++export interface ThicknessExtremesResponse {
++  p1: Point
++  p2: Point
++  thickness_mm: number
++  scale_factor: number
++}
++
+ export interface PhotoStation {
+   id: string
+   name: string
+@@ -231,6 +247,8 @@ export interface Tool {
+   project_ids: string[]
+   review_status: string | null
+   needs_cleanup: boolean
++  thickness_mm?: number | null
++  thickness_measurement?: ThicknessMeasurement | null
+   created_at: string | null
+ }
+ 
+@@ -264,6 +282,7 @@ export interface ToolSummary {
+   project_ids: string[]
+   review_status: string | null
+   needs_cleanup: boolean
++  thickness_mm?: number | null
+ }
+ 
+ // --- projects ---

@@ -14,6 +14,7 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -32,6 +33,22 @@ def check(name: str, cond: bool, detail: str = "") -> None:
     print(f"{status} {name}" + (f" — {detail}" if detail and not cond else ""))
     if not cond:
         failures.append(name)
+
+
+def make_side_fixture(path: str) -> dict:
+    """A side view of a tool on a plain bench: 60 mm long, 5 mm shaft, 9.5 mm head, 10 px/mm."""
+    from PIL import Image, ImageDraw
+
+    px = 10.0
+    width, height = 900, 395
+    img = Image.new("RGB", (width, height), (226, 224, 220))
+    d = ImageDraw.Draw(img)
+    x0, x1 = 150, 750
+    base = height - 150
+    d.rectangle([x0, base - int(5.0 * px), x1 - 40, base], fill=(58, 60, 64))
+    d.rectangle([x1 - 40, base - int(9.5 * px), x1, base], fill=(58, 60, 64))
+    img.save(path, quality=95)
+    return {"width": width, "height": height, "x0": x0, "x1": x1, "base": base, "length_mm": 60.0}
 
 
 class Api:
@@ -60,7 +77,7 @@ class Api:
         except Exception:
             return code, {"_raw": raw[:200].decode("utf-8", "replace")}
 
-    def upload(self, path: str, field: str, filename: str, content: bytes, content_type: str) -> tuple[int, dict]:
+    def upload(self, path: str, field: str, filename: str, content: bytes, content_type: str, fields: dict | None = None) -> tuple[int, dict]:
         boundary = "----tracefinity-check-boundary"
         parts = [
             f"--{boundary}".encode(),
@@ -68,9 +85,15 @@ class Api:
             f"Content-Type: {content_type}".encode(),
             b"",
             content,
-            f"--{boundary}--".encode(),
-            b"",
         ]
+        for name, value in (fields or {}).items():
+            parts += [
+                f"--{boundary}".encode(),
+                f'Content-Disposition: form-data; name="{name}"'.encode(),
+                b"",
+                str(value).encode(),
+            ]
+        parts += [f"--{boundary}--".encode(), b""]
         body = b"\r\n".join(parts)
         code, raw, _ = self.raw("POST", path, body, {"Content-Type": f"multipart/form-data; boundary={boundary}"})
         try:
@@ -260,6 +283,55 @@ def main() -> int:
     code, tools = api.json("GET", "/api/tools")
     listed = [t["id"] for t in tools.get("tools", tools.get("items", []))]
     check("saved tool appears in GET /api/tools", code == 200 and all(t in listed for t in tool_ids), f"{listed}")
+
+    # --- side profile -> tool thickness (M36): the pair is the tool's own 60 mm length
+    side_path = os.path.join(tempfile.gettempdir(), "side-fixture.jpg")
+    geo = make_side_fixture(side_path)
+    with open(side_path, "rb") as f:
+        side_photo = f.read()
+    code, up3 = api.upload("/api/upload", "image", "side.jpg", side_photo, "image/jpeg", fields={"kind": "side"})
+    sid3 = up3.get("session_id")
+    check("side photo uploaded as a side session", code == 200 and bool(sid3), str(up3)[:200])
+    if not sid3:
+        return 1
+    k = up3.get("image_width", 0) / geo["width"]
+    p1_side = {"x": geo["x0"] * k, "y": geo["base"] * k}
+    p2_side = {"x": geo["x1"] * k, "y": geo["base"] * k}
+    pair_px = (geo["x1"] - geo["x0"]) * k
+    code, ref3 = api.json("POST", f"/api/sessions/{sid3}/reference", {"p1": p1_side, "p2": p2_side, "length_mm": geo["length_mm"]})
+    side_scale = ref3.get("scale_factor") or 0
+    check(
+        "side photo scaled by the pair (the tool's 60 mm length)",
+        code == 200 and abs(side_scale - geo["length_mm"] / pair_px) <= 1e-6,
+        f"{code} {str(ref3)[:200]}",
+    )
+    code, tr3 = api.json("POST", f"/api/sessions/{sid3}/trace", {"provider": "google", "tracer": "isnet"})
+    check("the side profile traces a silhouette", code == 200 and len(tr3.get("polygons") or []) >= 1, f"{code} {str(tr3)[:200]}")
+    code, ext = api.json("GET", f"/api/sessions/{sid3}/thickness-extremes")
+    check(
+        "the profile extremes span the 9.5 mm head",
+        code == 200 and abs((ext.get("thickness_mm") or 0) - 9.5) <= 0.6,
+        f"{code} {str(ext)[:200]}",
+    )
+    code, thick = api.json(
+        "POST", f"/api/tools/{tool_ids[0]}/thickness",
+        {"session_id": sid3, "p1": ext.get("p1"), "p2": ext.get("p2")},
+    )
+    tm = thick.get("thickness_measurement") or {}
+    check(
+        "thickness is stored on the tool with its side session",
+        code == 200 and abs((thick.get("thickness_mm") or 0) - (ext.get("thickness_mm") or 0)) <= 1e-6
+        and tm.get("session_id") == sid3 and (tm.get("reference") or {}).get("length_mm") == geo["length_mm"],
+        f"{code} {str(thick)[:240]}",
+    )
+    code, listed_s = api.json("GET", "/api/sessions")
+    check(
+        "the side session is not listed as a trace session",
+        all(srow.get("id") != sid3 for srow in (listed_s.get("sessions") or [])),
+        str(listed_s)[:200],
+    )
+    print(f"  side profile: extremes thickness {ext.get('thickness_mm')} mm at {side_scale:.4f} mm/px")
+    api.json("DELETE", f"/api/sessions/{sid3}")
 
     # --- baseline bin without a finger slot
     def generate_bin(name: str) -> tuple[str, dict, bytes]:
