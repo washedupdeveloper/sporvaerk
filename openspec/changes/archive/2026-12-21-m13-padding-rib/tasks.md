@@ -23,3 +23,5 @@
 | E2E | `nix build .#checks.x86_64-linux.e2e-tracefinity -L` | `all scenarios passed`; cut pocket gap **2.043 mm at 2 mm padding** (outline proxy 1.625 mm), deterministic, reload drift < 1e-6 mm, watertight STL |
 | Surface | `nix build .#checks.x86_64-linux.tracefinity-surface` | PASS incl. `nest and rotation readout shipped` |
 | Gate | `nix flake check --keep-going` | `all checks passed!` |
+| Live (phoenix) | `nixos-rebuild switch` to sporvaerk `d0dc6d4`, then `07c1859` | service active, `/health` 200, UI 200; served chunk carries `padding-boundary` and `between pockets, padding needs` |
+| Live nest on the real pair | probe bin `[4130, 2101g]`, clearance 5, `POST /nest` at padding 5 / 2 / 0 | p=5 → grid 5×4, rots [180, 0], **pocket gap 4.846 mm**, wall 15.22 mm; p=2 → 6×3, gap 1.686 mm; p=0 → 6×3, gap 0.0; repeat p=0 identical (idempotent); probe deleted |
