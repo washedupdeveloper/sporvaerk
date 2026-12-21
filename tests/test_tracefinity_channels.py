@@ -2,7 +2,8 @@
 import pytest
 
 from app.models.schemas import BinModel, BinUpdateRequest, FingerHole, GenerateRequest
-from app.services.stl_generator_manifold import _make_finger_channels
+from app.services.polygon_scaler import ScaledPolygon
+from app.services.stl_generator_manifold import _make_finger_channels, _make_polygon_cutouts
 
 
 def _channel(**kw):
@@ -54,3 +55,24 @@ class TestFingerChannels:
         assert BinModel(**dumped).channels[0].width == 60.0
         assert BinUpdateRequest(channels=[ch]).channels[0].shape == "stadium"
         assert GenerateRequest(channels=[ch]).channels[0].id == "c1"
+
+
+def test_channel_and_pocket_cut_from_the_same_top_to_the_same_floor():
+    # a 12 mm pocket and a 12 mm channel at wall top 30 both span z 18..30.01 and overlap in
+    # plan (the channel crosses the pocket), so the union cuts one slot across both
+    req = GenerateRequest(cutout_depth=12.0, channels=[_channel(x=42.0, y=21.0)], grid_x=3, grid_y=2)
+    poly = ScaledPolygon(
+        "p1",
+        [(20.0, 10.0), (80.0, 10.0), (80.0, 60.0), (20.0, 60.0)],
+        "tool",
+    )
+    pockets = _make_polygon_cutouts([poly], req, wall_top_z=30.0, max_depth=12.0, offset_x=-63.0, offset_y=-42.0)
+    channel = _make_finger_channels(req, wall_top_z=30.0, max_depth=12.0, offset_x=-63.0, offset_y=-42.0)
+    assert pockets is not None and channel is not None
+    pb = pockets.bounding_box()
+    cb = channel.bounding_box()
+    assert abs(pb[2] - cb[2]) < 1e-6, (pb[2], cb[2])
+    assert abs(pb[5] - cb[5]) < 1e-6, (pb[5], cb[5])
+    overlap_x = min(pb[3], cb[3]) - max(pb[0], cb[0])
+    overlap_y = min(pb[4], cb[4]) - max(pb[1], cb[1])
+    assert overlap_x > 1.0 and overlap_y > 1.0, (overlap_x, overlap_y)

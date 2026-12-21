@@ -613,3 +613,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   tests); NEW `tests/test_tracefinity_channels.py` (5 tests, in `unit-tracefinity-cutouts`).
 - Deferred: channels in the foam/DXF exports, channel chamfers; the auto-placement idea
   (one channel found at a shared offset across a row) still awaits the wrenches photo.
+
+## M33 — A channel crosses the pockets it joins (done)
+
+- The wrenches reference makes the shared channel one slot over the pocket ends, so a channel
+  is now held only by the bin wall margin: `othersFor(CHANNELS_ID) === []` in the drag,
+  resize and rotate clamps. Per-tool cutouts keep the 5 mm padding gap to other tools.
+- The join needs no new geometry: pocket and channel cutters share `wall_top_z` and
+  `cutout_depth`, so their union is one opening of one depth (new backend join test).
+- `patches/tracefinity-finger-channels.patch` regenerated; +1 frontend test (4 in
+  `BinEditor.channels.test.tsx`), +1 backend test (6 in `test_tracefinity_channels.py`).

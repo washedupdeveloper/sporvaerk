@@ -95,8 +95,10 @@ turn that would cross a limit is not applied.
 the bin rather than to a tool, so it can run across a row of pockets. In the bin editor press
 **Channel**: a 60 × 26 mm pill is added at the bin's centre and selected. Select it, drag it
 over the pockets it should serve, resize it with its corner grips or turn it with its rotate
-handle — it is edited exactly like a tool's cutout, and it stops at the wall limit and at the
-padding gap of every tool. Its Depth field sets its own cutout depth; **Remove cutout**
+handle — it is edited exactly like a tool's cutout, held only by the wall limit: a channel
+may cross the tool outlines it joins, and since it cuts to the same depth as the pockets it
+turns them into one slot (the finger reaches every tool along it). Its Depth field sets its
+own cutout depth; **Remove cutout**
 deletes only the channel. Channels are saved with the bin, survive edits to any tool and are
 cut into the STL at the pocket depth. (Foam / DXF exports still follow tool outlines only.)
 

@@ -218,10 +218,10 @@ index 719e988..2038f39 100644
                  gridX={config.grid_x}
 diff --git a/frontend/src/components/BinEditor.channels.test.tsx b/frontend/src/components/BinEditor.channels.test.tsx
 new file mode 100644
-index 0000000..31f3d7c
+index 0000000..de67cf4
 --- /dev/null
 +++ b/frontend/src/components/BinEditor.channels.test.tsx
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,110 @@
 +// @vitest-environment jsdom
 +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 +import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -310,6 +310,19 @@ index 0000000..31f3d7c
 +    expect(next[0]).toMatchObject({ x: 63, y: 42, width: 60, height: 26, rotation: 0, shape: 'stadium' })
 +  })
 +
++  it('may cross the pockets it joins — only the wall holds it', () => {
++    // channel 60 x 26 at (85, 40); tool A occupies x 10..50. Dragging the channel left over
++    // the tool is allowed now (same depth -> one slot); the wall margin stops it at x = 36.6
++    const { onChannelsChange, at, shapes } = setup([channel(85, 40)])
++    fireEvent.mouseDown(shapes()[0], at(85, 40))
++    fireEvent.mouseMove(window, at(5, 40))
++    fireEvent.mouseUp(window)
++    const next = onChannelsChange.mock.calls.at(-1)![0] as FingerHole[]
++    expect(next[0].x).toBeCloseTo(36.6, 0)
++    expect(next[0].x).toBeLessThan(50)
++    expect(next[0].y).toBeCloseTo(40, 1)
++  })
++
 +  it('removes only the channel — the tool stays', () => {
 +    const { onPlacedToolsChange, onChannelsChange, at, shapes } = setup([channel(85, 40)])
 +    fireEvent.mouseDown(shapes()[0], at(85, 40))
@@ -320,7 +333,7 @@ index 0000000..31f3d7c
 +  })
 +})
 diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
-index 0fc387b..c126aed 100644
+index 0fc387b..9b01254 100644
 --- a/frontend/src/components/BinEditor.tsx
 +++ b/frontend/src/components/BinEditor.tsx
 @@ -6,13 +6,15 @@ import { snapToGrid as snapToGridUtil } from '@/lib/svg'
@@ -366,7 +379,7 @@ index 0fc387b..c126aed 100644
  
    useEffect(() => { onDraggingChange?.(dragging !== null) }, [dragging, onDraggingChange])
  
-@@ -298,6 +306,15 @@ export function BinEditor({
+@@ -298,6 +306,19 @@ export function BinEditor({
        const pos = screenToMm(clientX, clientY)
        const currentTools = toolsRef.current
        const onChange = onChangeRef.current
@@ -379,10 +392,14 @@ index 0fc387b..c126aed 100644
 +        if (toolId === CHANNELS_ID) { onChannelsChangeRef.current?.(updater(currentChannels)); return }
 +        onChange(currentTools.map(t => t.id === toolId ? { ...t, finger_holes: updater(t.finger_holes) } : t))
 +      }
++      // a channel joins the pockets it crosses (same depth, one slot), so only the bin wall
++      // holds it; a tool's cutout keeps the padding gap to the other tools
++      const othersFor = (toolId: string): { x: number; y: number }[][] =>
++        toolId === CHANNELS_ID ? [] : currentTools.filter(t => t.id !== toolId).map(t => t.points)
        const currentLabels = textLabelsRef.current
        const onLabelsChange = onTextLabelsChangeRef.current
  
-@@ -399,8 +416,7 @@ export function BinEditor({
+@@ -399,11 +420,10 @@ export function BinEditor({
          const dy = pos.y - dragging.startY
          let newX = snapToGrid(dragging.origX + dx)
          let newY = snapToGrid(dragging.origY + dy)
@@ -391,8 +408,12 @@ index 0fc387b..c126aed 100644
 +        const hole = holesFor(dragging.toolId).find(fh => fh.id === dragging.holeId)
          if (paddingFit && hole) {
            const footprint = cutoutFootprint({ ...hole, x: dragging.origX, y: dragging.origY })
-           const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
-@@ -413,20 +429,11 @@ export function BinEditor({
+-          const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
++          const others = othersFor(dragging.toolId)
+           if (bodyPlacementIsValid([footprint], others, paddingFit, binWidthMm, binHeightMm)) {
+             const clamped = clampBodyTranslation(
+               [footprint], others, paddingFit, binWidthMm, binHeightMm,
+@@ -413,20 +433,11 @@ export function BinEditor({
              newY = dragging.origY + clamped.dy
            }
          }
@@ -417,7 +438,16 @@ index 0fc387b..c126aed 100644
            const orig: FingerHole = {
              ...hole, x: dragging.centerX, y: dragging.centerY,
              radius: dragging.origRadius, width: dragging.origWidth, height: dragging.origHeight,
-@@ -464,14 +471,11 @@ export function BinEditor({
+@@ -443,7 +454,7 @@ export function BinEditor({
+           // reached: the drag is scaled back towards the size it started at
+           let fitted = next
+           if (paddingFit) {
+-            const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
++            const others = othersFor(dragging.toolId)
+             const valid = (h: FingerHole) => bodyPlacementIsValid([cutoutFootprint(h)], others, paddingFit, binWidthMm, binHeightMm)
+             if (valid(orig) && !valid(next)) {
+               const lerp = (t: number): FingerHole => ({
+@@ -464,14 +475,11 @@ export function BinEditor({
                fitted = lerp(lo)
              }
            }
@@ -435,7 +465,14 @@ index 0fc387b..c126aed 100644
            const currentAngle = Math.atan2(pos.y - dragging.centerY, pos.x - dragging.centerX)
            const deltaAngle = (currentAngle - dragging.startAngle) * (180 / Math.PI)
            const rawRot = dragging.origRotation + deltaAngle
-@@ -486,9 +490,8 @@ export function BinEditor({
+@@ -480,15 +488,14 @@ export function BinEditor({
+           const candidate: FingerHole = { ...hole, x: dragging.centerX, y: dragging.centerY, rotation: newRot }
+           let rotation = newRot
+           if (paddingFit) {
+-            const others = currentTools.filter(t => t.id !== dragging.toolId).map(t => t.points)
++            const others = othersFor(dragging.toolId)
+             // the turn stops where the footprint would cross the limit
+             if (!bodyPlacementIsValid([cutoutFootprint(candidate)], others, paddingFit, binWidthMm, binHeightMm)) {
                rotation = hole.rotation ?? dragging.origRotation
              }
            }
@@ -447,7 +484,7 @@ index 0fc387b..c126aed 100644
          }
        } else if (dragging.type === 'label') {
          const dx = pos.x - dragging.startX
-@@ -628,9 +631,11 @@ export function BinEditor({
+@@ -628,9 +635,11 @@ export function BinEditor({
      : null
  
    const selectedHole = selection?.type === 'hole'
@@ -462,7 +499,7 @@ index 0fc387b..c126aed 100644
      : null
  
    const updateSelectedLabel = (updates: Partial<TextLabel>) => {
-@@ -647,27 +652,45 @@ export function BinEditor({
+@@ -647,27 +656,45 @@ export function BinEditor({
      ))
    }
  
@@ -523,7 +560,7 @@ index 0fc387b..c126aed 100644
    }
  
    // a cutout is its own body in the bin view: pressing it selects it and starts a drag that
-@@ -675,9 +698,9 @@ export function BinEditor({
+@@ -675,9 +702,9 @@ export function BinEditor({
    const handleHoleMouseDown = (toolId: string, holeId: string, e: React.MouseEvent) => {
      e.stopPropagation()
      if (activeTool === 'text') return
@@ -536,7 +573,7 @@ index 0fc387b..c126aed 100644
      setSelection({ type: 'hole', toolId, holeId })
      const pos = screenToMm(e.clientX, e.clientY)
      setDragging({ type: 'hole', toolId, holeId, startX: pos.x, startY: pos.y, origX: hole.x, origY: hole.y })
-@@ -687,9 +710,9 @@ export function BinEditor({
+@@ -687,9 +714,9 @@ export function BinEditor({
    const handleHoleResizeMouseDown = (toolId: string, holeId: string, cornerIndex?: number) => (e: React.MouseEvent) => {
      e.stopPropagation()
      if (activeTool === 'text') return
@@ -549,7 +586,7 @@ index 0fc387b..c126aed 100644
      const pos = screenToMm(e.clientX, e.clientY)
      let anchorX: number | undefined
      let anchorY: number | undefined
-@@ -717,9 +740,9 @@ export function BinEditor({
+@@ -717,9 +744,9 @@ export function BinEditor({
    const handleHoleRotateMouseDown = (toolId: string, holeId: string) => (e: React.MouseEvent) => {
      e.stopPropagation()
      if (activeTool === 'text') return
@@ -562,7 +599,7 @@ index 0fc387b..c126aed 100644
      const pos = screenToMm(e.clientX, e.clientY)
      setSelection({ type: 'hole', toolId, holeId })
      setDragging({
-@@ -767,6 +790,7 @@ export function BinEditor({
+@@ -767,6 +794,7 @@ export function BinEditor({
            onSetCutoutDepthOverride={setCutoutDepthOverride}
            onSetHoleDepthOverride={setHoleDepthOverride}
            onRemoveHole={handleDeleteHole}
@@ -570,7 +607,7 @@ index 0fc387b..c126aed 100644
            onRotateTool={handleRotateToolBy}
          />
        </div>
-@@ -785,6 +809,7 @@ export function BinEditor({
+@@ -785,6 +813,7 @@ export function BinEditor({
          clearance={paddingFit?.clearance ?? 0}
          padding={paddingFit?.padding ?? 0}
          stackingLip={paddingFit?.stackingLip ?? true}
