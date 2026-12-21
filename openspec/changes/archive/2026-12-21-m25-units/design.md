@@ -1,0 +1,7 @@
+# Design — m25-units
+
+| # | Decision | Options rejected | Falsifier |
+| --- | --- | --- | --- |
+| D1 | The unit is a **readout** preference: stored values, editable fields and backend I/O stay in millimetres; `formatLength` / `formatSize` convert only what is shown. Stored in localStorage `sporvaerk.units` (default `mm`), shared through a `sporvaerk:units` event so every consumer follows at once. | Converting the editable fields too (rounding 40 mm to 1.58 in and back to 40.13 mm on every edit — the model would drift); converting the backend payload (the API is millimetres end to end). | `lib/units.test.ts` (4 tests: 25.4 mm = 1 in, `42 mm` / `42.5 mm` / `1.65 in`, `210 x 168 mm` / `8.27 x 6.61 in`, default mm + remembered choice); `UnitToggle.test.tsx` (2). |
+| D2 | The toggle is an `mm` / `in` two-button group (`aria-pressed`, tooltip explains "readouts") beside the Dimensions heading in the bin sidebar; the readouts wired are the Dimensions card (Width, Depth, Height, padding/wall) and the canvas footer bin size. | A settings page toggle (there is no settings page; the sidebar is where the numbers are read); inches beside millimetres as a dual readout (clutter on the 200 px rail). | Live bin page: toggle renders, Dimensions show `in` after clicking `in`. |
+| D3 | Millimetres keep the existing text (`42 mm`, `210 x 168 mm`), inches show two decimals. | Fixed one decimal everywhere (loses `0.25 mm` precision). | `formatLength(42, 'mm') === '42 mm'`, `formatLength(42.5, 'mm') === '42.5 mm'`. |

@@ -522,3 +522,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   changes, Add tool, Nest and Optimise commit; the load resets; Undo/Redo buttons beside the
   flow strip; Ctrl+Z / Ctrl+Shift+Z outside inputs.
 - New `patches/tracefinity-bin-undo.patch`; `useBinHistory.test.ts` (4 tests).
+
+## M25 — Length-unit preference (mm / in) for readouts (done)
+
+- `lib/units.ts` (`mmToUnit`, `unitToMm`, `formatLength`, `formatSize`, localStorage
+  `sporvaerk.units`, `sporvaerk:units` event), `hooks/useLengthUnit.ts`,
+  `components/UnitToggle.tsx`.
+- The bin sidebar's Dimensions card header carries the `mm | in` toggle; Width, Depth,
+  Height and the padding/wall line use `formatLength`, the canvas footer bin size
+  `formatSize`. Values, editable fields and the API stay in millimetres.
+- New `patches/tracefinity-units.patch`; `units.test.ts` (4) and `UnitToggle.test.tsx` (2).

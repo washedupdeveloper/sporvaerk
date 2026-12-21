@@ -41,6 +41,7 @@ let
       ./../patches/tracefinity-depth-card.patch
       ./../patches/tracefinity-flow-strip.patch
       ./../patches/tracefinity-bin-undo.patch
+      ./../patches/tracefinity-units.patch
     ];
   };
 
@@ -362,6 +363,8 @@ in
         pnpm exec vitest run \
           src/lib/rotation.test.ts \
           src/lib/cutouts.test.ts \
+          src/lib/units.test.ts \
+          src/components/UnitToggle.test.tsx \
           src/lib/binPadding.test.ts \
         src/lib/padding.test.ts \
           src/components/BinConfigurator.padding.test.tsx \

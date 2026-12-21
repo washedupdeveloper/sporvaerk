@@ -166,6 +166,11 @@ printer), **Standard** (1.0 mm, the default), **Loose** (2.0 mm, easy drop-in) a
 (3.0 mm, foam or a rough printer). A click writes the value; the slider stays for anything in
 between and the active preset is highlighted.
 
+**Units.** The Dimensions card has an `mm | in` toggle: it changes how the readouts are
+shown (Width, Depth, Height, padding and wall, and the bin size in the canvas footer) and is
+remembered per browser. Values are stored in millimetres and every editable field stays in
+millimetres — the toggle never rounds what goes into the model.
+
 **Undo / Redo.** The bin editor keeps a history of the bin's state (placed tools, text
 labels, bin config): Ctrl+Z undoes, Ctrl+Shift+Z redoes (outside text fields), and the two
 buttons beside the flow strip do the same. One drag is one undo step, and Add tool, Nest and

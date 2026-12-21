@@ -1,0 +1,248 @@
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 84be61e..719e988 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -15,6 +15,9 @@ import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert, Undo2, R
+ import { Breadcrumb } from '@/components/Breadcrumb'
+ import { PlacedToolsCard } from '@/components/PlacedToolsCard'
+ import { FlowStrip } from '@/components/FlowStrip'
++import { UnitToggle } from '@/components/UnitToggle'
++import { useLengthUnit } from '@/hooks/useLengthUnit'
++import { formatLength, formatSize } from '@/lib/units'
+ import { useBinHistory } from '@/hooks/useBinHistory'
+ import { Alert } from '@/components/Alert'
+ import { useDebouncedSave } from '@/hooks/useDebouncedSave'
+@@ -81,6 +84,7 @@ export default function BinPage() {
+ 
+   const [autoSize, setAutoSize] = useState(true)
+   const [isDragging, setIsDragging] = useState(false)
++  const [lengthUnit] = useLengthUnit()
+   const [exportOpen, setExportOpen] = useState(false)
+   const [defaultsStatus, setDefaultsStatus] = useState<string | null>(null)
+   const defaultsStatusTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+@@ -616,14 +620,17 @@ export default function BinPage() {
+           </div>
+ 
+           <div className="glass rounded-[10px] px-3 py-3">
+-            <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px] mb-2">Dimensions</h3>
++            <div className="flex items-center justify-between mb-2">
++              <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">Dimensions</h3>
++              <UnitToggle />
++            </div>
+             <div className="text-[11px] text-text-secondary space-y-0.5">
+-              <div className="flex justify-between"><span>Width</span><span>{binW} mm</span></div>
+-              <div className="flex justify-between"><span>Depth</span><span>{binH} mm</span></div>
+-              <div className="flex justify-between"><span>Height</span><span>{(config.height_units * 7 + effectiveRimUnits * 7 + (config.stacking_lip ? 4.4 : 0)).toFixed(1)} mm</span></div>
++              <div className="flex justify-between"><span>Width</span><span>{formatLength(binW, lengthUnit)}</span></div>
++              <div className="flex justify-between"><span>Depth</span><span>{formatLength(binH, lengthUnit)}</span></div>
++              <div className="flex justify-between"><span>Height</span><span>{formatLength(config.height_units * 7 + effectiveRimUnits * 7 + (config.stacking_lip ? 4.4 : 0), lengthUnit)}</span></div>
+               <div className="flex justify-between" title="The rib kept between two pockets, and the material kept between a pocket and the inner bin wall (inset + padding)">
+                 <span>Padding</span>
+-                <span>{requiredPocketGapMm(paddingFit).toFixed(1)} mm · wall {requiredPocketWallMm(paddingFit).toFixed(1)} mm</span>
++                <span>{formatLength(requiredPocketGapMm(paddingFit), lengthUnit)} · wall {formatLength(requiredPocketWallMm(paddingFit), lengthUnit)}</span>
+               </div>
+             </div>
+           </div>
+@@ -773,7 +780,7 @@ export default function BinPage() {
+             <div className="absolute bottom-3.5 left-3.5 right-3.5 z-20 glass-toolbar px-3 py-2 flex items-center justify-between">
+               <div className="flex items-center gap-2 text-[11px] text-text-muted">
+                 {generating && <Loader2 className="w-3 h-3 animate-spin text-accent" />}
+-                <span>{config.grid_x}x{config.grid_y} Grid ({binW} x {binH} mm)</span>
++                <span>{config.grid_x}x{config.grid_y} Grid ({formatSize(binW, binH, lengthUnit)})</span>
+                 {placedTools.length > 0 && (
+                   <span>· {placedTools.length} tool{placedTools.length !== 1 ? 's' : ''} placed</span>
+                 )}
+diff --git a/frontend/src/components/UnitToggle.test.tsx b/frontend/src/components/UnitToggle.test.tsx
+new file mode 100644
+index 0000000..566bf8d
+--- /dev/null
++++ b/frontend/src/components/UnitToggle.test.tsx
+@@ -0,0 +1,29 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it } from 'vitest'
++import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
++import { UnitToggle } from './UnitToggle'
++
++beforeEach(() => localStorage.clear())
++afterEach(cleanup)
++
++describe('unit toggle', () => {
++  it('starts on millimetres and switches to inches', () => {
++    render(<UnitToggle />)
++    const group = screen.getByRole('group', { name: /Length units/i })
++    const mm = within(group).getByRole('button', { name: 'mm' })
++    const inch = within(group).getByRole('button', { name: 'in' })
++    expect(mm.getAttribute('aria-pressed')).toBe('true')
++    expect(inch.getAttribute('aria-pressed')).toBe('false')
++    fireEvent.click(inch)
++    expect(inch.getAttribute('aria-pressed')).toBe('true')
++    expect(mm.getAttribute('aria-pressed')).toBe('false')
++    expect(localStorage.getItem('sporvaerk.units')).toBe('in')
++  })
++
++  it('starts on inches when the preference says so', () => {
++    localStorage.setItem('sporvaerk.units', 'in')
++    render(<UnitToggle />)
++    const group = screen.getByRole('group', { name: /Length units/i })
++    expect(within(group).getByRole('button', { name: 'in' }).getAttribute('aria-pressed')).toBe('true')
++  })
++})
+diff --git a/frontend/src/components/UnitToggle.tsx b/frontend/src/components/UnitToggle.tsx
+new file mode 100644
+index 0000000..8202011
+--- /dev/null
++++ b/frontend/src/components/UnitToggle.tsx
+@@ -0,0 +1,26 @@
++'use client'
++
++import { useLengthUnit } from '@/hooks/useLengthUnit'
++
++// mm / in for the readouts (values stay millimetres in the data and the editable fields)
++export function UnitToggle() {
++  const [unit, setUnit] = useLengthUnit()
++  return (
++    <div className="flex items-center rounded-[6px] overflow-hidden border border-border-subtle" role="group" aria-label="Length units">
++      {(['mm', 'in'] as const).map((u) => (
++        <button
++          key={u}
++          type="button"
++          aria-pressed={unit === u}
++          onClick={() => setUnit(u)}
++          title={u === 'mm' ? 'Show readouts in millimetres' : 'Show readouts in inches'}
++          className={`px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
++            unit === u ? 'bg-accent-muted text-accent' : 'text-text-muted hover:text-text-secondary'
++          }`}
++        >
++          {u}
++        </button>
++      ))}
++    </div>
++  )
++}
+diff --git a/frontend/src/hooks/useLengthUnit.ts b/frontend/src/hooks/useLengthUnit.ts
+new file mode 100644
+index 0000000..6a1cdca
+--- /dev/null
++++ b/frontend/src/hooks/useLengthUnit.ts
+@@ -0,0 +1,25 @@
++import { useCallback, useEffect, useState } from 'react'
++import { UNITS_EVENT, getLengthUnit, setLengthUnit, type LengthUnit } from '@/lib/units'
++
++// the persisted readout unit; every consumer follows a change through the units event
++export function useLengthUnit(): [LengthUnit, (unit: LengthUnit) => void] {
++  const [unit, setUnit] = useState<LengthUnit>('mm')
++
++  useEffect(() => {
++    setUnit(getLengthUnit())
++    const sync = () => setUnit(getLengthUnit())
++    window.addEventListener(UNITS_EVENT, sync)
++    window.addEventListener('storage', sync)
++    return () => {
++      window.removeEventListener(UNITS_EVENT, sync)
++      window.removeEventListener('storage', sync)
++    }
++  }, [])
++
++  const choose = useCallback((next: LengthUnit) => {
++    setLengthUnit(next)
++    setUnit(next)
++  }, [])
++
++  return [unit, choose]
++}
+diff --git a/frontend/src/lib/units.test.ts b/frontend/src/lib/units.test.ts
+new file mode 100644
+index 0000000..d852d81
+--- /dev/null
++++ b/frontend/src/lib/units.test.ts
+@@ -0,0 +1,37 @@
++// @vitest-environment jsdom
++import { describe, expect, it, vi } from 'vitest'
++import { MM_PER_INCH, UNITS_EVENT, formatLength, formatSize, getLengthUnit, mmToUnit, setLengthUnit, unitToMm } from './units'
++
++describe('length units', () => {
++  it('converts millimetres to inches at 25.4', () => {
++    expect(mmToUnit(25.4, 'in')).toBeCloseTo(1, 10)
++    expect(mmToUnit(25.4, 'mm')).toBe(25.4)
++    expect(unitToMm(1, 'in')).toBeCloseTo(MM_PER_INCH, 10)
++    expect(unitToMm(10, 'mm')).toBe(10)
++  })
++
++  it('formats a length in the chosen unit', () => {
++    expect(formatLength(42, 'mm')).toBe('42 mm')
++    expect(formatLength(42.5, 'mm')).toBe('42.5 mm')
++    expect(formatLength(42, 'in')).toBe('1.65 in')
++    expect(formatLength(25.4, 'in')).toBe('1.00 in')
++  })
++
++  it('formats a size in the chosen unit', () => {
++    expect(formatSize(210, 168, 'mm')).toBe('210 x 168 mm')
++    expect(formatSize(210, 168, 'in')).toBe('8.27 x 6.61 in')
++  })
++
++  it('defaults to millimetres and remembers the choice', () => {
++    localStorage.clear()
++    expect(getLengthUnit()).toBe('mm')
++    const onUnits = vi.fn()
++    window.addEventListener(UNITS_EVENT, onUnits)
++    setLengthUnit('in')
++    expect(getLengthUnit()).toBe('in')
++    expect(onUnits).toHaveBeenCalledTimes(1)
++    setLengthUnit('mm')
++    expect(getLengthUnit()).toBe('mm')
++    window.removeEventListener(UNITS_EVENT, onUnits)
++  })
++})
+diff --git a/frontend/src/lib/units.ts b/frontend/src/lib/units.ts
+new file mode 100644
+index 0000000..5aa5bbb
+--- /dev/null
++++ b/frontend/src/lib/units.ts
+@@ -0,0 +1,47 @@
++// Length units for readouts. Values are stored in millimetres everywhere; this only
++// changes how a number is shown (and converted) on screen.
++export type LengthUnit = 'mm' | 'in'
++
++export const MM_PER_INCH = 25.4
++export const UNITS_EVENT = 'sporvaerk:units'
++const STORAGE_KEY = 'sporvaerk.units'
++
++export function mmToUnit(mm: number, unit: LengthUnit): number {
++  return unit === 'in' ? mm / MM_PER_INCH : mm
++}
++
++export function unitToMm(value: number, unit: LengthUnit): number {
++  return unit === 'in' ? value * MM_PER_INCH : value
++}
++
++// "42 mm" / "42.5 mm" / "1.67 in"
++export function formatLength(mm: number, unit: LengthUnit, mmDigits = 1): string {
++  if (unit === 'in') return `${(mm / MM_PER_INCH).toFixed(2)} in`
++  const rounded = Math.round(mm * 10 ** mmDigits) / 10 ** mmDigits
++  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(mmDigits)} mm`
++}
++
++// "210 x 168 mm" / "8.27 x 6.61 in"
++export function formatSize(widthMm: number, heightMm: number, unit: LengthUnit): string {
++  if (unit === 'in') return `${(widthMm / MM_PER_INCH).toFixed(2)} x ${(heightMm / MM_PER_INCH).toFixed(2)} in`
++  return `${widthMm} x ${heightMm} mm`
++}
++
++export function getLengthUnit(): LengthUnit {
++  if (typeof window === 'undefined') return 'mm'
++  try {
++    return window.localStorage.getItem(STORAGE_KEY) === 'in' ? 'in' : 'mm'
++  } catch {
++    return 'mm'
++  }
++}
++
++export function setLengthUnit(unit: LengthUnit): void {
++  if (typeof window === 'undefined') return
++  try {
++    window.localStorage.setItem(STORAGE_KEY, unit)
++  } catch {
++    // storage can be unavailable in private browsing or restricted contexts
++  }
++  window.dispatchEvent(new Event(UNITS_EVENT))
++}
