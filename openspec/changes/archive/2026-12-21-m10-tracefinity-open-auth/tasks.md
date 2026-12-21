@@ -15,5 +15,5 @@
 | Unit: module renders AUTH_MODE | `nix build .#checks.x86_64-linux.unit-nixos-module -L` | PASS StateDirectory, After, ExecStart, ExecStartPost /health, DynamicUser, WantedBy; authMode open default and native override; port option; disabled by default |
 | Gate | `nix flake check --keep-going` | all checks passed! |
 | OpenSpec | `nix run .#openspec -- validate --all --strict` | 10 passed, 0 failed |
-| Live: open mode | `curl -s http://127.0.0.1:3000/api/auth/status` | pending (applied on phoenix switch) |
-| Live: library without login | `curl -s http://127.0.0.1:3000/api/tools` | pending |
+| Live: open mode | `curl -s http://127.0.0.1:3000/api/auth/status` | `{"mode":"open","setup_required":false,"authenticated":false}` after removing users.json + auth_tokens.json and switching phoenix (unit `Environment=AUTH_MODE=open`) |
+| Live: library without login | `curl -s http://127.0.0.1:3000/api/tools` | 200 without a cookie; the two Bahco tools still listed (`bahco-4130 (birefnet-lite)` 241 pts, `bahco-4130` 256 pts) |
