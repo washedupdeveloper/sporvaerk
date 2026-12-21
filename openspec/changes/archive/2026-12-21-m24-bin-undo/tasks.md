@@ -14,4 +14,4 @@
 | --- | --- | --- |
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 19 files / 153 tests passed (`useBinHistory.test.ts` 4 tests: undo/redo walk, one entry per drag, drop redo branch, reset; page.test.tsx 4 still green) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks); `openspec validate --all --strict` 10 passed |
-| Live (phoenix) | `nix flake update sporvaerk` -> 3b3f0a5, `sudo nixos-rebuild switch --flake .#workstation` | service active; `/health` 200; bin page shows Undo/Redo beside the flow strip, both disabled on a fresh load |
+| Live (phoenix) | `nix flake update sporvaerk` -> 3b3f0a5, `sudo nixos-rebuild switch --flake .#workstation` | service active; `/health` 200; bin page shows Undo/Redo beside the flow strip, both disabled on a fresh load — measured in the browser: `[Undo, disabled=true, "Undo (Ctrl+Z)"]`, `[Redo, disabled=true, "Redo (Ctrl+Shift+Z)"]` |
