@@ -132,10 +132,14 @@ Two helpers sit in the bin editor (upstream has neither; they come from
   material around each tool: the rib between two pockets, and the same padding from each
   pocket to the inner bin wall. It is **not** doubled between tools — two tools keep
   `padding` mm between their pockets, not `2 × padding` (each tool's keep-out halo is the
-  pocket grown by half the padding, so the halos meet at the padding). Auto-size grows the
-  grid by the padding. Press **Nest tools** to let the server rotate the tools in quarter
-  turns and slide them together into the smallest grid that keeps that padding; the result
-  is saved like any other edit and can still be adjusted by hand.
+  pocket grown by half the padding, so the halos meet at the padding). Press **Nest tools**
+  to let the server rotate the tools in quarter turns and slide them together into the
+  smallest grid that keeps that padding; the result is saved like any other edit and can
+  still be adjusted by hand.
+
+  Auto-size sizes the grid to the layout's far extents plus the wall margin — it never
+  moves the tools. A tool dropped against the padding boundary stays there, and dragging
+  one tool leaves every other tool where it was.
 
 The padding is also a constraint while you edit. The canvas draws each tool's pocket band
 and keep-out halo and a dashed boundary the outline may not cross

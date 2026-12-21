@@ -319,6 +319,7 @@ in
           src/components/BinConfigurator.test.ts \
           src/components/BinConfigurator.depth.test.tsx \
           src/components/ToolEditor.test.tsx \
+          'src/app/bins/[id]/page.test.tsx' \
           src/lib/gridSize.test.ts | tee vitest.log
         test ''${PIPESTATUS[0]} -eq 0
         runHook postBuild

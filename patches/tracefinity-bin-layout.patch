@@ -507,8 +507,47 @@ index 0000000..5559204
 +        results[i] = NestResult(final.id, final.points, final.finger_holes,
 +                                final.interior_rings, final.rotation % 360.0)
 +    return [r for r in results if r is not None], gx, gy
+diff --git a/frontend/src/app/bins/[id]/page.test.tsx b/frontend/src/app/bins/[id]/page.test.tsx
+index 6f6f83d..4aa597a 100644
+--- a/frontend/src/app/bins/[id]/page.test.tsx
++++ b/frontend/src/app/bins/[id]/page.test.tsx
+@@ -145,6 +145,34 @@ describe('bin page load', () => {
+     expect(mocks.updateBin.mock.calls[0][1].placed_tools).toEqual([placed])
+   })
+ 
++  it('keeps a hand-placed tool where it is when auto-size is on', async () => {
++    // off-centre in a 3x2 bin (126 x 84 mm): the old auto-size recentred it on release
++    const offCentre: PlacedTool = {
++      ...structuredClone(placed),
++      points: shift(libraryPoints, 63, 58),
++      interior_rings: [shift(libraryHole, 63, 58)],
++    }
++    mocks.getBin.mockResolvedValue({
++      ...structuredClone(bin),
++      auto_size: true,
++      bin_config: buildBinConfig({ grid_x: 3, grid_y: 2, cutout_clearance: 1 }),
++      placed_tools: [offCentre],
++    })
++    // setImmediate stays real: react's act() resolves on it
++    vi.useFakeTimers({
++      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
++    })
++    render(<BinPage />)
++
++    await advance(0)
++    await advance(1000)
++    expect(mocks.updateBin).toHaveBeenCalled()
++    const saved = mocks.updateBin.mock.calls[0][1]
++    expect(saved.placed_tools).toEqual([offCentre])
++    expect(saved.bin_config.grid_x).toBe(3)
++    expect(saved.bin_config.grid_y).toBe(2)
++  })
++
+   it('labels the export menu of an unsplit bin with an insert', async () => {
+     mocks.generateBinStl.mockResolvedValue({
+       stl_url: '/bins/bin-1/bin.stl',
 diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
-index 018a353..50202d6 100644
+index 018a353..d22fe14 100644
 --- a/frontend/src/app/bins/[id]/page.tsx
 +++ b/frontend/src/app/bins/[id]/page.tsx
 @@ -6,7 +6,7 @@ import { BinEditor } from '@/components/BinEditor'
@@ -520,15 +559,18 @@ index 018a353..50202d6 100644
  import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefaultBinConfig, saveDefaultBinConfig } from '@/lib/binDefaults'
  import { binExportLabels } from '@/lib/binExports'
  import { downloadExport } from '@/lib/download'
-@@ -26,6 +26,7 @@ import {
+@@ -24,8 +24,10 @@ import {
+   MAX_GRID_CELLS,
+   MAX_GRID_UNITS,
    requiredGridUnits,
++  requiredGridUnitsForExtent,
  } from '@/lib/constants'
  import { useTheme } from '@/hooks/useTheme'
-+import { paddingViolations, requiredPocketGapMm, requiredPocketWallMm } from '@/lib/padding'
++import { paddingViolations, requiredPocketGapMm, requiredPocketWallMm, requiredWallMarginMm } from '@/lib/padding'
  import { cn } from '@/lib/utils'
  
  function InfoBanner({ children }: { children: React.ReactNode }) {
-@@ -57,6 +58,7 @@ export default function BinPage() {
+@@ -57,6 +59,7 @@ export default function BinPage() {
    const [stlVersion, setStlVersion] = useState(0)
    const [loading, setLoading] = useState(true)
    const [generating, setGenerating] = useState(false)
@@ -536,7 +578,7 @@ index 018a353..50202d6 100644
    const [error, setError] = useState<string | null>(null)
    const [warning, setWarning] = useState<string | null>(null)
    const generateTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-@@ -76,6 +78,24 @@ export default function BinPage() {
+@@ -76,29 +79,44 @@ export default function BinPage() {
    const defaultsStatusTimeoutRef = useRef<NodeJS.Timeout | null>(null)
    const exportRef = useRef<HTMLDivElement>(null)
    const fitMargin = binFitMargin(config)
@@ -561,7 +603,85 @@ index 018a353..50202d6 100644
  
    const requiredGridSize = useMemo(() => {
      if (!autoSize || placedTools.length === 0) return null
-@@ -316,6 +336,52 @@ export default function BinPage() {
+ 
+-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
++    // size the grid around where the tools actually sit (their far edge plus the wall
++    // margin) instead of around their bounding-box centre: the tools stay where they are
++    let maxX = -Infinity, maxY = -Infinity
+     for (const tool of placedTools) {
+       for (const point of tool.points) {
+-        minX = Math.min(minX, point.x)
+-        minY = Math.min(minY, point.y)
+         maxX = Math.max(maxX, point.x)
+         maxY = Math.max(maxY, point.y)
+       }
+     }
+ 
++    const wallMargin = requiredWallMarginMm(paddingFit)
+     return {
+-      x: requiredGridUnits(maxX - minX, fitMargin, config.half_grid_base),
+-      y: requiredGridUnits(maxY - minY, fitMargin, config.half_grid_base),
+-      minX,
+-      minY,
+-      maxX,
+-      maxY,
++      x: requiredGridUnitsForExtent(maxX, wallMargin, config.half_grid_base),
++      y: requiredGridUnitsForExtent(maxY, wallMargin, config.half_grid_base),
+     }
+-  }, [autoSize, placedTools, fitMargin, config.half_grid_base])
++  }, [autoSize, placedTools, paddingFit, config.half_grid_base])
+ 
+   const requiredGridError = requiredGridSize
+     ? getGridSizeError(requiredGridSize.x, requiredGridSize.y)
+@@ -263,36 +281,18 @@ export default function BinPage() {
+     setPlacedTools(updated)
+   }, [])
+ 
+-  // auto-size: fit grid to bounding box of all placed tools, recentre if grid changes
++  // auto-size: resize the grid to the placed layout. The tools are never moved here:
++  // a centring pass on every release pulled a tool off the padding boundary it was
++  // dropped against and shifted the tools the user had not touched.
+   if (!isDragging && requiredGridSize && !requiredGridError) {
+-    const { x: needX, y: needY, minX, minY, maxX, maxY } = requiredGridSize
+-
+-    const gridChanged = config.grid_x !== needX || config.grid_y !== needY
+-    if (gridChanged) {
+-        setConfig({
+-            ...config,
+-            grid_x: needX,
+-            grid_y: needY,
+-            partial_bins_values: createPartialBinsValues(needX, needY),
+-        });
+-    }
+-
+-    // recentre tools if grid changed or tools are off-centre
+-    const binW = (gridChanged ? needX : config.grid_x) * GRID_UNIT
+-    const binH = (gridChanged ? needY : config.grid_y) * GRID_UNIT
+-    const toolCx = (minX + maxX) / 2
+-    const toolCy = (minY + maxY) / 2
+-    const dx = binW / 2 - toolCx
+-    const dy = binH / 2 - toolCy
+-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+-      setPlacedTools(placedTools.map(tool => ({
+-        ...tool,
+-        points: tool.points.map(p => ({ x: p.x + dx, y: p.y + dy })),
+-        finger_holes: tool.finger_holes.map(fh => ({ ...fh, x: fh.x + dx, y: fh.y + dy })),
+-        interior_rings: (tool.interior_rings ?? []).map(ring =>
+-          ring.map(p => ({ x: p.x + dx, y: p.y + dy }))
+-        ),
+-      })))
++    const { x: needX, y: needY } = requiredGridSize
++    if (config.grid_x !== needX || config.grid_y !== needY) {
++      setConfig({
++        ...config,
++        grid_x: needX,
++        grid_y: needY,
++        partial_bins_values: createPartialBinsValues(needX, needY),
++      })
+     }
+   }
+ 
+@@ -316,6 +316,52 @@ export default function BinPage() {
      }, 300)
    }, [])
  
@@ -614,7 +734,7 @@ index 018a353..50202d6 100644
    const handleAddTool = useCallback((tool: PlacedTool) => {
      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
      for (const p of tool.points) {
-@@ -461,7 +527,7 @@ export default function BinPage() {
+@@ -461,7 +507,7 @@ export default function BinPage() {
                  Changes are not being saved. Recent edits to this bin will be lost if you leave the page.
                </div>
              )}
@@ -623,7 +743,7 @@ index 018a353..50202d6 100644
              <div className="mt-3 border-t border-border pt-3 space-y-1.5">
                <div className="flex gap-1.5">
                  <button
-@@ -492,6 +558,10 @@ export default function BinPage() {
+@@ -492,6 +538,10 @@ export default function BinPage() {
                <div className="flex justify-between"><span>Width</span><span>{binW} mm</span></div>
                <div className="flex justify-between"><span>Depth</span><span>{binH} mm</span></div>
                <div className="flex justify-between"><span>Height</span><span>{(config.height_units * 7 + effectiveRimUnits * 7 + (config.stacking_lip ? 4.4 : 0)).toFixed(1)} mm</span></div>
@@ -634,7 +754,7 @@ index 018a353..50202d6 100644
              </div>
            </div>
          </div>
-@@ -593,6 +663,7 @@ export default function BinPage() {
+@@ -593,6 +643,7 @@ export default function BinPage() {
                  defaultCutoutDepth={config.cutout_depth}
                  maxCutoutDepth={calcMaxCutoutDepth(config.height_units)}
                  halfGridBase={config.half_grid_base}
@@ -642,7 +762,7 @@ index 018a353..50202d6 100644
                  onEditTool={(toolId) => router.push(projectSource.scopedHref(`/tools/${toolId}`))}
                  smoothedToolIds={smoothedToolIds}
                  onToggleSmoothed={handleToggleSmoothed}
-@@ -618,6 +689,11 @@ export default function BinPage() {
+@@ -618,6 +669,11 @@ export default function BinPage() {
                  <Alert variant="error">{error}</Alert>
                </div>
              )}
@@ -1279,7 +1399,7 @@ index 0000000..82db5ba
 +  })
 +})
 diff --git a/frontend/src/lib/constants.ts b/frontend/src/lib/constants.ts
-index 9a4395e..8f267aa 100644
+index 9a4395e..3fa1832 100644
 --- a/frontend/src/lib/constants.ts
 +++ b/frontend/src/lib/constants.ts
 @@ -20,10 +20,13 @@ export const MIN_GRID_UNITS = 1
@@ -1298,6 +1418,61 @@ index 9a4395e..8f267aa 100644
  }
  
  export function gridCellCount(gridX: number, gridY: number): number {
+@@ -40,6 +43,24 @@ export function requiredGridUnits(
+   return Math.max(MIN_GRID_UNITS, Math.ceil((spanMm + totalMarginMm) / snapUnitMm) * snap)
+ }
+ 
++/**
++ * Grid units that hold a layout whose far extents reach `extentMm` from the bin origin,
++ * keeping `marginMm` to the wall. Auto-size sizes the grid around the placed tools this
++ * way so that it never has to move them (a centring pass pulled a tool off the padding
++ * boundary it had been dropped against, and shifted tools nobody had touched).
++ */
++export function requiredGridUnitsForExtent(
++  extentMm: number,
++  marginMm: number,
++  halfGridBase: boolean,
++): number {
++  const snap = halfGridBase ? 0.5 : 1
++  const snapUnitMm = GRID_UNIT * snap
++  // the 1e-6 slack: a tool dragged against the padding limit sits at exactly
++  // grid * unit - margin and must not add a whole unit
++  return Math.max(MIN_GRID_UNITS, Math.ceil((extentMm + marginMm - 1e-6) / snapUnitMm) * snap)
++}
++
+ export function getGridSizeError(gridX: number, gridY: number): string | null {
+   if (!Number.isFinite(gridX) || !Number.isFinite(gridY)) {
+     return 'Grid dimensions must be finite numbers'
+diff --git a/frontend/src/lib/gridSize.test.ts b/frontend/src/lib/gridSize.test.ts
+index 0c37234..7f9b4ba 100644
+--- a/frontend/src/lib/gridSize.test.ts
++++ b/frontend/src/lib/gridSize.test.ts
+@@ -8,6 +8,7 @@ import {
+   MIN_GRID_UNITS,
+   maxGridUnitsForOtherAxis,
+   requiredGridUnits,
++  requiredGridUnitsForExtent,
+ } from './constants'
+ 
+ describe('grid size limits', () => {
+@@ -50,6 +51,17 @@ describe('grid size limits', () => {
+     expect(requiredGridUnits(80, margin, halfGrid)).toBe(expected)
+   })
+ 
++  it('sizes auto-size to the far edge so a tool against the padding limit adds no unit', () => {
++    // 5 units = 210 mm; a tool dragged against the padding boundary at 210 - 12.6 mm
++    expect(requiredGridUnitsForExtent(210 - 12.6, 12.6, false)).toBe(5)
++    // a hair past the boundary does need the next unit
++    expect(requiredGridUnitsForExtent(210 - 12.6 + 0.01, 12.6, false)).toBe(6)
++    // the grid is measured from the bin origin, not from the group's centre
++    expect(requiredGridUnitsForExtent(100, 12.6, false)).toBe(3)
++    expect(requiredGridUnitsForExtent(100, 12.6, true)).toBe(3)
++    expect(requiredGridUnitsForExtent(100, 2.6, true)).toBe(2.5)
++  })
++
+   it('counts fractional dimensions by the cells they occupy', () => {
+     expect(gridCellCount(10.5, 9)).toBe(99)
+     expect(gridCellCount(10.5, 10)).toBe(110)
 diff --git a/frontend/src/lib/padding.test.ts b/frontend/src/lib/padding.test.ts
 new file mode 100644
 index 0000000..8a2ad0c

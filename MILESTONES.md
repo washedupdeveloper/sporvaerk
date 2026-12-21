@@ -395,3 +395,12 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   (idempotent, reload-exact). Canvas: pocket band, keep-out halo, padding boundary, drag
   clamp, violation banner, auto re-nest on a padding/clearance change.
 - Measured: cut-pocket gap 2.043 mm at 2 mm padding; 5.37 mm at clearance 5 / padding 5.
+
+## M14 — Auto-size resizes the grid, never the tools (done)
+
+- With auto-size on, the render-time pass recentred the layout (grid from the bbox span, then
+  a shift), so a tool released against the padding boundary jumped back and the other tool
+  moved with it.
+- Fix: `requiredGridUnitsForExtent(maxX, inset + clearance + padding)` sizes the grid from the
+  far extents; the centring pass is removed. `page.test.tsx` is now part of
+  `unit-tracefinity-frontend` and proves a hand-placed tool is saved untouched.
