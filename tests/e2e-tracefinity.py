@@ -223,6 +223,7 @@ def main() -> int:
                 float(cfg.get("cutout_clearance", 1.0)),
                 stacking_lip=bool(cfg.get("stacking_lip", True)),
                 wall_thickness=float(cfg.get("wall_thickness", 1.6)),
+                padding=float(cfg.get("nest_padding", 0.0)),
             )
             actual = (math.ceil(cfg.get("grid_x", 0)), math.ceil(cfg.get("grid_y", 0)))
             check(
@@ -284,6 +285,78 @@ def main() -> int:
         f"with slot {slot_volume:.1f} vs without {base_volume:.1f} mm3",
     )
     print(f"  stl with slot: {n} faces, watertight={watertight}, volume {slot_volume:.1f} mm3 (baseline {base_volume:.1f})")
+
+    # --- space-efficient layout: nest two copies of the tool at a measured padding
+    code, empty_bin = api.json("POST", "/api/bins", {"name": "check-empty"})
+    if code == 200:
+        code, refused_nest = api.json("POST", f"/api/bins/{empty_bin['id']}/nest", {})
+        check("nesting a bin with no tools is refused with 400", code == 400, f"{code} {str(refused_nest)[:200]}")
+
+    code, nest_bin_model = api.json("POST", "/api/bins", {"name": "check-nest", "tool_ids": [tool_ids[0], tool_ids[0]]})
+    check(
+        "bin with two copies of the tool created",
+        code == 200 and len(nest_bin_model.get("placed_tools", [])) == 2,
+        str(nest_bin_model)[:200],
+    )
+    if code == 200:
+        nid = nest_bin_model["id"]
+        code, nested0 = api.json("POST", f"/api/bins/{nid}/nest", {"padding": 0})
+        gx0 = float((nested0.get("bin_config") or {}).get("grid_x", 0)) if code == 200 else 0.0
+        gy0 = float((nested0.get("bin_config") or {}).get("grid_y", 0)) if code == 200 else 0.0
+        cells0 = math.ceil(gx0) * math.ceil(gy0)
+        check("nest at 0 mm padding repacks the bin", code == 200 and len(nested0.get("placed_tools", [])) == 2, f"{code} {str(nested0)[:200]}")
+
+        pad = 2.0
+        code, nested = api.json("POST", f"/api/bins/{nid}/nest", {"padding": pad})
+        check("nest at 2 mm padding repacks the bin", code == 200 and len(nested.get("placed_tools", [])) == 2, f"{code} {str(nested)[:200]}")
+        if code == 200:
+            ncfg = nested["bin_config"]
+            gx, gy = float(ncfg["grid_x"]), float(ncfg["grid_y"])
+            cells = math.ceil(gx) * math.ceil(gy)
+            check("nest stores the padding on the bin config", abs(float(ncfg.get("nest_padding", -1)) - pad) < 1e-9, str(ncfg.get("nest_padding")))
+            check("nest rotates tools in quarter turns", all(abs(round(float(pt["rotation"])) % 90) < 1e-9 for pt in nested["placed_tools"]), str([pt["rotation"] for pt in nested["placed_tools"]]))
+            check("padding never shrinks the bin", cells0 > 0 and cells >= cells0, f"{cells} cells at {pad}mm vs {cells0} at 0mm")
+
+            from shapely.geometry import Polygon
+
+            clearance = float(ncfg.get("cutout_clearance", 1.0))
+            inset = max(float(ncfg.get("wall_thickness", 1.6)), 2.6 if ncfg.get("stacking_lip", True) else 0.0)
+            pockets = [Polygon([(p["x"], p["y"]) for p in pt["points"]]).buffer(clearance, join_style=2) for pt in nested["placed_tools"]]
+            gap = pockets[0].distance(pockets[1]) if len(pockets) > 1 else 0.0
+            check("nested pockets are at least the padding apart", gap >= pad - 1e-6, f"gap {gap:.3f} mm")
+            bx0 = min(pk.bounds[0] for pk in pockets); by0 = min(pk.bounds[1] for pk in pockets)
+            bx1 = max(pk.bounds[2] for pk in pockets); by1 = max(pk.bounds[3] for pk in pockets)
+            wall_ok = (
+                bx0 >= inset + pad - 1e-6 and by0 >= inset + pad - 1e-6
+                and bx1 <= gx * 42.0 - inset - pad + 1e-6 and by1 <= gy * 42.0 - inset - pad + 1e-6
+            )
+            check("nested pockets keep the padding from the bin wall", wall_ok, f"pockets {bx0:.2f},{by0:.2f},{bx1:.2f},{by1:.2f} in bin {gx*42:.1f}x{gy*42:.1f} (inset {inset}, pad {pad})")
+
+            code, again = api.json("POST", f"/api/bins/{nid}/nest", {"padding": pad})
+            same = code == 200 and len(again.get("placed_tools", [])) == 2 and all(
+                max(abs(a["x"] - b["x"]) + abs(a["y"] - b["y"]) for a, b in zip(pa["points"], pb["points"])) < 1e-6
+                for pa, pb in zip(again["placed_tools"], nested["placed_tools"])
+            )
+            check("nesting is deterministic", same, f"{code}")
+
+            code, reloaded = api.json("GET", f"/api/bins/{nid}")
+            drift = max(
+                (abs(a["x"] - b["x"]) + abs(a["y"] - b["y"]) for pa, pb in zip(reloaded.get("placed_tools", []), nested["placed_tools"]) for a, b in zip(pa["points"], pb["points"])),
+                default=999.0,
+            )
+            check("reload keeps the nested layout", code == 200 and drift < 1e-6, f"max drift {drift:.6f} mm")
+
+            code, gen = api.json("POST", f"/api/bins/{nid}/generate", {})
+            nstl, wt, nvol = 0, False, 0.0
+            try:
+                if gen.get("stl_url"):
+                    _code2, stl2, _h = api.raw("GET", gen["stl_url"])
+                    nstl, wt, nvol = stl_stats(stl2)
+            except Exception as e:  # noqa: BLE001
+                print("  nest stl parse error:", e)
+            check("nested bin STL is watertight", wt, f"faces={nstl}")
+            print(f"  nest: grid {gx:g}x{gy:g} ({cells} cells), gap {gap:.2f} mm, volume {nvol:.1f} mm3")
+
     if failures:
         print(f"\n{len(failures)} scenario(s) FAILED: " + "; ".join(failures))
         return 1

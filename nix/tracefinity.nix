@@ -12,8 +12,10 @@
 let
   version = "0.12.0";
 
-  # The upstream tag plus our local patch: a stadium (capsule) finger slot -- the finger
-  # pocket tooltrace draws, a tube with rounded ends (tooltrace-vs-tracefinity.md).
+  # The upstream tag plus our local patches: a stadium (capsule) finger slot -- the finger
+  # pocket tooltrace draws, a tube with rounded ends (tooltrace-vs-tracefinity.md) -- and
+  # the bin-layout helpers (quarter-turn rotation snapping with a degree readout, Nest tools
+  # with a parametric padding). The second patch applies on top of the first.
   src = pkgs.applyPatches {
     name = "tracefinity-${version}-src";
     src = pkgs.fetchFromGitHub {
@@ -22,7 +24,10 @@ let
       tag = version;
       hash = "sha256-ssmeycED1xsOBiuoFhIYO+AAcGqK8620BlagB5X9ZUE=";
     };
-    patches = [ ./../patches/tracefinity-stadium-finger-slot.patch ];
+    patches = [
+      ./../patches/tracefinity-stadium-finger-slot.patch
+      ./../patches/tracefinity-bin-layout.patch
+    ];
   };
 
   # fetchPnpmDeps wants the package's own root: the lockfile lives under frontend/.
@@ -32,7 +37,17 @@ let
     chmod -R u+w $out
   '';
 
-  frontend = pkgs.stdenv.mkDerivation (finalAttrs: {
+  # Shared by the frontend build and the frontend unit-test check.
+  frontendPnpmDeps = pkgs.fetchPnpmDeps {
+    pname = "tracefinity-frontend";
+    inherit version;
+    src = frontendSrc;
+    pnpm = pkgs.pnpm_10;
+    fetcherVersion = 4;
+    hash = "sha256-xmwiFMU3XzW+ICTH6vC6xtd6GXfXj7F71SVV8r42dF0=";
+  };
+
+  frontend = pkgs.stdenv.mkDerivation {
     pname = "tracefinity-frontend";
     inherit version;
     src = frontendSrc;
@@ -43,12 +58,7 @@ let
       pkgs.pnpm_10
     ];
 
-    pnpmDeps = pkgs.fetchPnpmDeps {
-      inherit (finalAttrs) pname version src;
-      pnpm = pkgs.pnpm_10;
-      fetcherVersion = 4;
-      hash = "sha256-xmwiFMU3XzW+ICTH6vC6xtd6GXfXj7F71SVV8r42dF0=";
-    };
+    pnpmDeps = frontendPnpmDeps;
 
     env = {
       # Relative API URLs: the browser talks to nginx on the same origin.
@@ -75,7 +85,7 @@ let
       if [ -d public ]; then cp -r public $out/public; fi
       runHook postInstall
     '';
-  });
+  };
 
   # Python 3.13, not upstream's 3.12: the channel's default is 3.14 and its python313 closure
   # is fully substituted from cache.nixos.org, while python312 artifacts (onnxruntime, opencv,
@@ -241,7 +251,11 @@ in
           grep -q 'unknown argument' err.txt
           # the patched editor ships the stadium finger slot (the build compiled the patched TS)
           grep -rq 'Stadium slot' ${frontend}
-          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer" > $out
+          # the bin-layout patch is in the bundle: the Nest button, the Padding control and
+          # the live rotation readout
+          grep -rq 'Nest tools' ${frontend}
+          grep -rq 'rotate-readout' ${frontend}
+          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, stadium slot shipped, birefnet-lite default tracer, nest and rotation readout shipped" > $out
         '';
 
     # The stadium finger slot patch: schema, capsule profile, cutter, chamfer, bin volume.
@@ -258,6 +272,63 @@ in
           pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_stadium.py} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';
+
+    # The nest packer: schema bounds, grid formula with padding, quarter-turn rotations,
+    # padding between pockets and to the wall, determinism.
+    unit-tracefinity-nesting =
+      pkgs.runCommand "unit-tracefinity-nesting"
+        {
+          nativeBuildInputs = [ testEnv ];
+        }
+        ''
+          cp -r ${src}/backend backend
+          chmod -R u+w backend
+          export HOME=$TMPDIR
+          export PYTHONPATH=$TMPDIR/backend
+          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_nesting.py} | tee $out
+          test ''${PIPESTATUS[0]} -eq 0
+        '';
+
+    # The bin-layout patch's frontend tests: quarter-turn snapping, padding in the fit
+    # margin, the sidebar Padding control and Nest button, the rotation readout toolbar.
+    unit-tracefinity-frontend = pkgs.stdenv.mkDerivation {
+      pname = "tracefinity-frontend-tests";
+      inherit version;
+      src = frontendSrc;
+      nativeBuildInputs = [
+        pkgs.nodejs_24
+        pkgs.pnpmConfigHook
+        pkgs.pnpm_10
+      ];
+      pnpmDeps = frontendPnpmDeps;
+      env = {
+        NEXT_TELEMETRY_DISABLED = "1";
+        npm_config_manage_package_manager_versions = "false";
+      };
+      buildPhase = ''
+        runHook preBuild
+        export HOME=$TMPDIR
+        pnpm exec vitest run \
+          src/lib/rotation.test.ts \
+          src/lib/binPadding.test.ts \
+          src/components/BinConfigurator.padding.test.tsx \
+          src/components/BinEditorToolbar.rotation.test.tsx \
+          src/components/BinEditor.test.tsx \
+          src/components/BinEditorToolbar.depth.test.tsx \
+          src/components/BinConfigurator.test.ts \
+          src/components/BinConfigurator.depth.test.tsx \
+          src/components/ToolEditor.test.tsx \
+          src/lib/gridSize.test.ts | tee vitest.log
+        test ''${PIPESTATUS[0]} -eq 0
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        mkdir -p $out
+        cp vitest.log $out/log
+        runHook postInstall
+      '';
+    };
 
     # End to end: boot on loopback with no network, trace the fixture photo with the local
     # model, save the tool, generate a bin, then stop and assert no child survived.

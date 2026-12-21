@@ -46,15 +46,16 @@ class BinPlacement:
     rows: int
 
 
-def bin_cells(width: float, height: float, clearance: float, stacking_lip: bool = True, wall_thickness: float = WALL_THICKNESS_MM) -> tuple[int, int]:
+def bin_cells(width: float, height: float, clearance: float, stacking_lip: bool = True, wall_thickness: float = WALL_THICKNESS_MM, padding: float = 0.0) -> tuple[int, int]:
     """Grid cells (cols, rows) Tracefinity's own auto-sizing gives a tool of this bounding box.
 
-    cols = ceil((width + 2*clearance + 2*inset + 0.5) / 42), where inset is the wall/lip
-    reserve (2.6 mm with the stacking lip, wall_thickness without).
+    cols = ceil((width + 2*clearance + 2*padding + 2*inset + 0.5) / 42), where inset is
+    the wall/lip reserve (2.6 mm with the stacking lip, wall_thickness without) and
+    padding is Tracefinity's nest_padding (material kept around the pockets).
     """
     inset = max(wall_thickness, LIP_INSET_MM if stacking_lip else 0.0)
-    need_w = width + 2.0 * clearance + 2.0 * inset + AUTOSIZE_MARGIN_MM
-    need_h = height + 2.0 * clearance + 2.0 * inset + AUTOSIZE_MARGIN_MM
+    need_w = width + 2.0 * clearance + 2.0 * padding + 2.0 * inset + AUTOSIZE_MARGIN_MM
+    need_h = height + 2.0 * clearance + 2.0 * padding + 2.0 * inset + AUTOSIZE_MARGIN_MM
     return max(1, math.ceil(need_w / GRID_MM - 1e-9)), max(1, math.ceil(need_h / GRID_MM - 1e-9))
 
 

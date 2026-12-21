@@ -375,3 +375,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 | Foam sheet artifact, clearance, bevel option | D2, O5 | `gridfinity-foam.md` §0, §4, §5 |
 | No STEP from own code | D10 | `gridfinity-foam.md` §1–2 |
 | OpenSpec + gate | D9 | `README.md`, phoenix `AGENTS.md` |
+
+## M12 — Tracefinity bin layout helpers (done)
+
+- `patches/tracefinity-bin-layout.patch`: quarter-turn rotation snapping + live degree readout
+  (bin editor and tool editor), sidebar **Padding** slider and **Nest tools** button,
+  `POST /api/bins/{id}/nest`, `BinParams.nest_padding` in auto-size.
+- Checks: `unit-tracefinity-nesting` (pytest), `unit-tracefinity-frontend` (vitest),
+  `tracefinity-surface` greps, `e2e-tracefinity` nest scenario.
+- Measured on the 2101G + 4130 pair: padding 0 → 4×3 (12 cells, rotations 180°/0°),
+  padding 1–3 mm → 5×3 (15 cells), 0.15 s; the hand layout was 4×5 (20 cells).

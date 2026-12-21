@@ -118,6 +118,27 @@ dir, sets up an admin, uploads `tests/fixtures/a4-tool.jpg`, sets the paper corn
 with `isnet`, saves the tool, generates a bin, asserts the STL is watertight, refuses
 `inspyrenet`, and asserts that SIGTERM to the launcher leaves no process behind.
 
+## Refining a bin layout
+
+Two helpers sit in the bin editor (upstream has neither; they come from
+`patches/tracefinity-bin-layout.patch`):
+
+- **Rotation snapping and readout.** Drag a corner rotate handle: the tool snaps to the
+  nearest quarter turn (0°/90°/180°/270°) when the drag is within 7° of it, and the current
+  angle is shown on the canvas while you drag. Hold **Shift** for a free angle. With a tool
+  selected the toolbar shows its rotation in degrees and offers ±90° step buttons. The tool
+  editor's polygon rotate handle snaps and reads out the same way.
+- **Padding and Nest tools.** The sidebar's **Padding** slider (0–10 mm) is the solid
+  material kept between the pockets and the bin wall, and between pockets. Auto-size grows
+  the grid by this padding. Press **Nest tools** to let the server rotate the tools in
+  quarter turns and slide them together into the smallest grid that keeps that padding; the
+  result is saved like any other edit and can still be adjusted by hand.
+
+Nesting is a greedy packer (largest tool first, 0/90/180/270, refined to 0.1 mm) on the
+backend (`services/nesting.py`); the same call is `POST /api/bins/{id}/nest` with
+`{"padding": 2}`. Measured on the 2101G + 4130 pair: padding 0 → 4×3 (12 cells, rotations
+180°/0°), padding 1–3 mm → 5×3 (15 cells), against a 4×5 (20 cells) hand layout.
+
 ## Back up and restore
 
 Stop the launcher, copy `storage/` from the data dir. Restoring is copying it back. Editing

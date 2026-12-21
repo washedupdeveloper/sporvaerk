@@ -1,0 +1,1136 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index 85b1846..ebbf9cd 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -47,6 +47,7 @@ from app.models.schemas import (
+     FingerHole,
+     GenerateRequest,
+     GenerateResponse,
++    NestBinRequest,
+     PhotoStation,
+     PhotoStationCreateRequest,
+     PhotoStationListResponse,
+@@ -88,6 +89,7 @@ from app.services.geometry import optimal_rotation_angle as _optimal_rotation_an
+ from app.services.image_ingest import ImageTooLargeError, ingest_image
+ from app.services.image_processor import ImageProcessor
+ from app.services.image_service import generate_tool_thumbnail
++from app.services.nesting import NestInput, nest_placed_tools
+ from app.services.photo_checks import check_photo, extract_focal_length_35mm
+ from app.services.photo_station_store import PhotoStationStore
+ from app.services.polygon_scaler import PolygonScaler, ScaledFingerHole, ScaledPolygon
+@@ -640,8 +642,8 @@ def _build_bin_from_tools(
+ 
+         clearance = bc.cutout_clearance
+         inset = bin_interior_inset(bc.wall_thickness, bc.stacking_lip)
+-        needed_w = tool_width + 2 * clearance + 2 * inset + 0.5
+-        needed_h = tool_height + 2 * clearance + 2 * inset + 0.5
++        needed_w = tool_width + 2 * clearance + 2 * bc.nest_padding + 2 * inset + 0.5
++        needed_h = tool_height + 2 * clearance + 2 * bc.nest_padding + 2 * inset + 0.5
+ 
+         # snap to 0.5 units when half-grid is on, whole units otherwise
+         if bc.half_grid_base:
+@@ -2264,6 +2266,72 @@ async def update_bin(request: Request, bin_id: str, req: BinUpdateRequest, user_
+     return StatusResponse(status="ok")
+ 
+ 
++@router.post("/bins/{bin_id}/nest", response_model=BinModel)
++async def nest_bin(request: Request, bin_id: str, req: NestBinRequest | None = None, user_id: str = Depends(get_user_id)):
++    """Space-efficient layout: rotate tools in quarter turns and slide them together.
++
++    Packs the placed tools into the smallest grid that keeps `padding` mm of material
++    between every pocket and the bin wall and between pockets, then centres the group.
++    """
++    _, user_tools, user_bins = get_stores(user_id)
++    bin_data = user_bins.get(bin_id)
++    if not bin_data:
++        raise HTTPException(status_code=404, detail="bin not found")
++    if not bin_data.placed_tools:
++        raise HTTPException(status_code=400, detail="bin has no tools placed")
++    sync_placed_tools(bin_data, user_tools)
++
++    bc = bin_data.bin_config
++    padding = req.padding if req is not None and req.padding is not None else bc.nest_padding
++    padding = max(0.0, min(20.0, float(padding)))
++    bc.nest_padding = padding
++
++    inputs = [
++        NestInput(
++            id=pt.id,
++            points=[(p.x, p.y) for p in pt.points],
++            finger_holes=[fh.model_dump() for fh in pt.finger_holes],
++            interior_rings=[[(p.x, p.y) for p in ring] for ring in pt.interior_rings],
++            rotation=pt.rotation,
++        )
++        for pt in bin_data.placed_tools
++    ]
++    try:
++        results, grid_x, grid_y = nest_placed_tools(
++            inputs,
++            bc.cutout_clearance,
++            padding,
++            bin_interior_inset(bc.wall_thickness, bc.stacking_lip),
++            bc.half_grid_base,
++        )
++    except ValueError as exc:
++        raise HTTPException(status_code=422, detail=str(exc))
++
++    cells = math.ceil(grid_x) * math.ceil(grid_y)
++    if grid_x > MAX_BIN_GRID_UNITS or grid_y > MAX_BIN_GRID_UNITS or cells > MAX_BIN_GRID_CELLS:
++        raise HTTPException(
++            status_code=422,
++            detail=(
++                f"nesting these tools at {padding:g}mm padding needs a {grid_x:g}x{grid_y:g} grid "
++                f"({cells} cells); bins support up to {MAX_BIN_GRID_UNITS:g} units per axis and "
++                f"{MAX_BIN_GRID_CELLS} cells total"
++            ),
++        )
++
++    by_id = {r.id: r for r in results}
++    for pt in bin_data.placed_tools:
++        r = by_id[pt.id]
++        pt.points = [Point(x=x, y=y) for x, y in r.points]
++        pt.finger_holes = [FingerHole(**fh) for fh in r.finger_holes]
++        pt.interior_rings = [[Point(x=x, y=y) for x, y in ring] for ring in r.interior_rings]
++        pt.rotation = r.rotation
++    bc.grid_x = grid_x
++    bc.grid_y = grid_y
++    bc.partial_bins_values = [True] * cells
++    user_bins.set(bin_id, bin_data)
++    return bin_data
++
++
+ @router.delete("/bins/{bin_id}", response_model=StatusResponse)
+ async def delete_bin(request: Request, bin_id: str, user_id: str = Depends(get_user_id)):
+     _, _, user_bins = get_stores(user_id)
+diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
+index 5d1d2f6..bdfc047 100644
+--- a/backend/app/models/schemas.py
++++ b/backend/app/models/schemas.py
+@@ -148,6 +148,7 @@ class BinParams(BaseModel):
+     wall_thickness: float = 1.6
+     cutout_depth: float = 20.0
+     cutout_clearance: float = 1.0
++    nest_padding: float = 0.0  # mm of extra material kept around the pockets by auto-size and the nest layout
+     insert_enabled: bool = False
+     insert_height: float = 1.0
+     insert_clearance: float = 0.2  # mm shaved off the insert so it fits the pocket
+@@ -212,6 +213,13 @@ class BinParams(BaseModel):
+             raise ValueError("clearance must be between 0 and 10mm")
+         return v
+ 
++    @field_validator("nest_padding")
++    @classmethod
++    def validate_nest_padding(cls, v: float) -> float:
++        if v < 0 or v > 20:
++            raise ValueError("nest padding must be between 0 and 20mm")
++        return v
++
+     @field_validator("insert_height")
+     @classmethod
+     def validate_insert_height(cls, v: float) -> float:
+@@ -784,3 +792,7 @@ class CreateBinRequest(BaseModel):
+     project_id: str | None = None
+     tool_ids: list[str] = []  # pre-place these tools
+     bin_config: BinDefaults | None = None
++
++
++class NestBinRequest(BaseModel):
++    padding: float | None = None  # mm; None keeps the bin's nest_padding
+diff --git a/backend/app/services/nesting.py b/backend/app/services/nesting.py
+new file mode 100644
+index 0000000..72d4d85
+--- /dev/null
++++ b/backend/app/services/nesting.py
+@@ -0,0 +1,307 @@
++"""Space-efficient bin layout: rotate tools in quarter turns and slide them together.
++
++The packer works on the pocket footprints the STL generator will cut: each tool outline
++grown by the cutout clearance, then by half the nesting padding, so two footprints that
++do not touch leave at least `padding` mm of web between the pockets. The grid is sized
++with the same formula the auto-size uses, with `padding` added on each side of the group,
++and the group is centred in that grid so the wall margin is even.
++
++Greedy and deterministic: the largest tool takes the rotation that needs the fewest grid
++cells, then each further tool tries all four quarter turns and the translations on a 2 mm
++lattice (refined on a 0.1 mm lattice), keeping the best non-overlapping candidate scored
++by (grid cells, bounding-box area). Two tools finish in well under a second.
++"""
++from __future__ import annotations
++
++import math
++from dataclasses import dataclass, field
++
++from shapely.affinity import translate as _translate_poly
++from shapely.geometry import Polygon
++from shapely.prepared import prep
++from shapely.validation import make_valid
++
++GF_GRID = 42.0
++AUTOSIZE_MARGIN_MM = 0.5
++COARSE_STEP_MM = 2.0
++FINE_STEP_MM = 0.1
++ANGLES = (0.0, 90.0, 180.0, 270.0)
++
++
++@dataclass
++class NestInput:
++    """One placed tool: outline, cutouts and rings in bin millimetres."""
++
++    id: str
++    points: list[tuple[float, float]]
++    finger_holes: list[dict] = field(default_factory=list)
++    interior_rings: list[list[tuple[float, float]]] = field(default_factory=list)
++    rotation: float = 0.0
++
++
++@dataclass
++class NestResult:
++    id: str
++    points: list[tuple[float, float]]
++    finger_holes: list[dict]
++    interior_rings: list[list[tuple[float, float]]]
++    rotation: float
++
++
++def _mean(points: list[tuple[float, float]]) -> tuple[float, float]:
++    n = len(points)
++    return (sum(p[0] for p in points) / n, sum(p[1] for p in points) / n)
++
++
++def _rotate_points(points, angle: float, centre: tuple[float, float]):
++    rad = math.radians(angle)
++    cos_a, sin_a = math.cos(rad), math.sin(rad)
++    cx, cy = centre
++    return [
++        (cx + (x - cx) * cos_a - (y - cy) * sin_a, cy + (x - cx) * sin_a + (y - cy) * cos_a)
++        for x, y in points
++    ]
++
++
++def _shift_holes(holes: list[dict], dx: float, dy: float) -> list[dict]:
++    out = []
++    for h in holes:
++        h2 = dict(h)
++        if "x" in h2 and "y" in h2:
++            h2["x"] = float(h2["x"]) + dx
++            h2["y"] = float(h2["y"]) + dy
++        out.append(h2)
++    return out
++
++
++def _rotate_tool(tool: NestInput, angle: float) -> NestInput:
++    """Rotate about the vertex mean, as the bin editor's rotation handle does."""
++    if angle % 360.0 == 0:
++        return NestInput(tool.id, list(tool.points), _shift_holes(tool.finger_holes, 0.0, 0.0),
++                         [list(r) for r in tool.interior_rings], tool.rotation % 360.0)
++    centre = _mean(tool.points)
++    holes = []
++    for h in _shift_holes(tool.finger_holes, 0.0, 0.0):
++        if "x" in h and "y" in h:
++            h["x"], h["y"] = _rotate_points([(h["x"], h["y"])], angle, centre)[0]
++        holes.append(h)
++    rings = [_rotate_points(r, angle, centre) for r in tool.interior_rings]
++    return NestInput(
++        tool.id,
++        _rotate_points(tool.points, angle, centre),
++        holes,
++        rings,
++        (tool.rotation + angle) % 360.0,
++    )
++
++
++def _translate(tool: NestInput, dx: float, dy: float) -> NestInput:
++    return NestInput(
++        tool.id,
++        [(x + dx, y + dy) for x, y in tool.points],
++        _shift_holes(tool.finger_holes, dx, dy),
++        [[(x + dx, y + dy) for x, y in r] for r in tool.interior_rings],
++        tool.rotation,
++    )
++
++
++def _normalise(tool: NestInput) -> NestInput:
++    xs = [p[0] for p in tool.points]
++    ys = [p[1] for p in tool.points]
++    return _translate(tool, -min(xs), -min(ys))
++
++
++def reset_orientation(tool: NestInput) -> NestInput:
++    """Undo the accumulated rotation so quarter turns are relative to the library outline.
++
++    Placed tools carry `rotation` degrees relative to the library tool, and the nest
++    picks the angles from the library orientation; the frontend's rotation readout then
++    shows exactly 0/90/180/270 instead of an arbitrary base angle plus a quarter turn.
++    """
++    r = tool.rotation % 360.0
++    if r == 0.0:
++        return NestInput(tool.id, list(tool.points), _shift_holes(tool.finger_holes, 0.0, 0.0),
++                         [list(ring) for ring in tool.interior_rings], 0.0)
++    return _rotate_tool(tool, -r)
++
++
++def _footprint(tool: NestInput, grow: float):
++    poly = Polygon(tool.points)
++    if not poly.is_valid:
++        fixed = make_valid(poly)
++        pieces = [g for g in getattr(fixed, "geoms", []) if g.geom_type == "Polygon"]
++        if not pieces:
++            raise ValueError(f"tool {tool.id} has no usable outline")
++        poly = max(pieces, key=lambda g: g.area)
++    return poly.buffer(grow, join_style=2, mitre_limit=5)
++
++
++def _outline_bounds(tools: list[NestInput]) -> tuple[float, float, float, float]:
++    xs = [p[0] for t in tools for p in t.points]
++    ys = [p[1] for t in tools for p in t.points]
++    return min(xs), min(ys), max(xs), max(ys)
++
++
++def grid_for(span_w: float, span_h: float, clearance: float, padding: float, inset: float,
++             half_grid_base: bool = False) -> tuple[float, float]:
++    """Grid units needed for a group whose outlines span span_w x span_h."""
++    snap = 0.5 if half_grid_base else 1.0
++    unit = GF_GRID * snap
++    need_w = span_w + 2.0 * clearance + 2.0 * padding + 2.0 * inset + AUTOSIZE_MARGIN_MM
++    need_h = span_h + 2.0 * clearance + 2.0 * padding + 2.0 * inset + AUTOSIZE_MARGIN_MM
++    gx = max(1.0, math.ceil(need_w / unit) * snap)
++    gy = max(1.0, math.ceil(need_h / unit) * snap)
++    return gx, gy
++
++
++def nest_placed_tools(
++    tools: list[NestInput],
++    clearance: float,
++    padding: float,
++    inset: float,
++    half_grid_base: bool = False,
++) -> tuple[list[NestResult], float, float]:
++    """Pack the tools and return (results in input order, grid_x, grid_y)."""
++    if not tools:
++        raise ValueError("nothing to nest")
++    padding = max(0.0, padding)
++    grow = clearance + padding / 2.0
++    tools = [reset_orientation(t) for t in tools]
++
++    order = sorted(range(len(tools)), key=lambda i: -abs(Polygon(tools[i].points).area))
++    variants: dict[int, list[tuple[float, NestInput, object]]] = {}
++    for i in order:
++        row = []
++        for angle in ANGLES:
++            cand = _normalise(_rotate_tool(tools[i], angle))
++            row.append((angle, cand, _footprint(cand, grow)))
++        variants[i] = row
++
++    def score(placed: list[tuple[NestInput, object, float, float]]):
++        minx, miny, maxx, maxy = _outline_bounds(
++            [_translate(t, x, y) for t, _f, x, y in placed]
++        )
++        gx, gy = grid_for(maxx - minx, maxy - miny, clearance, padding, inset, half_grid_base)
++        return int(math.ceil(gx) * math.ceil(gy)), round((maxx - minx) * (maxy - miny), 3)
++
++    # first (largest) tool: the rotation with the best score, lower angle on ties
++    first = order[0]
++    best = None
++    for angle, tool, fp in variants[first]:
++        s = score([(tool, fp, 0.0, 0.0)])
++        key = (s[0], s[1], angle)
++        if best is None or key < best[0]:
++            best = (key, angle, tool, fp)
++    _, angle, tool, fp = best
++    placed: list[tuple[NestInput, object, float, float]] = [(tool, fp, 0.0, 0.0)]
++    angles: dict[int, float] = {first: angle}
++
++    for i in order[1:]:
++        cur_tools = [_translate(t, x, y) for t, _f, x, y in placed]
++        minx, miny, maxx, maxy = _outline_bounds(cur_tools)
++        placed_preps = [prep(_translate_poly(p, dx, dy)) for _t, p, dx, dy in placed]
++        placed_fp_bounds = [_translate_poly(p, dx, dy).bounds for _t, p, dx, dy in placed]
++        # footprints grow `grow` past the outline, so a legal placement can sit up to
++        # 2*grow beyond the group's outline box on any side
++        gap = 2.0 * grow + 0.01
++        best_move = None
++        for angle, cand, cand_fp in variants[i]:
++            # `cand` is normalised, so translating its outline by (x, y) puts the
++            # outline box at [x, x+W] x [y, y+H] and the footprint moves with it
++            cxs = [p[0] for p in cand.points]
++            cys = [p[1] for p in cand.points]
++            cw, ch = max(cxs) - min(cxs), max(cys) - min(cys)
++
++            # uniform 2 mm lattice plus the exact contact positions, where the tool's
++            # footprint box meets the group box or a placed footprint box
++            crit_x = {minx - cw - gap, maxx + gap}
++            crit_y = {miny - ch - gap, maxy + gap}
++            for b in placed_fp_bounds:
++                crit_x.update((b[0] - cw - gap, b[2] + gap))
++                crit_y.update((b[1] - ch - gap, b[3] + gap))
++            xs = set(crit_x)
++            x = math.floor((minx - cw - gap) / COARSE_STEP_MM) * COARSE_STEP_MM
++            while x <= maxx + gap:
++                xs.add(round(x, 6))
++                x += COARSE_STEP_MM
++            ys = set(crit_y)
++            y = math.floor((miny - ch - gap) / COARSE_STEP_MM) * COARSE_STEP_MM
++            while y <= maxy + gap:
++                ys.add(round(y, 6))
++                y += COARSE_STEP_MM
++            ranked = []
++            for x in xs:
++                for y in ys:
++                    bx0 = min(minx, x)
++                    by0 = min(miny, y)
++                    bx1 = max(maxx, x + cw)
++                    by1 = max(maxy, y + ch)
++                    gx, gy = grid_for(bx1 - bx0, by1 - by0, clearance, padding, inset, half_grid_base)
++                    ranked.append((int(math.ceil(gx) * math.ceil(gy)),
++                                   round((bx1 - bx0) * (by1 - by0), 3), x, y))
++            ranked.sort()
++            for cells, area, x, y in ranked:
++                if best_move is not None and (cells, area) >= best_move[0]:
++                    break
++                moved = _translate_poly(cand_fp, x, y)
++                if not any(pg.intersects(moved) for pg in placed_preps):
++                    best_move = ((cells, area), angle, cand, cand_fp, x, y)
++                    break
++        if best_move is None:
++            raise ValueError(f"no placement found for tool {tools[i].id}")
++        (cells, area), angle, cand, cand_fp, x, y = best_move
++        # fine lattice polish
++        improved = True
++        while improved:
++            improved = False
++            for ddx, ddy in ((FINE_STEP_MM, 0.0), (-FINE_STEP_MM, 0.0), (0.0, FINE_STEP_MM), (0.0, -FINE_STEP_MM)):
++                nx, ny = x + ddx, y + ddy
++                if any(pg.intersects(_translate_poly(cand_fp, nx, ny)) for pg in placed_preps):
++                    continue
++                s = score(placed + [(cand, cand_fp, nx, ny)])
++                if s < (cells, area):
++                    cells, area, x, y = s[0], s[1], nx, ny
++                    improved = True
++        placed.append((cand, cand_fp, x, y))
++        angles[i] = angle
++
++    # centre the outline bounding box in the minimal grid
++    final_tools = [_translate(t, x, y) for t, _f, x, y in placed]
++    minx, miny, maxx, maxy = _outline_bounds(final_tools)
++    gx, gy = grid_for(maxx - minx, maxy - miny, clearance, padding, inset, half_grid_base)
++    off_x = gx * GF_GRID / 2.0 - (minx + maxx) / 2.0
++    off_y = gy * GF_GRID / 2.0 - (miny + maxy) / 2.0
++    results: list[NestResult | None] = [None] * len(tools)
++    for i, tool in zip(order, final_tools):
++        final = _translate(tool, off_x, off_y)
++        results[i] = NestResult(final.id, final.points, final.finger_holes,
++                                final.interior_rings, final.rotation % 360.0)
++    return [r for r in results if r is not None], gx, gy
++
++
++def layout_violations(
++    results: list[NestResult],
++    grid_x: float,
++    grid_y: float,
++    clearance: float,
++    padding: float,
++    inset: float,
++) -> list[str]:
++    """Check the invariants a nest result must satisfy (used by tests and callers)."""
++    problems: list[str] = []
++    pockets = [Polygon(r.points).buffer(clearance, join_style=2) for r in results]
++    for i, r in enumerate(results):
++        if round(r.rotation) % 90 != 0:
++            problems.append(f"{r.id}: rotation {r.rotation} is not a quarter turn")
++        box = pockets[i].bounds
++        pad = inset + padding
++        if (box[0] < pad - 1e-6 or box[1] < pad - 1e-6
++                or box[2] > grid_x * GF_GRID - pad + 1e-6
++                or box[3] > grid_y * GF_GRID - pad + 1e-6):
++            problems.append(f"{r.id}: pocket closer than {pad:g}mm to the bin wall")
++    for i in range(len(pockets)):
++        for j in range(i + 1, len(pockets)):
++            gap = pockets[i].distance(pockets[j])
++            if gap < padding - 1e-6:
++                problems.append(f"{results[i].id}/{results[j].id}: gap {gap:.3f}mm < {padding:g}mm")
++    return problems
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 018a353..b220bec 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -6,7 +6,7 @@ import { BinEditor } from '@/components/BinEditor'
+ import { BinConfigurator, calcMaxCutoutDepth } from '@/components/BinConfigurator'
+ import { BinPreview3D } from '@/components/BinPreview3D'
+ import { ToolBrowser } from '@/components/ToolBrowser'
+-import { getBin, updateBin, generateBinStl, getBinStlUrl, getBinZipUrl, getBinThreemfUrl, getBinInsertUrl, getImageUrl, listTools, updateTool } from '@/lib/api'
++import { getBin, updateBin, generateBinStl, nestBin, getBinStlUrl, getBinZipUrl, getBinThreemfUrl, getBinInsertUrl, getImageUrl, listTools, updateTool } from '@/lib/api'
+ import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefaultBinConfig, saveDefaultBinConfig } from '@/lib/binDefaults'
+ import { binExportLabels } from '@/lib/binExports'
+ import { downloadExport } from '@/lib/download'
+@@ -57,6 +57,7 @@ export default function BinPage() {
+   const [stlVersion, setStlVersion] = useState(0)
+   const [loading, setLoading] = useState(true)
+   const [generating, setGenerating] = useState(false)
++  const [nesting, setNesting] = useState(false)
+   const [error, setError] = useState<string | null>(null)
+   const [warning, setWarning] = useState<string | null>(null)
+   const generateTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+@@ -316,6 +317,26 @@ export default function BinPage() {
+     }, 300)
+   }, [])
+ 
++  // space-efficient layout: let the server pack the placed tools at the configured
++  // padding and adopt the returned layout (grid, placements, rotations)
++  const handleNest = useCallback(async () => {
++    if (placedTools.length === 0) return
++    setNesting(true)
++    setError(null)
++    try {
++      await flushSave({ force: true })
++      const updated = await nestBin(binId, config.nest_padding ?? 0)
++      setPlacedTools(updated.placed_tools)
++      setConfig(buildBinConfig(updated.bin_config))
++      setTextLabels(updated.text_labels)
++      setAutoSize(updated.auto_size)
++    } catch (err) {
++      setError(err instanceof Error ? err.message : 'nest failed')
++    } finally {
++      setNesting(false)
++    }
++  }, [binId, placedTools.length, config.nest_padding, flushSave])
++
+   const handleAddTool = useCallback((tool: PlacedTool) => {
+     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+     for (const p of tool.points) {
+@@ -461,7 +482,7 @@ export default function BinPage() {
+                 Changes are not being saved. Recent edits to this bin will be lost if you leave the page.
+               </div>
+             )}
+-            <BinConfigurator config={config} onChange={setConfig} autoSize={autoSize} onAutoSizeChange={setAutoSize} />
++            <BinConfigurator config={config} onChange={setConfig} autoSize={autoSize} onAutoSizeChange={setAutoSize} onNest={handleNest} nesting={nesting} />
+             <div className="mt-3 border-t border-border pt-3 space-y-1.5">
+               <div className="flex gap-1.5">
+                 <button
+diff --git a/frontend/src/components/BinConfigurator.padding.test.tsx b/frontend/src/components/BinConfigurator.padding.test.tsx
+new file mode 100644
+index 0000000..80d7e73
+--- /dev/null
++++ b/frontend/src/components/BinConfigurator.padding.test.tsx
+@@ -0,0 +1,37 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
++import { BinConfigurator } from './BinConfigurator'
++import { FACTORY_BIN_CONFIG } from '@/lib/binDefaults'
++
++beforeEach(() => localStorage.setItem('theme', 'dark'))
++afterEach(cleanup)
++
++function row(label: string) {
++  return within(screen.getByText(label, { exact: true }).parentElement!)
++}
++
++describe('bin nest padding control', () => {
++  it('shows the padding in the sidebar and reports half-millimetre changes', () => {
++    const onChange = vi.fn()
++    render(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={onChange} />)
++    const padding = row('Padding').getByRole('spinbutton')
++    expect(padding.getAttribute('step')).toBe('0.5')
++    fireEvent.change(padding, { target: { value: '2.5' } })
++    fireEvent.blur(padding)
++    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ nest_padding: 2.5 }))
++  })
++
++  it('offers Nest tools only when a handler is given and disables it while nesting', () => {
++    const onNest = vi.fn()
++    const { rerender } = render(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={() => {}} />)
++    expect(screen.queryByRole('button', { name: /Nest tools/i })).toBeNull()
++
++    rerender(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={() => {}} onNest={onNest} />)
++    fireEvent.click(screen.getByRole('button', { name: 'Nest tools' }))
++    expect(onNest).toHaveBeenCalledTimes(1)
++
++    rerender(<BinConfigurator config={FACTORY_BIN_CONFIG} onChange={() => {}} onNest={onNest} nesting />)
++    expect((screen.getByRole('button', { name: /Nesting/i }) as HTMLButtonElement).disabled).toBe(true)
++  })
++})
+diff --git a/frontend/src/components/BinConfigurator.tsx b/frontend/src/components/BinConfigurator.tsx
+index 3c63254..5397ac3 100644
+--- a/frontend/src/components/BinConfigurator.tsx
++++ b/frontend/src/components/BinConfigurator.tsx
+@@ -22,6 +22,8 @@ interface Props {
+   onChange: (config: BinConfig) => void
+   autoSize?: boolean
+   onAutoSizeChange?: (v: boolean) => void
++  onNest?: () => void
++  nesting?: boolean
+ }
+ 
+ function HelpTip({ text }: { text: string }) {
+@@ -159,7 +161,7 @@ function HintBanner({ children }: { children: React.ReactNode }) {
+   )
+ }
+ 
+-export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange }: Props) {
++export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange, onNest, nesting }: Props) {
+   function update(partial: Partial<BinConfig>) {
+     onChange({ ...config, ...partial })
+   }
+@@ -254,6 +256,28 @@ export function BinConfigurator({ config, onChange, autoSize, onAutoSizeChange }
+         onChange={(v) => update({ cutout_clearance: v })}
+       />
+ 
++      <SliderRow
++        label="Padding"
++        help="Solid material kept between the pockets and the bin wall, and between pockets, in mm. Auto-size grows the grid by this padding; Nest tools spaces the tools with it."
++        value={config.nest_padding ?? 0}
++        min={0}
++        max={10}
++        step={0.5}
++        unit="mm"
++        onChange={(v) => update({ nest_padding: v })}
++      />
++      {onNest && (
++        <button
++          type="button"
++          onClick={onNest}
++          disabled={nesting}
++          className="btn-secondary w-full px-2 py-1.5 text-[11px] mb-1 disabled:opacity-50"
++          title="Rotate the tools in quarter turns and slide them together into the smallest grid that keeps the padding."
++        >
++          {nesting ? 'Nesting…' : 'Nest tools'}
++        </button>
++      )}
++
+       <SliderRow
+         label="Cutout Chamfer"
+         help="Bevel distance on the top edge of each tool pocket, in mm. 0 = sharp edge."
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index cb37fb9..84712c2 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
+ import type { PlacedTool, TextLabel } from '@/types'
+ import { snapToGrid as snapToGridUtil } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE, SNAP_GRID } from '@/lib/constants'
++import { normaliseDegrees, snapQuarterTurn } from '@/lib/rotation'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+ 
+@@ -70,6 +71,7 @@ export function BinEditor({
+   const [snapEnabled, setSnapEnabled] = useState(false)
+   const [snapGrid, setSnapGrid] = useState(SNAP_GRID)
+   const [pendingLabel, setPendingLabel] = useState<{ x: number; y: number } | null>(null)
++  const [rotateHud, setRotateHud] = useState<{ toolId: string; angle: number } | null>(null)
+   const [pendingText, setPendingText] = useState('')
+   const [editingLabelId, setEditingLabelId] = useState<string | null>(null)
+   const [editingText, setEditingText] = useState('')
+@@ -281,6 +283,7 @@ export function BinEditor({
+     if (!dragging) return
+     const clientX = e.clientX
+     const clientY = e.clientY
++    const shiftKey = e.shiftKey
+ 
+     if (rafRef.current) cancelAnimationFrame(rafRef.current)
+     rafRef.current = requestAnimationFrame(() => {
+@@ -318,18 +321,25 @@ export function BinEditor({
+         onChange(updated)
+       } else if (dragging.type === 'rotate') {
+         const currentAngle = Math.atan2(pos.y - dragging.centerY, pos.x - dragging.centerX)
+-        const deltaAngle = currentAngle - dragging.startAngle
+-        const cos = Math.cos(deltaAngle)
+-        const sin = Math.sin(deltaAngle)
++        const rawDeg = (currentAngle - dragging.startAngle) * (180 / Math.PI)
+         const cx = dragging.centerX
+         const cy = dragging.centerY
+ 
+-        const deltaDeg = deltaAngle * (180 / Math.PI)
++        // snap the resulting angle to the nearest quarter turn unless Shift is held
++        const targetDeg = shiftKey
++          ? dragging.origRotation + rawDeg
++          : snapQuarterTurn(dragging.origRotation + rawDeg)
++        const deltaDeg = targetDeg - dragging.origRotation
++        const deltaRad = deltaDeg * (Math.PI / 180)
++        const cos = Math.cos(deltaRad)
++        const sin = Math.sin(deltaRad)
++        const displayDeg = normaliseDegrees(targetDeg)
++        setRotateHud({ toolId: dragging.toolId, angle: displayDeg })
+         const updated = currentTools.map(tool => {
+           if (tool.id !== dragging.toolId) return tool
+           return {
+             ...tool,
+-            rotation: (dragging.origRotation + deltaDeg) % 360,
++            rotation: displayDeg,
+             points: dragging.origPoints.map(p => {
+               const pdx = p.x - cx
+               const pdy = p.y - cy
+@@ -383,9 +393,36 @@ export function BinEditor({
+       cancelAnimationFrame(rafRef.current)
+       rafRef.current = null
+     }
++    setRotateHud(null)
+     setDragging(null)
+   }, [])
+ 
++  const handleRotateToolBy = useCallback((toolId: string, deltaDeg: number) => {
++    const tool = placedTools.find(t => t.id === toolId)
++    if (!tool || tool.points.length === 0) return
++    const cx = tool.points.reduce((sum, p) => sum + p.x, 0) / tool.points.length
++    const cy = tool.points.reduce((sum, p) => sum + p.y, 0) / tool.points.length
++    const rad = deltaDeg * (Math.PI / 180)
++    const cos = Math.cos(rad)
++    const sin = Math.sin(rad)
++    const rot = (x: number, y: number) => {
++      const dx = x - cx
++      const dy = y - cy
++      return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos }
++    }
++    const updated = placedTools.map(t => {
++      if (t.id !== toolId) return t
++      return {
++        ...t,
++        rotation: normaliseDegrees((t.rotation || 0) + deltaDeg),
++        points: t.points.map(p => rot(p.x, p.y)),
++        finger_holes: t.finger_holes.map(fh => ({ ...fh, ...rot(fh.x, fh.y) })),
++        interior_rings: (t.interior_rings ?? []).map(ring => ring.map(p => rot(p.x, p.y))),
++      }
++    })
++    onPlacedToolsChange(updated)
++  }, [placedTools, onPlacedToolsChange])
++
+   useEffect(() => {
+     if (dragging) {
+       window.addEventListener('mousemove', handleMouseMove)
+@@ -537,6 +574,7 @@ export function BinEditor({
+           maxCutoutDepth={maxCutoutDepth}
+           onSetCutoutDepthOverride={setCutoutDepthOverride}
+           onSetHoleDepthOverride={setHoleDepthOverride}
++          onRotateTool={handleRotateToolBy}
+         />
+       </div>
+       <BinEditorCanvas
+@@ -550,6 +588,7 @@ export function BinEditor({
+         wallThickness={wallThickness}
+         placedTools={placedTools}
+         selection={selection}
++        rotateHud={rotateHud}
+         onHoleClick={handleHoleClick}
+         textLabels={textLabels}
+         editingLabelId={editingLabelId}
+diff --git a/frontend/src/components/BinEditorCanvas.tsx b/frontend/src/components/BinEditorCanvas.tsx
+index c916de4..a98eaca 100644
+--- a/frontend/src/components/BinEditorCanvas.tsx
++++ b/frontend/src/components/BinEditorCanvas.tsx
+@@ -4,6 +4,7 @@ import { RefObject } from 'react'
+ import type { PlacedTool, TextLabel } from '@/types'
+ import { polygonPathData, smoothPathData, simplifyPolygon, smoothEpsilon } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE } from '@/lib/constants'
++import { formatRotationDegrees } from '@/lib/rotation'
+ import { CutoutOverlay } from '@/components/CutoutOverlay'
+ 
+ type Tool = 'select' | 'text'
+@@ -25,6 +26,7 @@ interface Props {
+   wallThickness: number
+   placedTools: PlacedTool[]
+   selection: Selection
++  rotateHud?: { toolId: string; angle: number } | null
+   textLabels: TextLabel[]
+   editingLabelId: string | null
+   editingText: string
+@@ -73,6 +75,7 @@ export function BinEditorCanvas({
+   wallThickness,
+   placedTools,
+   selection,
++  rotateHud,
+   textLabels,
+   editingLabelId,
+   editingText,
+@@ -318,6 +321,39 @@ export function BinEditorCanvas({
+             )
+           })()}
+ 
++          {/* live rotation readout while a tool is being rotated */}
++          {rotateHud && (() => {
++            const tool = placedTools.find(t => t.id === rotateHud.toolId)
++            if (!tool || tool.points.length === 0) return null
++            let bMaxX = -Infinity, bMinY = Infinity
++            for (const p of tool.points) {
++              bMaxX = Math.max(bMaxX, p.x)
++              bMinY = Math.min(bMinY, p.y)
++            }
++            const label = formatRotationDegrees(rotateHud.angle)
++            const fontSize = handleR * 2.2
++            const padX = handleR * 1.1
++            const boxW = fontSize * 0.62 * label.length + padX * 2
++            const boxH = fontSize * 1.7
++            const cx = bMaxX * DISPLAY_SCALE + handleR * 1.5
++            const cy = bMinY * DISPLAY_SCALE - handleR * 2.5
++            return (
++              <g data-testid="rotate-readout" className="pointer-events-none">
++                <rect
++                  x={cx} y={cy - boxH / 2} width={boxW} height={boxH} rx={handleR * 0.6}
++                  fill="rgb(15, 23, 42)" stroke="rgb(90, 180, 222)" strokeWidth={handleStroke}
++                />
++                <text
++                  x={cx + boxW / 2} y={cy}
++                  textAnchor="middle" dominantBaseline="central"
++                  fill="rgb(226, 232, 240)" fontSize={fontSize} fontWeight="600" fontFamily="Arial, sans-serif"
++                >
++                  {label}
++                </text>
++              </g>
++            )
++          })()}
++
+           {/* selection handles: label */}
+           {selection?.type === 'label' && !editingLabelId && (() => {
+             const label = textLabels.find(l => l.id === selection.labelId)
+diff --git a/frontend/src/components/BinEditorToolbar.rotation.test.tsx b/frontend/src/components/BinEditorToolbar.rotation.test.tsx
+new file mode 100644
+index 0000000..3a5a2b1
+--- /dev/null
++++ b/frontend/src/components/BinEditorToolbar.rotation.test.tsx
+@@ -0,0 +1,58 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { BinEditorToolbar } from './BinEditorToolbar'
++import type { PlacedTool } from '@/types'
++
++const tool: PlacedTool = {
++  id: 'p1',
++  tool_id: 't1',
++  name: 'pliers',
++  points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }],
++  finger_holes: [],
++  interior_rings: [],
++  rotation: 0,
++  depth_override: null,
++}
++
++const baseProps = {
++  activeTool: 'select' as const,
++  setActiveTool: () => {},
++  snapEnabled: false,
++  setSnapEnabled: () => {},
++  snapGrid: 5,
++  setSnapGrid: () => {},
++  handleRecenter: () => {},
++  selectedTool: tool,
++  selectedLabel: null,
++  selectedHole: null,
++  selectedHoleToolId: null,
++  onRemoveTool: () => {},
++  onRemoveLabel: () => {},
++  onUpdateLabel: () => {},
++  defaultCutoutDepth: 20,
++  maxCutoutDepth: 20,
++  onSetCutoutDepthOverride: () => {},
++  onSetHoleDepthOverride: () => {},
++}
++
++describe('bin editor rotation readout and quarter-turn steps', () => {
++  afterEach(cleanup)
++
++  it('reads out the selected tool rotation in degrees', () => {
++    render(<BinEditorToolbar {...baseProps} onRotateTool={() => {}} />)
++    expect(screen.getByTestId('tool-rotation').textContent).toBe('0°')
++    cleanup()
++    render(<BinEditorToolbar {...baseProps} selectedTool={{ ...tool, rotation: 180 }} onRotateTool={() => {}} />)
++    expect(screen.getByTestId('tool-rotation').textContent).toBe('180°')
++  })
++
++  it('steps the selected tool by 90 degrees each way', () => {
++    const onRotateTool = vi.fn()
++    render(<BinEditorToolbar {...baseProps} onRotateTool={onRotateTool} />)
++    fireEvent.click(screen.getByRole('button', { name: 'Rotate 90° clockwise' }))
++    expect(onRotateTool).toHaveBeenLastCalledWith('p1', 90)
++    fireEvent.click(screen.getByRole('button', { name: 'Rotate 90° counter-clockwise' }))
++    expect(onRotateTool).toHaveBeenLastCalledWith('p1', -90)
++  })
++})
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index 98d4e74..2b3ce4b 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -1,11 +1,12 @@
+ 'use client'
+ 
+ import { useEffect, useState } from 'react'
+-import { MousePointer2, Trash2, Magnet, Type, Pencil, Maximize2 } from 'lucide-react'
++import { MousePointer2, Trash2, Magnet, Type, Pencil, Maximize2, RotateCcw, RotateCw } from 'lucide-react'
+ import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { SNAP_GRID_MIN, SNAP_GRID_MAX } from '@/lib/constants'
+ import { cutoutShapeLabel, isRectangularCutout } from '@/lib/cutouts'
+ import { NumericInput } from '@/components/NumericInput'
++import { formatRotationDegrees } from '@/lib/rotation'
+ 
+ interface DepthInputProps {
+   value: number | null | undefined
+@@ -99,6 +100,7 @@ interface Props {
+   maxCutoutDepth: number
+   onSetCutoutDepthOverride: (toolId: string, depth: number | null) => void
+   onSetHoleDepthOverride: (toolId: string, holeId: string, depth: number | null) => void
++  onRotateTool?: (toolId: string, deltaDeg: number) => void
+ }
+ 
+ const tbBtn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-[7px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap'
+@@ -129,6 +131,7 @@ export function BinEditorToolbar({
+   maxCutoutDepth,
+   onSetCutoutDepthOverride,
+   onSetHoleDepthOverride,
++  onRotateTool,
+ }: Props) {
+   return (
+     <>
+@@ -206,6 +209,32 @@ export function BinEditorToolbar({
+               className="w-16 h-1 accent-accent"
+             />
+           )}
++          {onRotateTool && (
++            <div
++              className="flex items-center gap-0.5 text-[10px] text-text-muted"
++              title="Rotation in degrees. Drag a corner handle to rotate; it snaps to 90° steps (hold Shift for free rotation)."
++            >
++              <button
++                type="button"
++                onClick={() => onRotateTool(selectedTool.id, -90)}
++                className="px-1 py-1 rounded-[6px] hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
++                aria-label="Rotate 90° counter-clockwise"
++              >
++                <RotateCcw className="w-3 h-3" />
++              </button>
++              <span data-testid="tool-rotation" className="min-w-[30px] text-center font-semibold tabular-nums text-text-primary">
++                {formatRotationDegrees(selectedTool.rotation || 0)}
++              </span>
++              <button
++                type="button"
++                onClick={() => onRotateTool(selectedTool.id, 90)}
++                className="px-1 py-1 rounded-[6px] hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
++                aria-label="Rotate 90° clockwise"
++              >
++                <RotateCw className="w-3 h-3" />
++              </button>
++            </div>
++          )}
+           <div
+             className="flex items-center gap-1 text-[10px] text-text-muted"
+             title={`Cutout depth (mm). Default: ${Math.min(maxCutoutDepth, Math.max(5, defaultCutoutDepth)).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm.`}
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index ff954d0..ffa0c02 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -6,6 +6,7 @@ import type { Point, FingerHole, ToolImageContext, AffineMatrix } from '@/types'
+ import { simplifyPolygon, smoothEpsilon, simplifyEpsilon, snapToGrid as snapToGridUtil } from '@/lib/svg'
+ import { rotateAround, flipAround, scaleAround } from '@/lib/affine'
+ import { rotateGeometry, scaleGeometry, centroidOf, sizeOf } from '@/lib/geometry'
++import { snapQuarterTurn, formatRotationDegrees } from '@/lib/rotation'
+ import {
+   symmetrize, reflectPoint, reflectHole, constrainToAxis, partnerIndex,
+   insertMirroredVertex, deleteMirroredVertex, findHolePartner, isHoleOnAxis,
+@@ -726,7 +727,10 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       if (axis) setSymmetryAxis({ ...axis, pos: axis.orientation === 'vertical' ? pos.x : pos.y })
+     } else if (dragging.type === 'rotate-polygon') {
+       const currentAngle = Math.atan2(pos.y - dragging.centerY, pos.x - dragging.centerX)
+-      const delta = currentAngle - dragging.startAngle
++      // snap the turn to the nearest quarter turn unless Shift is held
++      const rawDelta = (currentAngle - dragging.startAngle) * (180 / Math.PI)
++      const deltaDeg = e.shiftKey ? rawDelta : snapQuarterTurn(rawDelta)
++      const delta = deltaDeg * (Math.PI / 180)
+       const cos = Math.cos(delta), sin = Math.sin(delta)
+       const cx = dragging.centerX, cy = dragging.centerY
+       const rotPt = (p: Point): Point => {
+@@ -944,6 +948,15 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         </div>
+       </div>
+ 
++      {dragging?.type === 'rotate-polygon' && rotateDragRef.current && (
++        <div
++          data-testid="tool-rotate-readout"
++          className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 glass-toolbar px-3 py-1.5 text-[12px] font-semibold tabular-nums text-text-primary pointer-events-none"
++        >
++          {formatRotationDegrees(rotateDragRef.current.delta * 180 / Math.PI)}
++        </div>
++      )}
++
+       {mirrorNote && (
+         <div className={cn("absolute top-[58px] left-1/2 -translate-x-1/2 z-20 glass-toolbar px-3 py-1.5 text-[11px] max-w-[320px] text-center pointer-events-none", theme === 'dark' ? 'text-amber-300' : 'text-amber-600')}>
+           {mirrorNote}
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+index fe73862..25a6468 100644
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -525,6 +525,13 @@ export async function deleteBin(binId: string): Promise<void> {
+   await fetchApi(`/api/bins/${binId}`, { method: 'DELETE' })
+ }
+ 
++export async function nestBin(binId: string, padding?: number): Promise<BinData> {
++  return fetchApi(`/api/bins/${binId}/nest`, {
++    method: 'POST',
++    body: JSON.stringify(padding === undefined ? {} : { padding }),
++  })
++}
++
+ export async function generateBinStl(binId: string, signal?: AbortSignal): Promise<GenerateResponse> {
+   return fetchApi(`/api/bins/${binId}/generate`, {
+     method: 'POST',
+diff --git a/frontend/src/lib/binDefaults.ts b/frontend/src/lib/binDefaults.ts
+index f88a2d5..1e4cae9 100644
+--- a/frontend/src/lib/binDefaults.ts
++++ b/frontend/src/lib/binDefaults.ts
+@@ -18,6 +18,7 @@ export const FACTORY_BIN_CONFIG: BinConfig = {
+   wall_thickness: 1.6,
+   cutout_depth: 20,
+   cutout_clearance: 1.0,
++  nest_padding: 0,
+   cutout_chamfer: 0,
+   insert_enabled: false,
+   insert_height: 1.0,
+diff --git a/frontend/src/lib/binPadding.test.ts b/frontend/src/lib/binPadding.test.ts
+new file mode 100644
+index 0000000..82db5ba
+--- /dev/null
++++ b/frontend/src/lib/binPadding.test.ts
+@@ -0,0 +1,22 @@
++import { describe, expect, it } from 'vitest'
++import { binFitMargin, requiredGridUnits } from './constants'
++
++const base = { stacking_lip: true, wall_thickness: 1.6, cutout_clearance: 1.0 }
++
++describe('nest padding in the auto-size margin', () => {
++  it('keeps the old margin when no padding is configured', () => {
++    expect(binFitMargin(base)).toBe(2 * (2.6 + 1.0) + 0.5)
++    expect(binFitMargin({ ...base, nest_padding: 0 })).toBe(binFitMargin(base))
++  })
++
++  it('adds the padding on both sides of the group', () => {
++    expect(binFitMargin({ ...base, nest_padding: 2 })).toBe(binFitMargin(base) + 4)
++    expect(binFitMargin({ ...base, nest_padding: 0.5 })).toBe(binFitMargin(base) + 1)
++  })
++
++  it('grows the grid once the padding pushes the span past a unit boundary', () => {
++    // 160 mm tool: no padding fits 4 units (167.7 mm), 4 mm padding needs 5 (175.7 mm)
++    expect(requiredGridUnits(160, binFitMargin({ ...base, nest_padding: 0 }), false)).toBe(4)
++    expect(requiredGridUnits(160, binFitMargin({ ...base, nest_padding: 4 }), false)).toBe(5)
++  })
++})
+diff --git a/frontend/src/lib/constants.ts b/frontend/src/lib/constants.ts
+index 9a4395e..8f267aa 100644
+--- a/frontend/src/lib/constants.ts
++++ b/frontend/src/lib/constants.ts
+@@ -20,10 +20,13 @@ export const MIN_GRID_UNITS = 1
+ export const MAX_GRID_UNITS = 25
+ export const MAX_GRID_CELLS = 100
+ 
+-export function binFitMargin(config: Pick<BinConfig, 'wall_thickness' | 'stacking_lip' | 'cutout_clearance'>): number {
++export function binFitMargin(
++  config: Pick<BinConfig, 'wall_thickness' | 'stacking_lip' | 'cutout_clearance'> & { nest_padding?: number },
++): number {
+   // Match bin_interior_inset in stl_generator_manifold.py (LIP_D0 + LIP_D2).
+   const inset = Math.max(config.wall_thickness, config.stacking_lip ? 2.6 : 0)
+-  return 2 * (inset + config.cutout_clearance) + 0.5
++  // The nest padding is the material kept between the pockets and the bin wall.
++  return 2 * (inset + config.cutout_clearance + (config.nest_padding ?? 0)) + 0.5
+ }
+ 
+ export function gridCellCount(gridX: number, gridY: number): number {
+diff --git a/frontend/src/lib/rotation.test.ts b/frontend/src/lib/rotation.test.ts
+new file mode 100644
+index 0000000..9024502
+--- /dev/null
++++ b/frontend/src/lib/rotation.test.ts
+@@ -0,0 +1,49 @@
++import { describe, expect, it } from 'vitest'
++import {
++  formatRotationDegrees,
++  normaliseDegrees,
++  QUARTER_TURN_SNAP_DEG,
++  snapQuarterTurn,
++  snapRotationDegrees,
++} from './rotation'
++
++describe('quarter-turn rotation snapping', () => {
++  it('leaves angles outside the snap window alone', () => {
++    expect(snapQuarterTurn(37)).toBe(37)
++    expect(snapQuarterTurn(132)).toBe(132)
++    expect(snapQuarterTurn(QUARTER_TURN_SNAP_DEG + 20)).toBe(QUARTER_TURN_SNAP_DEG + 20)
++  })
++
++  it.each([
++    [0, 0],
++    [4, 0],
++    [-5, 0],
++    [86, 90],
++    [93, 90],
++    [175, 180],
++    [-176, -180],
++    [265, 270],
++    [356, 360],
++  ])('snaps %d degrees within the window to %d', (input, expected) => {
++    expect(snapQuarterTurn(input)).toBe(expected)
++  })
++
++  it('snaps absolute rotations into [0, 360)', () => {
++    expect(snapRotationDegrees(-88)).toBe(270)
++    expect(snapRotationDegrees(358)).toBe(0)
++    expect(snapRotationDegrees(91.5)).toBe(90)
++  })
++
++  it('wraps angles into [0, 360)', () => {
++    expect(normaliseDegrees(360)).toBe(0)
++    expect(normaliseDegrees(-90)).toBe(270)
++    expect(normaliseDegrees(450)).toBe(90)
++  })
++
++  it('formats the readout badge in whole degrees', () => {
++    expect(formatRotationDegrees(0)).toBe('0°')
++    expect(formatRotationDegrees(90)).toBe('90°')
++    expect(formatRotationDegrees(179.6)).toBe('180°')
++    expect(formatRotationDegrees(359.7)).toBe('0°')
++  })
++})
+diff --git a/frontend/src/lib/rotation.ts b/frontend/src/lib/rotation.ts
+new file mode 100644
+index 0000000..52f6c48
+--- /dev/null
++++ b/frontend/src/lib/rotation.ts
+@@ -0,0 +1,32 @@
++// Quarter-turn rotation snapping for the bin and tool editors.
++
++export const QUARTER_TURN_DEG = 90
++// Magnetic snap window: within this many degrees of a quarter turn the angle locks
++// onto 0/90/180/270 so the standard orientations are easy to hit with the mouse.
++export const QUARTER_TURN_SNAP_DEG = 7
++
++/** Wrap an angle into [0, 360). */
++export function normaliseDegrees(deg: number): number {
++  const wrapped = deg % 360
++  const positive = wrapped < 0 ? wrapped + 360 : wrapped
++  return positive === 0 ? 0 : positive
++}
++
++/** Snap an angle to the nearest multiple of 90 when within `tolerance` degrees. */
++export function snapQuarterTurn(deg: number, tolerance: number = QUARTER_TURN_SNAP_DEG): number {
++  const nearest = Math.round(deg / QUARTER_TURN_DEG) * QUARTER_TURN_DEG
++  if (Math.abs(deg - nearest) > tolerance) return deg
++  // avoid -0 for inputs just below zero
++  return nearest === 0 ? 0 : nearest
++}
++
++/** Snap an absolute rotation to a quarter turn and wrap it into [0, 360). */
++export function snapRotationDegrees(deg: number, tolerance: number = QUARTER_TURN_SNAP_DEG): number {
++  return normaliseDegrees(snapQuarterTurn(deg, tolerance))
++}
++
++/** Human-readable degree readout for the canvas badge: whole degrees, e.g. "90°". */
++export function formatRotationDegrees(deg: number): string {
++  const rounded = Math.round(normaliseDegrees(deg))
++  return `${rounded === 360 ? 0 : rounded}°`
++}
+diff --git a/frontend/src/types/index.ts b/frontend/src/types/index.ts
+index 5a2a6ab..6a35a19 100644
+--- a/frontend/src/types/index.ts
++++ b/frontend/src/types/index.ts
+@@ -180,6 +180,7 @@ export interface BinDefaults {
+   wall_thickness: number
+   cutout_depth: number
+   cutout_clearance: number
++  nest_padding: number
+   cutout_chamfer: number
+   insert_enabled: boolean
+   insert_height: number
