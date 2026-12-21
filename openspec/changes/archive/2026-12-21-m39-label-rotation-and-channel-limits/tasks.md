@@ -17,4 +17,6 @@
 | Backend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-cutouts -L` | 47 passed (+2: crossing channel cutter clipped to -60.15 with the inboard end at -31; generated 2 x 2 bin removal == clipped area x 12 mm within 2 pct and > 1000 mm3 below the unclipped stadium); pocket/chamfer/channel tests unchanged |
 | Type check | `nix build .#tracefinity --no-link` | rc 0 |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (incl. e2e-tracefinity); `openspec validate --all --strict` 10 passed |
-| Live | deploy + probe | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> 23f5eaf, `sudo nixos-rebuild switch --flake .#workstation` | nixos-system-workstation-26.11.20261020.5adc508 (rjlrnx8zjf5r0g5p5q8pabfnlr15yk9l); service active; `/health` 200 |
+| Live bundle | chunk `/_next/static/chunks/1decknf3dq8xu.js` (HTTP 200, 71,677 B, sha256 6d56316973446054) byte-identical to the store, carries `label-rotation` (toolbar control) | backend src `_clip_cutter_to_interior` x3 |
+| Live channel probe (temp 5 x 2 bin, tool shifted right, 60 x 26 channel at x = 2 spanning -28..32 mm; bin deleted) | generate without / with the channel, STL volumes | removed 8500.1 mm3 vs clipped expected 8578.1 (0.9 pct), unclipped stadium would remove 16906.6 -> wall saved 8406.5 mm3; watertight both; RESULT PASS; bins nest-probe, bahco-4130 and tools bahco-2101g, bahco-4130 untouched |
