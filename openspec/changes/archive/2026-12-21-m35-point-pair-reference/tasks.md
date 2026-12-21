@@ -18,5 +18,6 @@
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 26 files / 214 passed (+7 `reference.test.ts`, +3 trace page tests: the pair and length are posted as `setReference('session-1', {20,40}, {120,40}, 50)` and the tracer runs at that scale landing on Select Tools with `setCorners` never called; Continue disabled without a length; a 2 px pair is refused before posting) |
 | E2E proof | `nix build .#checks.x86_64-linux.e2e-tracefinity -L` | `all scenarios passed`: reference session uploaded, pair 210 mm across the detected A4 edge -> `px_distance` and `scale_factor = 210 / px` within 1e-6, 2 px pair -> 400, reference-scaled trace of the fixture tool measures 95.5 x 137.6 mm (true 96 x 138) at 0.1789 mm/px |
 | Gate | `nix flake check --keep-going` | `all checks passed!`; `openspec validate --all --strict` 10 passed |
-| Live | deploy + probe | pending |
-| Live | deploy + probe | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> 718b8cc, `sudo nixos-rebuild switch --flake .#workstation` | service active; `/health` 200 |
+| Live probe (fixture, temp session deleted) | upload tests/make-fixture.py (1563 x 2048, 4 corners) -> `POST /reference` p1=(194,194) p2=(1368,194) 210 mm | `px_distance` 1174.0, `scale_factor` 0.17888 mm/px, `scale_mode` reference with the pair stored; 2 px pair -> 400; isnet trace -> 95.5 x 137.6 mm (truth 96 x 138) |
+| Live bundle | chunk `/_next/static/chunks/1-t4f-ol63z0f.js` (HTTP 200, 44,213 B, sha256 4cff01888b2d8552) byte-identical to the store | carries `Measured length (mm)`; backend src has `reference_scale_factor` (2x) |
