@@ -18,4 +18,6 @@
 | Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L` | 24 files / 179 tests passed (`BinEditor.channels.test.tsx` 3 tests: drag clamped at 89.4 with tools untouched; Channel adds 60 x 26 at (63, 42); Remove cutout empties only the channels) |
 | Backend proof | `nix build .#checks.x86_64-linux.unit-tracefinity-cutouts -L` | 17 passed (12 cutouts + 5 channel tests: z 18..30.01 for depth 12; 60 x 26 at (-21, 21); override 6 mm; schemas carry channels) |
 | Gate | `nix flake check --keep-going` | `all checks passed!` (16 flake checks); `openspec validate --all --strict` 10 passed |
-| Live | deploy | pending |
+| Live (phoenix) | `nix flake update sporvaerk` -> 831b44e, `sudo nixos-rebuild switch --flake .#workstation` | service active; `/health` 200 |
+| Live bundle | bin-editor chunk `/_next/static/chunks/1-nedc1a4yhoe.js` (HTTP 200, 70,779 B) byte-identical to the store (sha256 cbc6d8c3cfea7ab7) | carries the `finger channel` tooltip / Channel button |
+| Live backend | `app/services/stl_generator_manifold.py` in the running launcher has `_make_finger_channels` (2x: def + call), `schemas.py` has `channels` (3x) | `GET /api/bins/ea3b7c58-…` returns `"channels":[]` |
