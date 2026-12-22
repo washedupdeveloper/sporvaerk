@@ -56,13 +56,13 @@ The corners step can scale a photo without calibration paper: choose **Measure**
 beside the tool, or the tool's own overall length from calipers), type that length in
 millimetres and press Continue. `mm/px = length / pixels between the handles`; the upload is
 used as-is (no warp) and everything traced afterwards is scaled by that number. The pair must
-be at least 5 px apart (the page refuses sooner, the server answers 400). The tool's outer edge
-is drawn over the photo as a dotted silhouette, and a dragged handle snaps onto it when it comes
-within 14 screen px, so the pair lands flush on the tool; a handle dropped farther away stays
-where you put it. The tool's tip and back (the two ends of its long axis) have their own
-targets with a 24 px reach and win over the rim, so a tip-to-back measurement lands on the
-extreme ends; hold **Shift** while dragging to constrain the pair to a 45 degree ray (the
-drawing-app/CAD gesture). The same snap applies to the thickness dialog's reference and
+be at least 5 px apart (the page refuses sooner, the server answers 400). A straight dashed axis guide
+runs from the tool's back to its tip along its long axis, so you can see the line the pair will
+sit on. A dragged handle snaps onto the tool's outer edge when it comes within 14 screen px; a
+handle dropped farther away stays where you put it. The tip and back — the two points where the
+axis meets the tool's centre line across it — have their own targets with a 24 px reach and win
+over the rim, so a tip-to-back measurement lands on the extreme ends on one straight line; hold
+**Shift** while dragging to constrain the pair to a 45 degree ray (the drawing-app/CAD gesture). The same snap applies to the thickness dialog's reference and
 thickness handles. Two premises have to
 hold: the length lies **in the plane of what is measured** (a sheet under a standing tool is
 at a different depth: 10 mm off-plane at 30 cm reads +-0.3 mm), and the camera is roughly

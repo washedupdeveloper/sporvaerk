@@ -744,3 +744,16 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   14 px, then the pointer; Shift pressed/released mid-drag re-evaluates the last pointer; the
   tip and back draw as yellow circle-and-tick markers.
 - Tests: frontend 35 files / 272 (+7 `lib/toolOutline.test.ts`, +2 `ReferenceScaleEditor.test.tsx`).
+
+## M43 — the measure pair sits on one straight axis line, and the dotted rim is gone (done)
+
+- `lib/toolOutline.ts`: `toolExtremes` now returns both ends on the axis centre line — the middle
+  of the rim's extent across the long axis, at each axis extreme — so the tip and back are one
+  straight line and the span is the tool's length. The M42 band mean averaged rim points at
+  different heights (119.8 px apart on the user's own photo, where the handle end is 60 px tall
+  and the jaw end 10 px), which tilted the measured span. `outlinePath` removed: the rim is a
+  snap target, not a drawing.
+- `ImageHandleEditor`: one straight dashed axis guide from the back to the tip
+  (`data-testid="tool-axis"`) plus crosshair markers (`tool-tip`, `tool-back`) — no dotted rim.
+- Tests: frontend 35 files / 272 (the unbalanced-rim collinearity test pins both ends to y = 30;
+  the editor test pins the guide's endpoints).

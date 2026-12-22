@@ -294,8 +294,8 @@ in
           grep -rq 'Nest tools' ${frontend}
           grep -rq 'Optimise layout' ${frontend}
           grep -rq 'rotate-readout' ${frontend}
-          # the measure-snap patch is in the bundle: the dotted tool outline's test id
-          grep -rq 'tool-outline' ${frontend}
+          # the measure-snap patch is in the bundle: the straight axis guide's test id
+          grep -rq 'tool-axis' ${frontend}
           # the brand rename is in the bundle: the pages say sporvaerk, no Tracefinity is left
           grep -rq 'Welcome to sporvaerk' ${frontend}
           if grep -rq 'Tracefinity' ${frontend}; then

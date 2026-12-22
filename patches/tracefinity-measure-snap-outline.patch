@@ -1,8 +1,8 @@
 diff --git a/frontend/src/components/ImageHandleEditor.tsx b/frontend/src/components/ImageHandleEditor.tsx
-index 6276d87..743b8c1 100644
+index 6276d87..ef83248 100644
 --- a/frontend/src/components/ImageHandleEditor.tsx
 +++ b/frontend/src/components/ImageHandleEditor.tsx
-@@ -11,6 +11,16 @@ import {
+@@ -11,6 +11,15 @@ import {
    zoomPan,
    type ImageSize,
  } from '@/lib/imageEditor'
@@ -13,13 +13,12 @@ index 6276d87..743b8c1 100644
 +  loadToolOutline,
 +  nearestExtreme,
 +  nearestOutlinePoint,
-+  outlinePath,
 +  toolExtremes,
 +} from '@/lib/toolOutline'
  import type { Point } from '@/types'
  
  /** What a decoration (a paper quadrilateral, a measured span) is drawn against. */
-@@ -30,6 +40,8 @@ interface Props {
+@@ -30,6 +39,8 @@ interface Props {
    decorate?: (view: HandleView) => ReactNode
    /** data-testid for a handle, when a test drives one */
    handleTestId?: (index: number) => string
@@ -28,7 +27,7 @@ index 6276d87..743b8c1 100644
  }
  
  type DragState =
-@@ -42,7 +54,7 @@ type DragState =
+@@ -42,7 +53,7 @@ type DragState =
   * background to pan. The one interaction engine behind the paper-corner frame, the
   * point-to-point reference and the thickness handles.
   */
@@ -37,7 +36,7 @@ index 6276d87..743b8c1 100644
    const wrapperRef = useRef<HTMLDivElement>(null)
    const containerRef = useRef<HTMLDivElement>(null)
    const draftPointsRef = useRef<Point[] | null>(null)
-@@ -56,6 +68,14 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+@@ -56,6 +67,14 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
    const [pan, setPan] = useState({ x: 0, y: 0 })
    const zoomRef = useRef(zoom)
    const panRef = useRef(pan)
@@ -52,7 +51,7 @@ index 6276d87..743b8c1 100644
    useEffect(() => { zoomRef.current = zoom }, [zoom])
    useEffect(() => { panRef.current = pan }, [pan])
    const displayPoints = draftPoints ?? points
-@@ -80,6 +100,21 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+@@ -80,6 +99,21 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
      }
    }, [])
  
@@ -74,7 +73,7 @@ index 6276d87..743b8c1 100644
    // fit the photo to the space it has while preserving its aspect ratio
    useEffect(() => {
      function updateSize() {
-@@ -143,11 +178,28 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+@@ -143,11 +177,28 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
    )
  
    const updateDrag = useCallback(
@@ -106,7 +105,7 @@ index 6276d87..743b8c1 100644
    )
  
    const handleMouseMove = useCallback(
-@@ -160,7 +212,9 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+@@ -160,7 +211,9 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
          setPan({ x: dragging.origPanX - dx / pixPerImg, y: dragging.origPanY - dy / pixPerImg })
          return
        }
@@ -117,7 +116,7 @@ index 6276d87..743b8c1 100644
      },
      [dragging, updateDrag, displayScale]
    )
-@@ -171,7 +225,7 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+@@ -171,7 +224,7 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
        e.preventDefault()
        const t = e.touches[0]
        if (!t) return
@@ -126,7 +125,7 @@ index 6276d87..743b8c1 100644
      },
      [dragging, updateDrag]
    )
-@@ -202,6 +256,22 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+@@ -202,6 +255,22 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
      onPointsChange(finalPoints)
    }, [points, dragging, onPointsChange])
  
@@ -149,34 +148,29 @@ index 6276d87..743b8c1 100644
    const handleMouseUp = useCallback(() => finishDrag(), [finishDrag])
    const handleTouchEnd = useCallback(() => { finishDrag() }, [finishDrag])
  
-@@ -290,6 +360,34 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+@@ -290,6 +359,29 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
          <img src={imageUrl} alt="Uploaded" className="w-full h-full" draggable={false} />
  
          <svg className="absolute inset-0 w-full h-full pointer-events-none">
-+          {outline && (
-+            <path
-+              data-testid="tool-outline"
-+              d={outlinePath(outline.map((p) => ({ x: p.x * displayScale, y: p.y * displayScale })))}
-+              stroke="rgb(90, 180, 222)"
-+              strokeOpacity={0.6}
-+              strokeWidth={3 / zoom}
-+              strokeLinecap="round"
-+              fill="none"
-+            />
-+          )}
 +          {extremes && (
 +            <>
++              {/* the tool's length as one straight line from the back to the tip: the two
++                  ends share a line, so a handle dropped on either lands level with the other */}
++              <line
++                data-testid="tool-axis"
++                x1={extremes.back.x * displayScale}
++                y1={extremes.back.y * displayScale}
++                x2={extremes.tip.x * displayScale}
++                y2={extremes.tip.y * displayScale}
++                stroke="rgb(250, 204, 21)"
++                strokeOpacity={0.5}
++                strokeWidth={1 / zoom}
++                strokeDasharray={`${6 / zoom} ${5 / zoom}`}
++              />
 +              {([['tool-tip', extremes.tip], ['tool-back', extremes.back]] as const).map(([id, p]) => (
 +                <g key={id} data-testid={id}>
-+                  <circle cx={p.x * displayScale} cy={p.y * displayScale} r={6 / zoom} fill="none" stroke="rgb(250, 204, 21)" strokeWidth={1.5 / zoom} />
-+                  <line
-+                    x1={p.x * displayScale - 8 / zoom}
-+                    y1={p.y * displayScale}
-+                    x2={p.x * displayScale + 8 / zoom}
-+                    y2={p.y * displayScale}
-+                    stroke="rgb(250, 204, 21)"
-+                    strokeWidth={1 / zoom}
-+                  />
++                  <line x1={p.x * displayScale - 6 / zoom} y1={p.y * displayScale} x2={p.x * displayScale + 6 / zoom} y2={p.y * displayScale} stroke="rgb(250, 204, 21)" strokeWidth={1.5 / zoom} />
++                  <line x1={p.x * displayScale} y1={p.y * displayScale - 6 / zoom} x2={p.x * displayScale} y2={p.y * displayScale + 6 / zoom} stroke="rgb(250, 204, 21)" strokeWidth={1.5 / zoom} />
 +                </g>
 +              ))}
 +            </>
@@ -186,10 +180,10 @@ index 6276d87..743b8c1 100644
            {displayPoints.map((point, index) => (
 diff --git a/frontend/src/components/ReferenceScaleEditor.test.tsx b/frontend/src/components/ReferenceScaleEditor.test.tsx
 new file mode 100644
-index 0000000..5ac31fe
+index 0000000..324106f
 --- /dev/null
 +++ b/frontend/src/components/ReferenceScaleEditor.test.tsx
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,137 @@
 +// @vitest-environment jsdom
 +import { useState } from 'react'
 +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -246,7 +240,7 @@ index 0000000..5ac31fe
 +  const onPoints = vi.fn()
 +  render(<Harness onPoints={onPoints} />)
 +  await waitFor(() => expect(onPoints.mock.calls.at(-1)![0]).toHaveLength(2))
-+  await waitFor(() => expect(screen.getByTestId('tool-outline')).toBeTruthy())
++  await waitFor(() => expect(screen.getByTestId('tool-axis')).toBeTruthy())
 +  const handle = screen.getByTestId('reference-handle-0')
 +  const box = handle.closest('svg')!.parentElement as HTMLElement
 +  vi.spyOn(box, 'getBoundingClientRect').mockReturnValue({
@@ -269,11 +263,17 @@ index 0000000..5ac31fe
 +    vi.restoreAllMocks()
 +  })
 +
-+  it('draws the outline and the tool tip and back markers', async () => {
++  it('draws one straight axis line from the back to the tip and their markers', async () => {
 +    await ready()
-+    expect(screen.getByTestId('tool-outline')).toBeTruthy()
++    const axis = screen.getByTestId('tool-axis')
 +    expect(screen.getByTestId('tool-tip')).toBeTruthy()
 +    expect(screen.getByTestId('tool-back')).toBeTruthy()
++    // the line joins the two markers, so both ends are level: 120 x 160 ring, tip (100, 180),
++    // back (100, 20)
++    expect(Number(axis.getAttribute('x1'))).toBeCloseTo(100, 1)
++    expect(Number(axis.getAttribute('y1'))).toBeCloseTo(20, 1)
++    expect(Number(axis.getAttribute('x2'))).toBeCloseTo(100, 1)
++    expect(Number(axis.getAttribute('y2'))).toBeCloseTo(180, 1)
 +  })
 +
 +  it('drags a handle onto a nearby rim point', async () => {
@@ -335,10 +335,10 @@ index f16628a..89bac87 100644
            <line
 diff --git a/frontend/src/lib/toolOutline.test.ts b/frontend/src/lib/toolOutline.test.ts
 new file mode 100644
-index 0000000..fb9bc05
+index 0000000..9b49fcc
 --- /dev/null
 +++ b/frontend/src/lib/toolOutline.test.ts
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,238 @@
 +import { describe, expect, it } from 'vitest'
 +import {
 +  BACKGROUND_STEP,
@@ -350,7 +350,6 @@ index 0000000..fb9bc05
 +  constrainAngle,
 +  nearestExtreme,
 +  nearestOutlinePoint,
-+  outlinePath,
 +  toolExtremes,
 +  toolOutline,
 +  type PixelImage,
@@ -517,6 +516,21 @@ index 0000000..fb9bc05
 +    expect(ext.back.y).toBeCloseTo(5 * vy, 2)
 +  })
 +
++  it('puts both ends on the axis line even when the rim is thicker at one end', () => {
++    // a pliers-like rim: the handle end (x 100) is 60 px tall, the jaw end (x 0) is 10 px
++    // tall, and the jaw sits low. The old band-mean put the ends on different heights,
++    // which skewed the measured span; both ends now share the axis centre line.
++    const ext = toolExtremes([
++      { x: 0, y: 40 }, { x: 0, y: 50 },
++      { x: 100, y: 0 }, { x: 100, y: 60 },
++    ])!
++    expect(ext.tip).toEqual(ext.back.y === ext.tip.y ? ext.tip : { x: ext.tip.x, y: ext.back.y })
++    expect(ext.tip.y).toBeCloseTo(30, 5)
++    expect(ext.back.y).toBeCloseTo(30, 5)
++    expect(ext.tip.x).toBeCloseTo(100, 5)
++    expect(ext.back.x).toBeCloseTo(0, 5)
++  })
++
 +  it('returns null for fewer than three rim points', () => {
 +    expect(toolExtremes([])).toBeNull()
 +    expect(toolExtremes([{ x: 0, y: 0 }, { x: 1, y: 1 }])).toBeNull()
@@ -563,19 +577,12 @@ index 0000000..fb9bc05
 +    expect(EXTREME_SNAP_RADIUS_PX).toBeGreaterThan(SNAP_RADIUS_PX)
 +  })
 +})
-+
-+describe('outlinePath', () => {
-+  it('draws one zero-length subpath per outline point', () => {
-+    expect(outlinePath([{ x: 1, y: 2 }, { x: 3.456, y: 4 }])).toBe('M1 2h0M3.5 4h0')
-+    expect(outlinePath([])).toBe('')
-+  })
-+})
 diff --git a/frontend/src/lib/toolOutline.ts b/frontend/src/lib/toolOutline.ts
 new file mode 100644
-index 0000000..fcb3640
+index 0000000..947c6a8
 --- /dev/null
 +++ b/frontend/src/lib/toolOutline.ts
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,333 @@
 +import type { Point } from '@/types'
 +
 +/** Longest side of the pixel copy the outline is found in: 1400 px is under 1.5 px of a 2048 px upload. */
@@ -804,29 +811,16 @@ index 0000000..fcb3640
 +  const vs = outline.map((p) => p.x * vx + p.y * vy)
 +  const uMin = Math.min(...us)
 +  const uMax = Math.max(...us)
-+  const span = uMax - uMin
-+  if (!(span > 0)) return null
-+  // the ends are flush with the axis extremes; rim points within 2 % of the length of an
-+  // extreme (at least 1 px) tie with it, so two jaw tips give the point between them on the
-+  // centre line instead of one arbitrary eye. the extreme u is kept exactly, so the span
-+  // between the two ends stays the tool's full length
-+  const band = Math.max(1, 0.02 * span)
-+  const end = (u: number, select: (value: number) => boolean): Point => {
-+    let sv = 0
-+    let n = 0
-+    us.forEach((value, i) => {
-+      if (select(value)) {
-+        sv += vs[i]
-+        n += 1
-+      }
-+    })
-+    const v = sv / n
-+    return { x: u * ux + v * vx, y: u * uy + v * vy }
-+  }
-+  return {
-+    tip: end(uMax, (value) => value >= uMax - band),
-+    back: end(uMin, (value) => value <= uMin + band),
-+  }
++  if (!(uMax > uMin)) return null
++  // both ends sit on the tool's axis centre line — the middle of its extent across the
++  // axis — so the two points are one straight line along the tool's length. A mean over
++  // the rim points near an extreme was biased by whichever jaw or handle reached furthest
++  // and put the two ends on different heights, which skews the measured span.
++  const vMin = Math.min(...vs)
++  const vMax = Math.max(...vs)
++  const vMid = (vMin + vMax) / 2
++  const at = (u: number): Point => ({ x: u * ux + vMid * vx, y: u * uy + vMid * vy })
++  return { tip: at(uMax), back: at(uMin) }
 +}
 +
 +/** The convex hull of a point set, counter-clockwise (Andrew's monotone chain). */
@@ -878,13 +872,6 @@ index 0000000..fcb3640
 +    }
 +  }
 +  return best
-+}
-+
-+/** SVG path data drawing each outline point as a zero-length round-capped subpath: a dotted silhouette. */
-+export function outlinePath(outline: Point[]): string {
-+  return outline
-+    .map((p) => `M${Math.round(p.x * 10) / 10} ${Math.round(p.y * 10) / 10}h0`)
-+    .join('')
 +}
 +
 +function loadHtmlImage(url: string): Promise<HTMLImageElement | null> {
