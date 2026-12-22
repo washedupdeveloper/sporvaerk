@@ -731,3 +731,16 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   the trace Measure step and both thickness-dialog steps snap; the paper corner frame does not.
 - Tests: frontend 35 files / 262 (+8 `lib/toolOutline.test.ts`, +2
   `components/ReferenceScaleEditor.test.tsx`); patch `tracefinity-measure-snap-outline.patch`.
+
+## M42 — measure handles snap to the tool's tip and back, and Shift constrains to 45° (done)
+
+- `lib/toolOutline.ts`: `toolExtremes` — the tip and back are the two ends of the long axis of
+  the rim's minimum-area bounding rectangle (3° candidate rotations over the convex hull), each
+  the mean of the rim points within 2 % of the axis extreme (at least 1 px), the extreme kept
+  exactly so the span is the tool's length; `constrainAngle` — Shift snaps the drag vector to
+  the nearest 45° ray, its length the projection; `nearestExtreme`; `EXTREME_SNAP_RADIUS_PX = 24`
+  (screen px) beside the rim's 14.
+- `ImageHandleEditor`: CAD precedence — tip/back within 24 px, then Shift, then the rim within
+  14 px, then the pointer; Shift pressed/released mid-drag re-evaluates the last pointer; the
+  tip and back draw as yellow circle-and-tick markers.
+- Tests: frontend 35 files / 272 (+7 `lib/toolOutline.test.ts`, +2 `ReferenceScaleEditor.test.tsx`).

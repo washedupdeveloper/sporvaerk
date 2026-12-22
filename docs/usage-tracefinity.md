@@ -59,8 +59,11 @@ used as-is (no warp) and everything traced afterwards is scaled by that number. 
 be at least 5 px apart (the page refuses sooner, the server answers 400). The tool's outer edge
 is drawn over the photo as a dotted silhouette, and a dragged handle snaps onto it when it comes
 within 14 screen px, so the pair lands flush on the tool; a handle dropped farther away stays
-where you put it. The same snap applies to the thickness dialog's reference and thickness
-handles. Two premises have to
+where you put it. The tool's tip and back (the two ends of its long axis) have their own
+targets with a 24 px reach and win over the rim, so a tip-to-back measurement lands on the
+extreme ends; hold **Shift** while dragging to constrain the pair to a 45 degree ray (the
+drawing-app/CAD gesture). The same snap applies to the thickness dialog's reference and
+thickness handles. Two premises have to
 hold: the length lies **in the plane of what is measured** (a sheet under a standing tool is
 at a different depth: 10 mm off-plane at 30 cm reads +-0.3 mm), and the camera is roughly
 square-on (a 5 deg tilt under-reads 9.5 mm as 9.46 mm). The paper-corner path is unchanged and
