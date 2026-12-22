@@ -114,7 +114,9 @@ cutout moves by dragging, resizes from its handles and — for the pill and the 
 10 px rotation button) whatever the zoom or window size.
 
 **Cutouts in the bin view.** In the bin editor each finger hole is its own body: click it
-to select it (the toolbar shows its depth field and a **Remove cutout** button), drag it to
+to select it (the toolbar shows its depth field and a **Remove cutout** button) — the cutout
+stays selected after the press is released, so its handles are there to resize and rotate it,
+and only a click on the empty canvas clears the selection — drag it to
 move just that cutout — the tool outline and the other cutouts stay put, and the move snaps
 to the grid when Snap is on. Padding applies to the tool outlines, not to a cutout's
 position — it stops at the same limits as a tool outline: the wall keep-out (inset +

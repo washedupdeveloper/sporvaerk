@@ -56,6 +56,7 @@ let
       ./../patches/tracefinity-label-rotation-channel-limits.patch
       ./../patches/tracefinity-label-drag-channel-keepout.patch
       ./../patches/tracefinity-measure-snap-outline.patch
+      ./../patches/tracefinity-cutout-click-selection.patch
     ];
   };
 
@@ -402,6 +403,7 @@ in
           src/components/BinEditor.test.tsx \
           src/components/BinEditor.holeDrag.test.tsx \
           src/components/BinEditor.cutoutHandles.test.tsx \
+          src/components/BinEditor.cutoutClick.test.tsx \
           src/components/BinEditor.channels.test.tsx \
           src/components/BinEditor.rotation.test.tsx \
           src/components/BinEditor.labels.test.tsx \

@@ -1,0 +1,173 @@
+diff --git a/frontend/src/components/BinEditor.cutoutClick.test.tsx b/frontend/src/components/BinEditor.cutoutClick.test.tsx
+new file mode 100644
+index 0000000..cacb2ae
+--- /dev/null
++++ b/frontend/src/components/BinEditor.cutoutClick.test.tsx
+@@ -0,0 +1,118 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { FingerHole, PlacedTool } from '@/types'
++
++const baseProps = {
++  placedTools: [] as PlacedTool[],
++  onPlacedToolsChange: () => {},
++  textLabels: [],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++// 3 x 2 grid = 126 x 84 mm; clearance 1, padding 3, lip -> wall margin 6.6 mm
++const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++
++function makeTools(hole: FingerHole | null): PlacedTool[] {
++  return [
++    {
++      id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
++      points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 50 }, { x: 10, y: 50 }],
++      interior_rings: [], finger_holes: hole ? [hole] : [],
++    },
++  ]
++}
++
++const stadium = (x: number, y: number): FingerHole =>
++  ({ id: 'h1', x, y, radius: 13, width: 44, height: 26, rotation: 0, shape: 'stadium' })
++
++describe('BinEditor cutout click keeps the selection', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup(tools: PlacedTool[]) {
++    const { container } = render(
++      <BinEditor {...baseProps} placedTools={tools}
++        onPlacedToolsChange={() => {}} paddingFit={fit} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    // a bin millimetre position as the client coordinates a pointer event carries
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    const holeShape = () => container.querySelector('svg rect[fill="rgb(51, 65, 85)"]')!
++    const grips = () => container.querySelectorAll('[data-testid="cutout-resize-handle"]')
++    const rotate = () => container.querySelector('[data-testid="cutout-rotate-handle"]')
++    return { container, svg, at, holeShape, grips, rotate }
++  }
++
++  it('keeps the cutout selected after a press and release on the cutout', () => {
++    const { svg, at, holeShape, grips, rotate } = setup(makeTools(stadium(30, 30)))
++    const hole = holeShape()
++    // a real press: mousedown on the cutout, mouseup on the window, then the browser's
++    // click — which lands on the common ancestor of press and release, the canvas
++    fireEvent.mouseDown(hole, at(30, 30))
++    fireEvent.mouseUp(window, at(30, 30))
++    fireEvent.click(svg, at(30, 30))
++    expect(grips().length).toBeGreaterThan(0)
++    expect(rotate()).toBeTruthy()
++  })
++
++  it('keeps the cutout selected after it is dragged and released', () => {
++    const { svg, at, holeShape, grips, rotate } = setup(makeTools(stadium(30, 30)))
++    const hole = holeShape()
++    fireEvent.mouseDown(hole, at(30, 30))
++    fireEvent.mouseMove(window, at(40, 40))
++    fireEvent.mouseUp(window, at(40, 40))
++    fireEvent.click(svg, at(40, 40))
++    expect(grips().length).toBeGreaterThan(0)
++    expect(rotate()).toBeTruthy()
++  })
++
++  it('still clears the selection on a click on the empty canvas', () => {
++    const { svg, at, holeShape, grips } = setup(makeTools(stadium(30, 30)))
++    holeShape()
++    // press the cutout (selects it), release, then a separate click on the background
++    fireEvent.mouseDown(holeShape(), at(30, 30))
++    fireEvent.mouseUp(window, at(30, 30))
++    fireEvent.click(svg, at(30, 30))
++    expect(grips().length).toBeGreaterThan(0)
++    // a fresh press on the background arms the next click to deselect
++    fireEvent.mouseDown(svg, at(100, 70))
++    fireEvent.mouseUp(window, at(100, 70))
++    fireEvent.click(svg, at(100, 70))
++    expect(grips().length).toBe(0)
++  })
++
++  it('clears the selection on a background click with no cutout pressed', () => {
++    const { svg, at, holeShape, grips } = setup(makeTools(stadium(30, 30)))
++    fireEvent.mouseDown(holeShape(), at(30, 30))
++    fireEvent.mouseUp(window, at(30, 30))
++    fireEvent.click(svg, at(30, 30))
++    expect(grips().length).toBeGreaterThan(0)
++    fireEvent.mouseDown(svg, at(110, 75))
++    fireEvent.click(svg, at(110, 75))
++    expect(grips().length).toBe(0)
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 9ba77fa..74edf76 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -91,6 +91,10 @@ export function BinEditor({
+   const pendingInputRef = useRef<HTMLInputElement>(null)
+   const editInputRef = useRef<HTMLInputElement>(null)
+   const rafRef = useRef<number | null>(null)
++  // a pointer gesture ends with a click the browser dispatches on the common ancestor of
++  // press and release (the canvas, not the cutout that was pressed); that click MUST NOT
++  // clear the selection the gesture just made. Any new press re-arms it.
++  const gestureClickRef = useRef(false)
+ 
+   const toolsRef = useRef(placedTools)
+   const onChangeRef = useRef(onPlacedToolsChange)
+@@ -515,6 +519,7 @@ export function BinEditor({
+   }, [dragging, screenToMm, snapToGrid, paddingFit, binWidthMm, binHeightMm, handleR])
+ 
+   const handleMouseUp = useCallback(() => {
++    gestureClickRef.current = true
+     if (rafRef.current) {
+       cancelAnimationFrame(rafRef.current)
+       rafRef.current = null
+@@ -549,6 +554,14 @@ export function BinEditor({
+     onPlacedToolsChange(updated)
+   }, [placedTools, onPlacedToolsChange])
+ 
++  // every fresh press starts a new gesture, so the previous gesture's click to swallow
++  // never eats a real click on the background
++  useEffect(() => {
++    const arm = () => { gestureClickRef.current = false }
++    window.addEventListener('mousedown', arm, true)
++    return () => window.removeEventListener('mousedown', arm, true)
++  }, [])
++
+   useEffect(() => {
+     if (dragging) {
+       window.addEventListener('mousemove', handleMouseMove)
+@@ -595,6 +608,10 @@ export function BinEditor({
+   }, [pendingLabel, pendingText, textLabels, onTextLabelsChange])
+ 
+   const handleBackgroundClick = (e: React.MouseEvent) => {
++    if (gestureClickRef.current) {
++      gestureClickRef.current = false
++      return
++    }
+     if (activeTool === 'text') {
+       if (pendingLabel) {
+         commitPendingLabel()

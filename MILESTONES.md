@@ -757,3 +757,15 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   (`data-testid="tool-axis"`) plus crosshair markers (`tool-tip`, `tool-back`) — no dotted rim.
 - Tests: frontend 35 files / 272 (the unbalanced-rim collinearity test pins both ends to y = 30;
   the editor test pins the guide's endpoints).
+
+## M44 — a cutout stays selected after the press that placed it (done)
+
+- `BinEditor.tsx`: a pointer gesture ends with a `click` the browser dispatches on the canvas
+  (common ancestor of press and release); `handleBackgroundClick` now consumes that one click
+  (`gestureClickRef`, armed on `mouseup`, re-armed by every captured `mousedown`) instead of
+  clearing the selection the press just made. A clean click on the empty canvas still deselects.
+  Without it a selected cutout lost its resize grips and rotate handle immediately.
+- Tests: frontend 36 files / 276, incl. new `BinEditor.cutoutClick.test.tsx` (4 tests: press
+  keeps the handles, drag keeps them, background click deselects, background press with no
+  cutout pressed deselects). Red proof: the 4 fail on the unpatched `BinEditor.tsx`.
+- New patch `tracefinity-cutout-click-selection.patch`, last in the chain.
