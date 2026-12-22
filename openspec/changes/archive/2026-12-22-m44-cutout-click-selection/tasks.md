@@ -16,4 +16,6 @@
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 67 files / 587 tests passed |
 | Patch chain | 27 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff but `__pycache__` |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; 24 checks in `.#checks` (16 built after archiving, 0 on the re-run); e2e-tracefinity all scenarios passed; `openspec validate --all --strict` 9 passed, 0 failed |
-| Live (phoenix) | deploy pending | not deployed yet: local `main` is ahead of origin by 3 commits (`befc384`), push and `nixos-rebuild switch` wait for the user |
+| Live (phoenix) | `nix flake update sporvaerk` to `bdc2a09`, `sudo nixos-rebuild switch --flake .#workstation` (phoenix `e250122`), `systemctl is-active sporvaerk-tracefinity` | active; `/health` 200; system `l94dv84076n30jqnfsi0qxq5yisv6kvm-nixos-system-workstation-26.11.20261020.5adc508`; service entered active 21:45:34 CET |
+| Live bundle | served `_next/static/chunks/2a_u_trja6u0d.js` (200, 71,494 B) | sha256 `c98171fcb69dcf99…` byte-identical to the store build; `handleBackgroundClick` opens `if(es.current){es.current=!1;return}` and a capture-phase `addEventListener("mousedown",e,!0)` is present |
+| Cleanup | `/tmp` scratch | `m44_fe`, `m44_home`, `m44_pnpm`, `m44_stash`, `tf-check` and the m44 scripts/logs removed; `/tmp/tf-work` (the milestone working tree) kept |
