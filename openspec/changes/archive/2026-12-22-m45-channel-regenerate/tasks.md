@@ -11,9 +11,9 @@
 
 | Claim | Command | Result |
 | --- | --- | --- |
-| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | PENDING_FE |
+| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | 37 files / 279 passed, `app/bins/[id]/page.channels.test.tsx` 3 tests |
 | Red proof (unpatched) | `pnpm exec vitest run "src/app/bins/[id]/page.channels.test.tsx"` on the unpatched `page.tsx` | 3 tests failed (no `generateBinStl` call after add, drag, remove) |
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 68 files / 592 tests passed |
 | Patch chain | 28 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff |
-| Gate | `nix flake check --keep-going -L` | PENDING_GATE |
+| Gate | `nix flake check --keep-going -L` | `all checks passed!`; 27 checks built; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
 | Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
