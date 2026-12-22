@@ -723,6 +723,25 @@ In the bin editor every finger hole MUST be selectable and draggable on its own:
 - **WHEN** a cutout is selected and Remove cutout is clicked
 - **THEN** only that cutout is dropped from the tool's finger holes and the tool stays
 
+### Requirement: A cutout stays selected after the press that selected it
+
+A press on a cutout in the bin editor MUST leave it selected after the pointer is released: the `click` the browser dispatches on the canvas after a gesture MUST NOT clear the selection the press just made. A click on the empty canvas MUST still clear the selection.
+
+#### Scenario: A press on a cutout keeps it selected after release
+
+- **WHEN** a cutout is pressed and the pointer is released without moving — the browser then fires `click` on the canvas
+- **THEN** the cutout is still selected: its resize grips and its rotate handle are shown
+
+#### Scenario: A dragged cutout stays selected after release
+
+- **WHEN** a cutout is pressed, dragged 10 mm and released, and the browser fires `click` on the canvas
+- **THEN** the cutout is still selected and its handles remain
+
+#### Scenario: A click on the empty canvas still deselects
+
+- **WHEN** a cutout is selected and the background is pressed and released without touching a cutout
+- **THEN** the selection is cleared and the handles are gone
+
 ### Requirement: A cutout respects the wall keep-out and the padding
 
 A cutout dragged in the bin editor MUST stop at the same limits as a tool outline: its footprint keeps the wall margin (interior inset + clearance + padding) on every side and the outline gap (2 x clearance + padding) to every other tool, never to its own tool's outline. A tool drag, moving outline and cutouts together, stops when the outline or any of its cutouts reaches a limit first. A cutout that already breaks a limit is left free to move out.

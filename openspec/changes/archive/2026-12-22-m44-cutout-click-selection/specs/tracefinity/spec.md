@@ -4,7 +4,7 @@
 
 ### Requirement: A cutout is its own body in the bin editor
 
-In the bin editor every finger hole MUST be selectable and draggable on its own: pressing a cutout selects it, and dragging moves that cutout (its centre, snapped to the grid when Snap is on) without moving the tool outline or any other cutout. The selected cutout's depth override field and its Remove cutout button act on it alone, removing only that cutout from its tool. A press on a cutout MUST leave it selected after the pointer is released — the `click` the browser dispatches on the canvas after a gesture MUST NOT clear the selection the press just made — while a click on the empty canvas still clears it.
+In the bin editor every finger hole MUST be selectable and draggable on its own: pressing a cutout selects it, and dragging moves that cutout (its centre, snapped to the grid when Snap is on) without moving the tool outline or any other cutout. The selected cutout's depth override field and its Remove cutout button act on it alone, removing only that cutout from its tool.
 
 #### Scenario: Dragging one cutout leaves the tool and the other cutouts alone
 
@@ -15,6 +15,12 @@ In the bin editor every finger hole MUST be selectable and draggable on its own:
 
 - **WHEN** a cutout is selected and Remove cutout is clicked
 - **THEN** only that cutout is dropped from the tool's finger holes and the tool stays
+
+## ADDED Requirements
+
+### Requirement: A cutout stays selected after the press that selected it
+
+A press on a cutout in the bin editor MUST leave it selected after the pointer is released: the `click` the browser dispatches on the canvas after a gesture MUST NOT clear the selection the press just made. A click on the empty canvas MUST still clear the selection.
 
 #### Scenario: A press on a cutout keeps it selected after release
 
