@@ -57,6 +57,7 @@ let
       ./../patches/tracefinity-label-drag-channel-keepout.patch
       ./../patches/tracefinity-measure-snap-outline.patch
       ./../patches/tracefinity-cutout-click-selection.patch
+      ./../patches/tracefinity-channel-regenerate.patch
     ];
   };
 
@@ -412,6 +413,7 @@ in
           src/components/BinConfigurator.depth.test.tsx \
           src/components/ToolEditor.test.tsx \
           'src/app/bins/[id]/page.test.tsx' \
+          'src/app/bins/[id]/page.channels.test.tsx' \
           'src/app/trace/[id]/page.test.tsx' \
           src/lib/gridSize.test.ts | tee vitest.log
         test ''${PIPESTATUS[0]} -eq 0

@@ -769,3 +769,13 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   keeps the handles, drag keeps them, background click deselects, background press with no
   cutout pressed deselects). Red proof: the 4 fail on the unpatched `BinEditor.tsx`.
 - New patch `tracefinity-cutout-click-selection.patch`, last in the chain.
+
+## M45 — a channel edit regenerates the bin (done)
+
+- `app/bins/[id]/page.tsx`: `channels` joins `generationKey` (and its memo deps) and the 1 s
+  regenerate effect's deps. The channel was saved and counted towards auto-size, but a
+  channel edit never fired `generateBinStl` — the preview and export stayed on the previous
+  STL until an unrelated edit changed the key.
+- Tests: frontend 37 files / 280, new `app/bins/[id]/page.channels.test.tsx` (3: add, drag,
+  remove the last channel each regenerate). Red proof: the 3 fail on the unpatched page.
+- New patch `tracefinity-channel-regenerate.patch`, last in the chain.

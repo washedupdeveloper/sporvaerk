@@ -1,0 +1,241 @@
+diff --git a/frontend/src/app/bins/[id]/page.channels.test.tsx b/frontend/src/app/bins/[id]/page.channels.test.tsx
+new file mode 100644
+index 0000000..8ab3b76
+--- /dev/null
++++ b/frontend/src/app/bins/[id]/page.channels.test.tsx
+@@ -0,0 +1,208 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
++import BinPage from './page'
++import { buildBinConfig } from '@/lib/binDefaults'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { BinData, PlacedTool, Point, ToolSummary } from '@/types'
++
++const mocks = vi.hoisted(() => ({
++  getBin: vi.fn(),
++  listTools: vi.fn(),
++  updateBin: vi.fn(),
++  generateBinStl: vi.fn(),
++}))
++
++const router = { push: vi.fn(), replace: vi.fn() }
++
++vi.mock('next/navigation', () => ({
++  useParams: () => ({ id: 'bin-1' }),
++  useRouter: () => router,
++  useSearchParams: () => new URLSearchParams(),
++}))
++
++vi.mock('@/lib/api', () => ({
++  generateBinStl: mocks.generateBinStl,
++  getBin: mocks.getBin,
++  getBinInsertUrl: (id: string) => `/api/files/bins/${id}/insert.stl`,
++  getBinStlUrl: (id: string) => `/api/files/bins/${id}/bin.stl`,
++  getBinThreemfUrl: (id: string) => `/api/files/bins/${id}/bin.3mf`,
++  getBinZipUrl: (id: string) => `/api/files/bins/${id}/bin_parts.zip`,
++  getImageUrl: (path: string) => path,
++  getProject: vi.fn(),
++  getTool: vi.fn(),
++  listTools: mocks.listTools,
++  updateBin: mocks.updateBin,
++  updateTool: vi.fn(),
++}))
++
++// webgl is not available in jsdom
++vi.mock('@/components/BinPreview3D', () => ({ BinPreview3D: () => null }))
++
++// jsdom has no matchMedia; useTheme needs it during init
++window.matchMedia = vi.fn().mockReturnValue({
++  matches: false,
++  addEventListener: vi.fn(),
++  removeEventListener: vi.fn(),
++}) as unknown as typeof window.matchMedia
++
++const shift = (points: Point[], dx: number, dy: number) => points.map(p => ({ x: p.x + dx, y: p.y + dy }))
++
++const libraryPoints: Point[] = [
++  { x: -40, y: -10 },
++  ...Array.from({ length: 9 }, (_, i) => ({ x: 40, y: -10 + i * 2.5 })),
++  { x: -40, y: 10 },
++]
++const libraryHole: Point[] = [{ x: -33, y: -3 }, { x: -27, y: -3 }, { x: -27, y: 3 }, { x: -33, y: 3 }]
++
++const libraryTool: ToolSummary = {
++  id: 'tool-1',
++  name: 'Wrench',
++  created_at: null,
++  point_count: libraryPoints.length,
++  points: libraryPoints,
++  interior_rings: [libraryHole],
++  smoothed: false,
++  smooth_level: 0.5,
++  thumbnail_url: null,
++  image_transform: null,
++  image_context: null,
++  category: null,
++  drawer: null,
++  tags: [],
++  project_ids: [],
++  review_status: null,
++  needs_cleanup: false,
++}
++
++const placed: PlacedTool = {
++  id: 'placement-1',
++  tool_id: 'tool-1',
++  name: 'Wrench',
++  points: shift(libraryPoints, 63, 42),
++  finger_holes: [],
++  interior_rings: [shift(libraryHole, 63, 42)],
++  rotation: 0,
++}
++
++const bin: BinData = {
++  id: 'bin-1',
++  name: 'Spanners',
++  project_id: null,
++  auto_size: false,
++  bin_config: buildBinConfig({ grid_x: 3, grid_y: 2 }),
++  placed_tools: [placed],
++  text_labels: [],
++  stl_path: null,
++  created_at: null,
++}
++
++async function advance(ms: number) {
++  await act(async () => {
++    await vi.advanceTimersByTimeAsync(ms)
++  })
++}
++
++// a channel click: mousedown on the pill, release, then the browser's trailing click on the
++// canvas — the real order, so the editor keeps the selection and the channel stays selected
++function channelRect(container: HTMLElement): Element {
++  return container.querySelector('svg rect[rx="104"]')!
++}
++
++describe('bin page regeneration after a channel edit', () => {
++  beforeEach(() => {
++    // BinEditor throttles pointer moves through requestAnimationFrame; run it synchronously
++    // so a drag lands under the fake timers
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++    mocks.getBin.mockReset().mockResolvedValue(structuredClone(bin))
++    mocks.listTools.mockReset().mockResolvedValue([structuredClone(libraryTool)])
++    mocks.updateBin.mockReset().mockResolvedValue(undefined)
++    mocks.generateBinStl.mockReset().mockResolvedValue({ stl_url: '/bins/bin-1/bin.stl', split_count: 1 })
++  })
++
++  afterEach(() => {
++    cleanup()
++    vi.unstubAllGlobals()
++    vi.restoreAllMocks()
++    vi.useRealTimers()
++  })
++
++  it('regenerates the STL after a finger channel is added', async () => {
++    vi.useFakeTimers({
++      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
++    })
++    const { container } = render(<BinPage />)
++    await advance(0)
++    await advance(1000)
++    mocks.generateBinStl.mockClear()
++
++    // the Channel button adds a 60 x 26 mm pill at the bin centre and selects it
++    fireEvent.click(screen.getByRole('button', { name: /Channel/ }))
++    expect(channelRect(container) ?? null).toBeTruthy()
++
++    // the channel is saved, then the 1 s generation debounce fires
++    await advance(200)
++    const saved = mocks.updateBin.mock.calls.map(c => c[1]).filter(c => c.channels && c.channels.length > 0)
++    expect(saved.length, 'the channel was saved').toBeGreaterThan(0)
++
++    await advance(1200)
++    expect(mocks.generateBinStl, 'a channel edit regenerates the STL').toHaveBeenCalled()
++  })
++
++  it('regenerates the STL after a channel is dragged', async () => {
++    vi.useFakeTimers({
++      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
++    })
++    const { container } = render(<BinPage />)
++    await advance(0)
++    await advance(1000)
++    fireEvent.click(screen.getByRole('button', { name: /Channel/ }))
++    await advance(200)
++    await advance(1200)
++    mocks.generateBinStl.mockClear()
++
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    const ch = channelRect(container)
++    fireEvent.mouseDown(ch, at(63, 42))
++    fireEvent.mouseMove(window, at(70, 42))
++    fireEvent.mouseUp(window, at(70, 42))
++    fireEvent.click(svg, at(70, 42))
++
++    await advance(1200)
++    expect(mocks.generateBinStl, 'a channel drag regenerates the STL').toHaveBeenCalled()
++  })
++
++  it('regenerates the STL after the last channel is removed', async () => {
++    vi.useFakeTimers({
++      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
++    })
++    const { container } = render(<BinPage />)
++    await advance(0)
++    await advance(1000)
++    fireEvent.click(screen.getByRole('button', { name: /Channel/ }))
++    await advance(200)
++    await advance(1200)
++    mocks.generateBinStl.mockClear()
++
++    const ch = channelRect(container)
++    fireEvent.mouseDown(ch)
++    fireEvent.mouseUp(window)
++    await advance(50)
++    fireEvent.click(screen.getByLabelText('Remove cutout'))
++    await advance(1200)
++    expect(mocks.generateBinStl, 'removing the channel regenerates the STL').toHaveBeenCalled()
++  })
++})
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 3637877..4db7168 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -188,9 +188,11 @@ export default function BinPage() {
+     { skipInitial: true }
+   )
+ 
++  // a finger channel is cut into the bin, so its state belongs to the key: without it a
++  // channel edit left the old STL on screen (the dedupe said nothing had changed)
+   const generationKey = useMemo(() => JSON.stringify({
+-    placedTools, config, textLabels, smoothed: [...smoothedToolIds], levels: [...smoothLevels],
+-  }), [placedTools, config, textLabels, smoothedToolIds, smoothLevels])
++    placedTools, channels, config, textLabels, smoothed: [...smoothedToolIds], levels: [...smoothLevels],
++  }), [placedTools, channels, config, textLabels, smoothedToolIds, smoothLevels])
+ 
+   const doGenerate = useCallback(async () => {
+     if (placedTools.length === 0 || gridLimitError) return
+@@ -288,7 +290,7 @@ export default function BinPage() {
+     return () => {
+       if (generateTimeoutRef.current) clearTimeout(generateTimeoutRef.current)
+     }
+-  }, [binData, placedTools, config, textLabels, smoothedToolIds, smoothLevels, doGenerate])
++  }, [binData, placedTools, channels, config, textLabels, smoothedToolIds, smoothLevels, doGenerate])
+ 
+   // every state that the bin history tracks, for the commit calls below
+   const historyBase: BinHistoryState = { placedTools, textLabels, channels, config }
