@@ -1039,14 +1039,15 @@ A text label on the bin editor MUST follow the pointer anywhere inside a drag, c
 ### Requirement: The measure pair snaps to the tool outline
 
 In Measure mode a dragged reference handle MUST snap to the tool's outer edge within 14
-screen pixels, and the rim MUST be drawn over the photo as a dotted silhouette. The tool's tip
-and back MUST be snap targets of their own within 24 screen pixels and MUST win over the rim and
-over the Shift constraint. Holding Shift MUST constrain the drag to 45 degree rays from the other
+screen pixels, and the tool's axis MUST be drawn over the photo as one straight dashed guide
+from its back to its tip (the edge itself is a snap target, not a drawing). The tool's tip and
+back MUST be snap targets of their own within 24 screen pixels and MUST win over the rim and over
+the Shift constraint. Holding Shift MUST constrain the drag to 45 degree rays from the other
 handle.
 
 #### Scenario: A handle near the tool's edge snaps onto it
 
-- **WHEN** a reference handle is dragged to a point 2 px from the tool's rim at (160, 100) in the photo
+- **WHEN** a reference handle is dragged to a point 2 px from a tool rim point at (160, 100) in the photo
 - **THEN** the handle lands on (160, 100) and the pair records that point
 
 #### Scenario: A handle dropped away from the tool keeps its position
@@ -1057,7 +1058,7 @@ handle.
 #### Scenario: The outline is visible and read from the photo
 
 - **WHEN** the Measure editor opens on a photo with a tool on a plain backdrop
-- **THEN** the dotted outline and the tip/back markers are drawn over the photo and its points lie on the tool's edge, not in the backdrop
+- **THEN** one straight dashed axis guide joins the tip marker and the back marker over the photo, no dotted rim is drawn, and the outline points lie on the tool's edge, not in the backdrop
 
 #### Scenario: A photo with no tool has no outline and no snap
 
@@ -1081,15 +1082,15 @@ handle.
 
 ### Requirement: The tool's tip and back follow its long axis
 
-The tool's tip and back MUST be the two ends of the long axis of the rim's minimum-area
-bounding rectangle: each the mean of the rim points within 2 % of that end's axis extreme (at
-least 1 px), with the extreme coordinate kept exactly so the span equals the tool's length. The
-ends MUST be drawn as markers. Fewer than three rim points MUST yield no tip or back.
+The tool's tip and back MUST be the two points where its long axis (the long side of the rim's
+minimum-area bounding rectangle) meets the tool's centre line across that axis, so the two points
+are one straight line and their span is the tool's full length. Each MUST be drawn as a crosshair
+marker. Fewer than three rim points MUST yield no tip or back.
 
 #### Scenario: The ends are flush with the axis extremes on the centre line
 
-- **WHEN** the rim is a 100 x 40 px rectangle with two jaw tips at x 0..1 and two handle ends at x 100
-- **THEN** the back is at x 0 and the tip at x 100, both at y 50, and the span is 100 px
+- **WHEN** the rim is a 100 x 40 px rectangle, or any rim thicker at one end than the other (a 60 px handle end, a 10 px jaw end)
+- **THEN** the back is at x 0 and the tip at x 100, both at the same height on the axis centre line, so the line cannot tilt, and the span is 100 px
 
 #### Scenario: A diagonal tool's edge detection follows the diagonal
 
