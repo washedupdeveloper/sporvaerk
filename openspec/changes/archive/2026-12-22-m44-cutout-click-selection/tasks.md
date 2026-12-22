@@ -16,4 +16,4 @@
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 67 files / 587 tests passed |
 | Patch chain | 27 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff but `__pycache__` |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; 24 checks in `.#checks` (16 built after archiving, 0 on the re-run); e2e-tracefinity all scenarios passed; `openspec validate --all --strict` 9 passed, 0 failed |
-| Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
+| Live (phoenix) | deploy pending | not deployed yet: local `main` is ahead of origin by 3 commits (`befc384`), push and `nixos-rebuild switch` wait for the user |
