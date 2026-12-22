@@ -59,6 +59,7 @@ milestone patches before it):
 | channel footprint + wall keep-out clamp (drag, nest, optimise) | `lib/cutouts.ts` (`cutoutFootprint`), `lib/padding.ts` (`clampDeltaToWall`) | `services/nesting.py` (`channel_half_extents`, `clamp_channels_to_wall`) |
 | cutters held inside the bin interior | — | `_clip_to_interior` (pockets) and `_clip_cutter_to_interior` (channels, channel chamfer) in `stl_generator_manifold.py` |
 | finger-hole outline (flat shapes) | — | `stl_generator_manifold.py` `_hole_outline_cs` (cutter + chamfer) |
+| tool outline from a photo, measure-handle snap | `lib/toolOutline.ts` (`toolOutline`, `nearestOutlinePoint`, `loadToolOutline`); `ImageHandleEditor` `snapToToolOutline` | — |
 
 ## Conventions
 

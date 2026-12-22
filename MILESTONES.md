@@ -717,3 +717,17 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   optimise) clamps the bin's channels into the wall keep-out of the grid it chose.
 - Tests: frontend 33 files / 247 (+1 file, +2 `BinEditor.labels.test.tsx`); backend nesting 26
   (+5); `tests/e2e-tracefinity.py` nest/optimise channel checks.
+
+## M41 — the measure pair snaps to the tool's outer edge (done)
+
+- `lib/toolOutline.ts` (new): the tool's rim in the photo is the edge of what a border flood fill
+  (24 RGB step, seeded only from border pixels within 48 RGB of the border's median colour) leaves
+  behind; regions under 25 % of the largest are specks, a foreground over 60 % of the frame is a
+  sheet and returns nothing. `nearestOutlinePoint` (snap, 14 screen px) and `outlinePath` (dotted
+  silhouette); `loadToolOutline` reads the photo through a canvas downscaled to 1400 px.
+- `ImageHandleEditor` gains an optional `snapToToolOutline`: it draws the dotted rim and a
+  dragged handle snaps onto the nearest rim point, converting the 14 px radius through
+  `displayScale * zoom` so the feel is the same at every zoom. `ReferenceScaleEditor` opts in, so
+  the trace Measure step and both thickness-dialog steps snap; the paper corner frame does not.
+- Tests: frontend 35 files / 262 (+8 `lib/toolOutline.test.ts`, +2
+  `components/ReferenceScaleEditor.test.tsx`); patch `tracefinity-measure-snap-outline.patch`.

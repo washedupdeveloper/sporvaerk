@@ -1,0 +1,603 @@
+diff --git a/frontend/src/components/ImageHandleEditor.tsx b/frontend/src/components/ImageHandleEditor.tsx
+index 6276d87..0e8828c 100644
+--- a/frontend/src/components/ImageHandleEditor.tsx
++++ b/frontend/src/components/ImageHandleEditor.tsx
+@@ -11,6 +11,7 @@ import {
+   zoomPan,
+   type ImageSize,
+ } from '@/lib/imageEditor'
++import { SNAP_RADIUS_PX, loadToolOutline, nearestOutlinePoint, outlinePath } from '@/lib/toolOutline'
+ import type { Point } from '@/types'
+ 
+ /** What a decoration (a paper quadrilateral, a measured span) is drawn against. */
+@@ -30,6 +31,8 @@ interface Props {
+   decorate?: (view: HandleView) => ReactNode
+   /** data-testid for a handle, when a test drives one */
+   handleTestId?: (index: number) => string
++  /** snap a dragged handle onto the tool outline read off the photo */
++  snapToToolOutline?: boolean
+ }
+ 
+ type DragState =
+@@ -42,7 +45,7 @@ type DragState =
+  * background to pan. The one interaction engine behind the paper-corner frame, the
+  * point-to-point reference and the thickness handles.
+  */
+-export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoints, decorate, handleTestId }: Props) {
++export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoints, decorate, handleTestId, snapToToolOutline }: Props) {
+   const wrapperRef = useRef<HTMLDivElement>(null)
+   const containerRef = useRef<HTMLDivElement>(null)
+   const draftPointsRef = useRef<Point[] | null>(null)
+@@ -56,6 +59,9 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+   const [pan, setPan] = useState({ x: 0, y: 0 })
+   const zoomRef = useRef(zoom)
+   const panRef = useRef(pan)
++  const [outline, setOutline] = useState<Point[] | null>(null)
++  const outlineRef = useRef<Point[] | null>(null)
++  useEffect(() => { outlineRef.current = outline }, [outline])
+   useEffect(() => { zoomRef.current = zoom }, [zoom])
+   useEffect(() => { panRef.current = pan }, [pan])
+   const displayPoints = draftPoints ?? points
+@@ -80,6 +86,18 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+     }
+   }, [])
+ 
++  // the tool's rim in the photo: a dragged handle snaps onto it (null when the photo has no
++  // clear silhouette or the canvas is unavailable)
++  useEffect(() => {
++    let cancelled = false
++    setOutline(null)
++    if (!snapToToolOutline) return
++    loadToolOutline(imageUrl).then((found) => {
++      if (!cancelled) setOutline(found)
++    })
++    return () => { cancelled = true }
++  }, [imageUrl, snapToToolOutline])
++
+   // fit the photo to the space it has while preserving its aspect ratio
+   useEffect(() => {
+     function updateSize() {
+@@ -145,9 +163,14 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+   const updateDrag = useCallback(
+     (clientX: number, clientY: number) => {
+       if (!dragging || dragging.type !== 'point') return
+-      queueDraftPoint(dragging.index, getScaledPoint(clientX, clientY))
++      const raw = getScaledPoint(clientX, clientY)
++      const active = outlineRef.current
++      // SNAP_RADIUS_PX is on screen: convert to the photo's own pixels through the zoom
++      const radius = SNAP_RADIUS_PX / Math.max(displayScale * zoomRef.current, 1e-6)
++      const snapped = active ? nearestOutlinePoint(raw, active, radius) : null
++      queueDraftPoint(dragging.index, snapped ?? raw)
+     },
+-    [dragging, getScaledPoint, queueDraftPoint]
++    [dragging, getScaledPoint, queueDraftPoint, displayScale]
+   )
+ 
+   const handleMouseMove = useCallback(
+@@ -290,6 +313,17 @@ export function ImageHandleEditor({ imageUrl, points, onPointsChange, defaultPoi
+         <img src={imageUrl} alt="Uploaded" className="w-full h-full" draggable={false} />
+ 
+         <svg className="absolute inset-0 w-full h-full pointer-events-none">
++          {outline && (
++            <path
++              data-testid="tool-outline"
++              d={outlinePath(outline.map((p) => ({ x: p.x * displayScale, y: p.y * displayScale })))}
++              stroke="rgb(90, 180, 222)"
++              strokeOpacity={0.6}
++              strokeWidth={3 / zoom}
++              strokeLinecap="round"
++              fill="none"
++            />
++          )}
+           {decorate?.({ points: displayPoints, scale: displayScale, zoom })}
+ 
+           {displayPoints.map((point, index) => (
+diff --git a/frontend/src/components/ReferenceScaleEditor.test.tsx b/frontend/src/components/ReferenceScaleEditor.test.tsx
+new file mode 100644
+index 0000000..20212cf
+--- /dev/null
++++ b/frontend/src/components/ReferenceScaleEditor.test.tsx
+@@ -0,0 +1,107 @@
++// @vitest-environment jsdom
++import { useState } from 'react'
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
++import { ReferenceScaleEditor } from './ReferenceScaleEditor'
++import type { Point } from '@/types'
++
++// the real outline reader needs a canvas (jsdom has none): hand the editor a known rim
++const outline = vi.hoisted(() => ({
++  points: [
++    { x: 40, y: 20 }, { x: 50, y: 20 }, { x: 60, y: 20 },
++    { x: 60, y: 40 }, { x: 60, y: 60 },
++    { x: 40, y: 60 }, { x: 40, y: 40 }, { x: 40, y: 30 },
++  ],
++}))
++
++vi.mock('@/lib/toolOutline', async (importOriginal) => {
++  const actual = await importOriginal<typeof import('@/lib/toolOutline')>()
++  return {
++    ...actual,
++    loadToolOutline: vi.fn().mockResolvedValue(outline.points),
++  }
++})
++
++// jsdom loads no pictures: a 200 x 200 photo that calls onload as soon as src is set
++class FakeImage {
++  width = 200
++  height = 200
++  naturalWidth = 200
++  naturalHeight = 200
++  onload: (() => void) | null = null
++  onerror: (() => void) | null = null
++  set src(_value: string) {
++    queueMicrotask(() => this.onload?.())
++  }
++}
++
++/** The page's own wiring: the editor reports the pair, the page hands it back as the handles. */
++function Harness({ onPoints }: { onPoints: (points: Point[]) => void }) {
++  const [points, setPoints] = useState<Point[]>([])
++  return (
++    <ReferenceScaleEditor
++      imageUrl="/storage/default/uploads/side.jpg"
++      points={points}
++      onPointsChange={(next) => { setPoints(next); onPoints(next) }}
++    />
++  )
++}
++
++describe('ReferenceScaleEditor snaps the measure handles to the tool outline', () => {
++  beforeEach(() => {
++    vi.stubGlobal('Image', FakeImage)
++    // jsdom defines these on Element.prototype: the fitted box is the whole 200 px square
++    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(200)
++    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(200)
++  })
++  afterEach(() => {
++    cleanup()
++    vi.unstubAllGlobals()
++    vi.restoreAllMocks()
++  })
++
++  it('draws the outline and drags a handle onto a nearby edge point', async () => {
++    const onPoints = vi.fn()
++    render(<Harness onPoints={onPoints} />)
++
++    // the editor seeds its default pair once the photo reports its size
++    await waitFor(() => expect(onPoints.mock.calls.at(-1)![0]).toHaveLength(2))
++    // the photo is fitted 1:1 (200 px into a 200 px box), so image px = the svg's own units
++    await waitFor(() => expect(screen.getByTestId('tool-outline')).toBeTruthy())
++    const handle = screen.getByTestId('reference-handle-0')
++    const box = handle.closest('svg')!.parentElement as HTMLElement
++    vi.spyOn(box, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200, toJSON: () => ({}),
++    })
++
++    onPoints.mockClear()
++    // grab the handle at the default (70, 100), drop it 4 px from the rim at (40, 20)
++    fireEvent.mouseDown(handle, { clientX: 70, clientY: 100 })
++    fireEvent.mouseMove(window, { clientX: 44, clientY: 23 })
++    fireEvent.mouseUp(window)
++
++    const next = onPoints.mock.calls.at(-1)![0] as Point[]
++    expect(next[0]).toEqual({ x: 40, y: 20 })
++  })
++
++  it('leaves a drop far from the rim where the pointer put it', async () => {
++    const onPoints = vi.fn()
++    render(<Harness onPoints={onPoints} />)
++    await waitFor(() => expect(onPoints.mock.calls.at(-1)![0]).toHaveLength(2))
++    await waitFor(() => expect(screen.getByTestId('tool-outline')).toBeTruthy())
++    const handle = screen.getByTestId('reference-handle-0')
++    const box = handle.closest('svg')!.parentElement as HTMLElement
++    vi.spyOn(box, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200, toJSON: () => ({}),
++    })
++
++    onPoints.mockClear()
++    // (100, 100) is 40 px from every rim point: no snap at the 14 px screen radius
++    fireEvent.mouseDown(handle, { clientX: 70, clientY: 100 })
++    fireEvent.mouseMove(window, { clientX: 100, clientY: 100 })
++    fireEvent.mouseUp(window)
++
++    const next = onPoints.mock.calls.at(-1)![0] as Point[]
++    expect(next[0]).toEqual({ x: 100, y: 100 })
++  })
++})
+diff --git a/frontend/src/components/ReferenceScaleEditor.tsx b/frontend/src/components/ReferenceScaleEditor.tsx
+index f16628a..89bac87 100644
+--- a/frontend/src/components/ReferenceScaleEditor.tsx
++++ b/frontend/src/components/ReferenceScaleEditor.tsx
+@@ -20,6 +20,7 @@ export function ReferenceScaleEditor({ imageUrl, points, onPointsChange }: Props
+       onPointsChange={onPointsChange}
+       defaultPoints={middlePair}
+       handleTestId={(index) => `reference-handle-${index}`}
++      snapToToolOutline
+       decorate={({ points: shown, scale, zoom }) => shown.length === 2 ? (
+         <>
+           <line
+diff --git a/frontend/src/lib/toolOutline.test.ts b/frontend/src/lib/toolOutline.test.ts
+new file mode 100644
+index 0000000..33000bc
+--- /dev/null
++++ b/frontend/src/lib/toolOutline.test.ts
+@@ -0,0 +1,148 @@
++import { describe, expect, it } from 'vitest'
++import {
++  BACKGROUND_STEP,
++  MAX_OUTLINE_COVERAGE,
++  OUTLINE_WORK_DIM,
++  backgroundPixels,
++  outlinePath,
++  nearestOutlinePoint,
++  toolOutline,
++  type PixelImage,
++} from './toolOutline'
++
++/** A flat-coloured test photo: `fill(x, y)` returns the [r, g, b] at a pixel. */
++function photo(width: number, height: number, fill: (x: number, y: number) => [number, number, number]): PixelImage {
++  const data = new Uint8ClampedArray(width * height * 4)
++  for (let y = 0; y < height; y++) {
++    for (let x = 0; x < width; x++) {
++      const [r, g, b] = fill(x, y)
++      const i = (y * width + x) * 4
++      data[i] = r
++      data[i + 1] = g
++      data[i + 2] = b
++      data[i + 3] = 255
++    }
++  }
++  return { data, width, height }
++}
++
++/** The reported photo: a tool on a uniform dark backdrop, filling part of the frame. */
++function toolOnBackdrop(): PixelImage {
++  return photo(40, 30, (x, y) => (x >= 8 && x < 32 && y >= 6 && y < 24 ? [200, 120, 40] : [46, 49, 53]))
++}
++
++describe('toolOutline', () => {
++  it('finds the edges of the tool on the photo, not the backdrop', () => {
++    const outline = toolOutline(toolOnBackdrop())
++    expect(outline).not.toBeNull()
++    const xs = outline!.map((p) => p.x)
++    const ys = outline!.map((p) => p.y)
++    // the 8..31 x 6..23 tool: its edge pixels, inset by nothing
++    expect(Math.min(...xs)).toBe(8)
++    expect(Math.max(...xs)).toBe(31)
++    expect(Math.min(...ys)).toBe(6)
++    expect(Math.max(...ys)).toBe(23)
++    // every edge point is on the tool's rim, never in the backdrop
++    expect(outline!.every((p) => p.x === 8 || p.x === 31 || p.y === 6 || p.y === 23)).toBe(true)
++  })
++
++  it('a gradient backdrop still counts as backdrop; only the tool edge is left', () => {
++    // a shadow falling across the backdrop in steps of 5 per pixel, well under BACKGROUND_STEP
++    const img = photo(40, 30, (x, y) => {
++      const inside = x >= 10 && x < 30 && y >= 8 && y < 22
++      if (inside) return [230, 230, 230]
++      const v = 40 + Math.floor(x / 8) * 5
++      return [v, v, v]
++    })
++    const outline = toolOutline(img)
++    expect(outline).not.toBeNull()
++    const xs = outline!.map((p) => p.x)
++    expect(Math.min(...xs)).toBe(10)
++    expect(Math.max(...xs)).toBe(29)
++  })
++
++  it('a tool touching the frame edge is still the tool, not the backdrop', () => {
++    // the tool runs off the left edge: that edge must not seed the backdrop fill
++    const img = photo(40, 30, (x, y) => (x < 12 && y >= 5 && y < 25 ? [200, 120, 40] : [46, 49, 53]))
++    const outline = toolOutline(img)
++    expect(outline).not.toBeNull()
++    const xs = outline!.map((p) => p.x)
++    expect(Math.min(...xs)).toBe(0)
++    expect(Math.max(...xs)).toBe(11)
++  })
++
++  it('keeps a second piece of the tool on the frame but drops a speck', () => {
++    // two jaws: 12x12 at 5..16 and 8x8 at 26..33, plus a 2x2 speck at 36..37
++    const img = photo(40, 30, (x, y) => {
++      const big = x >= 5 && x < 17 && y >= 8 && y < 20
++      const small = x >= 26 && x < 34 && y >= 8 && y < 16
++      const speck = x >= 36 && x < 38 && y >= 26 && y < 28
++      return big || small || speck ? [200, 120, 40] : [46, 49, 53]
++    })
++    const outline = toolOutline(img)!
++    expect(outline.some((p) => p.x >= 5 && p.x < 17)).toBe(true)
++    expect(outline.some((p) => p.x >= 26 && p.x < 34)).toBe(true)
++    expect(outline.some((p) => p.x >= 36)).toBe(false)
++  })
++
++  it('returns nothing when the picture is a single colour (no tool stands out)', () => {
++    expect(toolOutline(photo(20, 20, () => [120, 120, 120]))).toBeNull()
++  })
++
++  it('returns nothing when the foreground covers the frame (the photo is a sheet, not a tool)', () => {
++    const almostAll = photo(20, 20, (x, y) => (x === 0 || y === 0 || x === 19 || y === 19 ? [40, 40, 40] : [230, 230, 230]))
++    expect(toolOutline(almostAll)).toBeNull()
++  })
++
++  it('refuses a buffer too small to hold the image', () => {
++    expect(toolOutline({ data: new Uint8ClampedArray(16), width: 4, height: 4 })).toBeNull()
++    expect(toolOutline({ data: new Uint8ClampedArray(0), width: 1, height: 1 })).toBeNull()
++  })
++
++  it('exports the work size and the colour step the fill uses', () => {
++    expect(OUTLINE_WORK_DIM).toBe(1400)
++    expect(BACKGROUND_STEP).toBe(24)
++    expect(MAX_OUTLINE_COVERAGE).toBeGreaterThan(0.5)
++  })
++})
++
++describe('backgroundPixels', () => {
++  it('fills from the border and stops at the tool edge', () => {
++    const img = toolOnBackdrop()
++    const bg = backgroundPixels(img)
++    // a backdrop pixel and a tool pixel
++    expect(bg[0]).toBe(1)
++    expect(bg[15 * 40 + 15]).toBe(0)
++    // the tool's own edge is foreground, the pixel beside it backdrop
++    expect(bg[6 * 40 + 8]).toBe(0)
++    expect(bg[6 * 40 + 7]).toBe(1)
++  })
++})
++
++describe('nearestOutlinePoint', () => {
++  const outline = [{ x: 10, y: 0 }, { x: 10, y: 20 }, { x: 0, y: 10 }]
++
++  it('returns the nearest outline point when it is inside the radius', () => {
++    // (12, 9) is 9.2 px from (10, 0) and 11.4 px from (10, 20): only a 10 px radius reaches
++    expect(nearestOutlinePoint({ x: 12, y: 9 }, outline, 10)).toEqual({ x: 10, y: 0 })
++    expect(nearestOutlinePoint({ x: 12, y: 9 }, outline, 5)).toBeNull()
++    expect(nearestOutlinePoint({ x: 10.5, y: 19.2 }, outline, 5)).toEqual({ x: 10, y: 20 })
++  })
++
++  it('returns null when the handle is farther than the radius from every edge', () => {
++    expect(nearestOutlinePoint({ x: 25, y: 25 }, outline, 5)).toBeNull()
++  })
++
++  it('takes the nearer of two edges when the radius reaches both', () => {
++    expect(nearestOutlinePoint({ x: 9.8, y: 19.5 }, outline, 30)).toEqual({ x: 10, y: 20 })
++    // (4.2, 9.6) is 4.2 px from (0, 10) and 11.2 px from (10, 0)
++    expect(nearestOutlinePoint({ x: 4.2, y: 9.6 }, outline, 30)).toEqual({ x: 0, y: 10 })
++  })
++})
++
++describe('outlinePath', () => {
++  it('draws one zero-length subpath per outline point', () => {
++    expect(outlinePath([{ x: 1, y: 2 }, { x: 3.456, y: 4 }])).toBe('M1 2h0M3.5 4h0')
++    expect(outlinePath([])).toBe('')
++  })
++})
+diff --git a/frontend/src/lib/toolOutline.ts b/frontend/src/lib/toolOutline.ts
+new file mode 100644
+index 0000000..f45716f
+--- /dev/null
++++ b/frontend/src/lib/toolOutline.ts
+@@ -0,0 +1,224 @@
++import type { Point } from '@/types'
++
++/** Longest side of the pixel copy the outline is found in: 1400 px is under 1.5 px of a 2048 px upload. */
++export const OUTLINE_WORK_DIM = 1400
++/** A neighbour joins the background fill when its colour is this close (RGB distance) to the pixel it grew from. */
++export const BACKGROUND_STEP = 24
++/** Border pixels within this distance of the border's median colour seed the fill (a tool touching the frame is not seeded). */
++export const BACKGROUND_SEED_STEP = 48
++/** A foreground region smaller than this share of the largest one is a speck, not part of the tool. */
++export const MIN_REGION_SHARE = 0.25
++/** A tool cannot cover more of its photo than this: a larger share of the frame is a sheet or the backdrop. */
++export const MAX_OUTLINE_COVERAGE = 0.6
++/** How close (on screen, px) a dragged handle must come to the outline to snap onto it. */
++export const SNAP_RADIUS_PX = 14
++
++export interface PixelImage {
++  data: Uint8ClampedArray
++  width: number
++  height: number
++}
++
++function colourDistance(data: Uint8ClampedArray, a: number, b: number): number {
++  const dr = data[a * 4] - data[b * 4]
++  const dg = data[a * 4 + 1] - data[b * 4 + 1]
++  const db = data[a * 4 + 2] - data[b * 4 + 2]
++  return Math.sqrt(dr * dr + dg * dg + db * db)
++}
++
++/** The median colour of the frame's border, as an index of a pixel holding that colour (the seed). */
++function borderMedianSeed(data: Uint8ClampedArray, width: number, height: number): number {
++  const border: number[] = []
++  for (let x = 0; x < width; x++) {
++    border.push(x, (height - 1) * width + x)
++  }
++  for (let y = 1; y < height - 1; y++) {
++    border.push(y * width, y * width + width - 1)
++  }
++  const median = (channel: number): number => {
++    const values = border.map((i) => data[i * 4 + channel]).sort((a, b) => a - b)
++    return values[Math.floor(values.length / 2)]
++  }
++  const target = [median(0), median(1), median(2)]
++  let best = border[0]
++  let bestDistance = Infinity
++  for (const i of border) {
++    const d = Math.hypot(data[i * 4] - target[0], data[i * 4 + 1] - target[1], data[i * 4 + 2] - target[2])
++    if (d < bestDistance) {
++      bestDistance = d
++      best = i
++    }
++  }
++  return best
++}
++
++/**
++ * The photo's surroundings: every pixel the fill reaches from the border, a neighbour joining when
++ * its colour is within BACKGROUND_STEP of the pixel it grew from. A gradual shadow or gradient
++ * joins the fill; the sharp edge of the tool stops it. One entry per pixel, 1 for background.
++ */
++export function backgroundPixels(image: PixelImage): Uint8Array {
++  const { data, width, height } = image
++  const total = width * height
++  const background = new Uint8Array(total)
++  const stack = new Int32Array(total)
++  let top = 0
++  const seed = borderMedianSeed(data, width, height)
++  const push = (i: number) => {
++    if (background[i]) return
++    if (colourDistance(data, i, seed) > BACKGROUND_SEED_STEP) return
++    background[i] = 1
++    stack[top++] = i
++  }
++  for (let x = 0; x < width; x++) {
++    push(x)
++    push((height - 1) * width + x)
++  }
++  for (let y = 1; y < height - 1; y++) {
++    push(y * width)
++    push(y * width + width - 1)
++  }
++  while (top > 0) {
++    const i = stack[--top]
++    const x = i % width
++    const y = (i - x) / width
++    if (x > 0 && !background[i - 1] && colourDistance(data, i, i - 1) <= BACKGROUND_STEP) push(i - 1)
++    if (x < width - 1 && !background[i + 1] && colourDistance(data, i, i + 1) <= BACKGROUND_STEP) push(i + 1)
++    if (y > 0 && !background[i - width] && colourDistance(data, i, i - width) <= BACKGROUND_STEP) push(i - width)
++    if (y < height - 1 && !background[i + width] && colourDistance(data, i, i + width) <= BACKGROUND_STEP) push(i + width)
++  }
++  return background
++}
++
++/** Every region the background fill left, as lists of pixel indices, largest first. */
++function foregroundRegions(background: Uint8Array, width: number, height: number): number[][] {
++  const total = width * height
++  const seen = new Uint8Array(total)
++  const stack: number[] = []
++  const regions: number[][] = []
++  for (let start = 0; start < total; start++) {
++    if (background[start] || seen[start]) continue
++    const members = [start]
++    seen[start] = 1
++    stack.length = 0
++    stack.push(start)
++    while (stack.length > 0) {
++      const i = stack.pop() as number
++      const x = i % width
++      const y = (i - x) / width
++      const visit = (j: number) => {
++        if (!background[j] && !seen[j]) {
++          seen[j] = 1
++          members.push(j)
++          stack.push(j)
++        }
++      }
++      if (x > 0) visit(i - 1)
++      if (x < width - 1) visit(i + 1)
++      if (y > 0) visit(i - width)
++      if (y < height - 1) visit(i + width)
++    }
++    regions.push(members)
++  }
++  regions.sort((a, b) => b.length - a.length)
++  return regions
++}
++
++/**
++ * The outline of the tool in the photo: the edge pixels of the foreground region(s) — every region
++ * at least MIN_REGION_SHARE of the largest, so a two-piece tool keeps both pieces but a speck is
++ * dropped — in the image's own pixels. Null when nothing stands out from the border or the
++ * foreground is too big to be a tool (a sheet, or the background itself).
++ */
++export function toolOutline(image: PixelImage): Point[] | null {
++  const { width, height } = image
++  if (width < 3 || height < 3 || image.data.length < width * height * 4) return null
++  const background = backgroundPixels(image)
++  const regions = foregroundRegions(background, width, height)
++  if (regions.length === 0) return null
++  const largest = regions[0].length
++  if (largest / (width * height) > MAX_OUTLINE_COVERAGE) return null
++  const kept = regions.filter((members) => members.length >= largest * MIN_REGION_SHARE)
++  const mask = new Uint8Array(width * height)
++  for (const members of kept) for (const i of members) mask[i] = 1
++  const edge: Point[] = []
++  for (const members of kept) {
++    for (const i of members) {
++      const x = i % width
++      const y = (i - x) / width
++      if (
++        x === 0 || y === 0 || x === width - 1 || y === height - 1
++        || !mask[i - 1] || !mask[i + 1] || !mask[i - width] || !mask[i + width]
++      ) {
++        edge.push({ x, y })
++      }
++    }
++  }
++  return edge
++}
++
++/** The outline point a dragged handle snaps to, or null when the handle is farther than radius away. */
++export function nearestOutlinePoint(point: Point, outline: Point[], radius: number): Point | null {
++  let nearest: Point | null = null
++  let nearestSq = radius * radius
++  for (const edge of outline) {
++    const dx = edge.x - point.x
++    const dy = edge.y - point.y
++    const d = dx * dx + dy * dy
++    if (d <= nearestSq) {
++      nearestSq = d
++      nearest = edge
++    }
++  }
++  return nearest
++}
++
++/** SVG path data drawing each outline point as a zero-length round-capped subpath: a dotted silhouette. */
++export function outlinePath(outline: Point[]): string {
++  return outline
++    .map((p) => `M${Math.round(p.x * 10) / 10} ${Math.round(p.y * 10) / 10}h0`)
++    .join('')
++}
++
++function loadHtmlImage(url: string): Promise<HTMLImageElement | null> {
++  return new Promise((resolve) => {
++    const img = new window.Image()
++    img.onload = () => resolve(img)
++    img.onerror = () => resolve(null)
++    img.src = url
++  })
++}
++
++/**
++ * The tool outline read off an image the browser has loaded, in the image's own pixels: the photo
++ * is drawn onto a canvas at most OUTLINE_WORK_DIM across, its border-connected background is
++ * filled and the rim of what is left is returned. Null when the canvas is unavailable (jsdom
++ * without canvas) or nothing stands out from the backdrop.
++ */
++export async function loadToolOutline(url: string, maxDim: number = OUTLINE_WORK_DIM): Promise<Point[] | null> {
++  if (typeof window === 'undefined' || typeof document === 'undefined') return null
++  const img = await loadHtmlImage(url)
++  if (!img) return null
++  const sourceWidth = img.naturalWidth || img.width
++  const sourceHeight = img.naturalHeight || img.height
++  if (!sourceWidth || !sourceHeight) return null
++  const downscale = Math.min(1, maxDim / Math.max(sourceWidth, sourceHeight))
++  const width = Math.max(3, Math.round(sourceWidth * downscale))
++  const height = Math.max(3, Math.round(sourceHeight * downscale))
++  const canvas = document.createElement('canvas')
++  canvas.width = width
++  canvas.height = height
++  let ctx: CanvasRenderingContext2D | null = null
++  try {
++    ctx = canvas.getContext('2d', { willReadFrequently: true })
++  } catch {
++    return null
++  }
++  if (!ctx) return null
++  ctx.drawImage(img, 0, 0, width, height)
++  const pixels = ctx.getImageData(0, 0, width, height)
++  if (pixels.data.length < width * height * 4) return null
++  const outline = toolOutline({ data: pixels.data, width, height })
++  if (!outline) return null
++  return outline.map((p) => ({ x: p.x / downscale, y: p.y / downscale }))
++}

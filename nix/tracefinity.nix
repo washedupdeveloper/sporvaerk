@@ -55,6 +55,7 @@ let
       ./../patches/tracefinity-core-dedupe.patch
       ./../patches/tracefinity-label-rotation-channel-limits.patch
       ./../patches/tracefinity-label-drag-channel-keepout.patch
+      ./../patches/tracefinity-measure-snap-outline.patch
     ];
   };
 
@@ -293,6 +294,8 @@ in
           grep -rq 'Nest tools' ${frontend}
           grep -rq 'Optimise layout' ${frontend}
           grep -rq 'rotate-readout' ${frontend}
+          # the measure-snap patch is in the bundle: the dotted tool outline's test id
+          grep -rq 'tool-outline' ${frontend}
           # the brand rename is in the bundle: the pages say sporvaerk, no Tracefinity is left
           grep -rq 'Welcome to sporvaerk' ${frontend}
           if grep -rq 'Tracefinity' ${frontend}; then
@@ -379,6 +382,8 @@ in
           src/lib/thickness.test.ts \
           src/lib/pocketDepth.test.ts \
           src/lib/imageEditor.test.ts \
+          src/lib/toolOutline.test.ts \
+          src/components/ReferenceScaleEditor.test.tsx \
           src/lib/labels.test.ts \
           src/components/ThicknessDialog.test.tsx \
           src/lib/cutouts.test.ts \
