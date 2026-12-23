@@ -121,19 +121,23 @@ list. Every key is the same handler as its toolbar button and is shown on that b
 kbd chip beside the label, the key at the end of its tooltip). Keys are ignored in a text
 field. The cutout menu lists the finger notch too and notes that a cutout can sit anywhere
 on the tool — drag it out from the edge or the middle of the canvas. With a pill cutout
-selected, the **Printable notch · 40 × 24 mm** button snaps its length and thickness back
+selected, the **Use recommended · 40 × 24 mm** button snaps its length and thickness back
 to the standard finger notch.
 
 **Recommended cutout sizes.** Every default cutout size is a recommendation sized to the
 hand that uses it, and the UI says so:
 
-| Cutout | Default | Sized for |
+| Cutout | Default | Sized from |
 | --- | --- | --- |
-| Pill (finger slot) | 40 × 24 mm | a bare hand or a work glove — 24 mm clears a 95th-percentile finger (~18 mm) plus a glove (~+4 mm); 40 mm lets the pad pull up and under |
-| Finger notch (pinch notch) | 44 × 26 mm | a bare hand or a work glove — thumb and index pads side by side |
-| Channel | 60 × 26 mm | the same 26 mm hand rule; 60 mm bridges a pocket edge |
-| Sphere (ball dish) | 30 mm | a fingertip — the opening at the surface is ~28–30 mm |
+| Pill (finger slot) | 40 × 24 mm | the median adult hand: index 15.2 mm, middle 15.4 mm wide (50th percentile) + ~4 mm glove = ~19.5 mm, so 24 mm leaves ~4 mm to spare; still clears a 95th-percentile finger with a glove |
+| Finger notch (pinch notch) | 44 × 26 mm | the median adult hand: thumb 16.4 mm + index 15.2 mm side by side = 31.6 mm, 44 mm with clearance for a glove |
+| Channel | 60 × 26 mm | the same 26 mm thickness as the pinch notch (median finger ~15 mm + glove); 60 mm bridges a pocket edge |
+| Sphere (ball dish) | 30 mm | a fingertip — the opening is ~28–30 mm, well over the ~15 mm median finger with a glove |
 | Rounded square | 20 × 20 mm | nothing in particular — the general-purpose cutout |
+
+The numbers come from the 50th-percentile (median) column of the hand table in *J. Eng.
+Design & Technology* (Vol. 19 No. 2, 2019): index 15.16 mm, middle 15.36 mm, thumb 16.41 mm
+wide. The 95th percentile (17.75 / 18.28 / 18.83 mm) is checked to still fit a glove.
 
 The cutout menu shows these sizes and their titles say what they fit; the selected cutout's
 panel offers **Use recommended · <size>** with the same explanation behind a `?`. A tool
@@ -151,8 +155,9 @@ The tool editor's cutout menu offers three shapes, all placed by dragging:
 - **Pill** — the finger slot (a stadium, 40 x 24 mm by default): press at one end and
   drag to the other; the length and the angle come from the drag, the thickness is 24 mm.
   (`width` is the overall length, `height` the diameter of the rounded ends.) The 24 mm
-  thickness is chosen for bare hands and work gloves: it clears a 95th-percentile adult
-  finger (about 18 mm) with a glove on (about +4 mm) and still hooks a bare finger; the
+  thickness is taken from the median adult finger (index 15.2 mm, middle 15.4 mm, 50th
+  percentile) plus a work glove (~+4 mm) — about 19.5 mm, so ~4 mm to spare, and it still
+  clears a 95th-percentile finger (18.3 mm) with a glove and hooks a bare finger; the
   parameters let you size it to your own hand.
 - **Rounded square** — a rounded-corner pocket (20 x 20 mm by default, corner radius a fifth
   of the short side): press at a corner and drag to the opposite one.
@@ -230,7 +235,7 @@ on **Mirror** (symmetric editing): cutouts are then mirrored across the mirror a
 as a pair.
 
 **Finger notch** in the toolbar drops a 44 x 26 mm pinch notch (thumb and index pads side
-by side: 95th percentile 24 + 18 mm, plus clearance) straddling the middle of the tool's long
+by side: median thumb 16.4 mm + index 15.2 mm = 31.6 mm, 44 mm with clearance for a glove) straddling the middle of the tool's long
 edge — the top edge for a wide or square outline, the left edge for a tall one, turned along
 it — and selects it, ready to drag. Half the notch sits inside the outline and half outside,
 where it opens the pocket wall; a notch placed fully inside the outline cuts nothing at pocket

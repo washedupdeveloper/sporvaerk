@@ -919,3 +919,16 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 50 files / 386 — `recommendedCutouts.test.ts` (4), `CutoutCoach.test.tsx` (4),
   `ToolEditor.coach.test.tsx` (4), `BinEditor.cutoutParams.test.tsx` +2, `ToolEditor.test.tsx` +2 assertions.
 - New patch `tracefinity-recommended-cutouts.patch`, last in the chain.
+
+## M56 — the recommended sizes say they are based on the median adult hand (done)
+
+- `lib/recommendedCutouts.ts`: the pill, pinch notch, channel and sphere `basis` strings
+  now start from the median adult hand (50th percentile: index 15.2, middle 15.4, thumb
+  16.4 mm) and still note that a 95th-percentile finger with a glove clears; the rounded
+  square keeps "no hand rule". `lib/cutouts.ts` provenance comments follow.
+- docs: the recommended-sizes table and the two older cutout paragraphs quote the median
+  column; the stale "Printable notch" label reads "Use recommended". `DECISIONS.md` gains a
+  row beside the M19 one.
+- Tests: frontend 50 files / 386 (no new tests) — `recommendedCutouts.test.ts` median assertions,
+  `CutoutCoach.test.tsx` tooltip names the median thumb (no new files).
+- New patch `tracefinity-median-hand-basis.patch`, last in the chain.

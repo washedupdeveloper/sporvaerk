@@ -1,0 +1,96 @@
+diff --git a/frontend/src/components/CutoutCoach.test.tsx b/frontend/src/components/CutoutCoach.test.tsx
+index eaadbcb..b183bbb 100644
+--- a/frontend/src/components/CutoutCoach.test.tsx
++++ b/frontend/src/components/CutoutCoach.test.tsx
+@@ -19,7 +19,7 @@ describe('CutoutCoach', () => {
+   it('explains the number behind the size in a "?" tooltip', () => {
+     render(<CutoutCoach onAdd={vi.fn()} />)
+     expect(screen.getByRole('button', { name: 'About the recommended notch' })).toBeTruthy()
+-    expect(screen.getByRole('tooltip').textContent).toContain('95th-percentile')
++    expect(screen.getByRole('tooltip').textContent).toContain('median adult thumb')
+   })
+ 
+   it('adds the notch and remembers it was used', () => {
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index b6f52f0..6bd0a24 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -39,14 +39,16 @@ export function roundedSquareRadius(width: number, height: number, cornerRadius?
+ // are a click and place the default size at the press point.
+ export type DrawCutoutMode = 'sphere' | 'rounded_square' | 'pill'
+ 
+-// the finger slot, sized to suit bare hands and work gloves: 24 mm clears a
+-// 95th-percentile adult finger (index/middle ~18.3 mm) with a work glove on
+-// (~+4 mm of leather + clearance), and a bare finger still hooks it comfortably;
+-// 40 mm of length leaves room for the fingertip pad to pull up and under.
++// the finger slot, sized from the median adult hand (50th percentile, J. Eng. Design &
++// Technology hand table: index 15.2 mm, middle 15.4 mm wide): with a work glove on
++// (~+4 mm of leather and clearance) that is ~19.5 mm, so 24 mm leaves ~4 mm to spare and
++// still clears a 95th-percentile finger (18.3 mm) with a glove (22.3 mm); a bare finger
++// hooks it comfortably and 40 mm of length lets the fingertip pad pull up and under.
+ export const FINGER_SLOT_THICKNESS_MM = 24
+ export const FINGER_SLOT_LENGTH_MM = 40
+-// the pinch notch: index and thumb pads side by side (95th percentile 18 + 24 mm = 42 mm,
+-// plus clearance) across the tool's long edge
++// the pinch notch: thumb and index pads side by side across the tool's long edge — median
++// thumb 16.4 mm + index 15.2 mm = 31.6 mm, 44 mm with clearance for a glove; 26 mm thick
++// for the gloved fingertip
+ export const PINCH_NOTCH_LENGTH_MM = 44
+ export const PINCH_NOTCH_THICKNESS_MM = 26
+ export const PILL_THICKNESS_MM = FINGER_SLOT_THICKNESS_MM
+diff --git a/frontend/src/lib/recommendedCutouts.test.ts b/frontend/src/lib/recommendedCutouts.test.ts
+index ac3a1a1..eb32784 100644
+--- a/frontend/src/lib/recommendedCutouts.test.ts
++++ b/frontend/src/lib/recommendedCutouts.test.ts
+@@ -22,7 +22,13 @@ describe('recommended cutout sizes', () => {
+       expect(rec.basis, rec.id).toContain('mm')
+     }
+     expect(RECOMMENDED_CUTOUTS.pill.fits).toBe('a bare hand or a work glove')
+-    expect(RECOMMENDED_CUTOUTS.pinchNotch.basis).toContain('95th-percentile')
++    // the basis is the median adult hand, quoted from the hand table
++    expect(RECOMMENDED_CUTOUTS.pill.basis).toContain('median adult hand')
++    expect(RECOMMENDED_CUTOUTS.pill.basis).toContain('15.2 mm')
++    expect(RECOMMENDED_CUTOUTS.pill.basis).toContain('50th percentile')
++    expect(RECOMMENDED_CUTOUTS.pinchNotch.basis).toContain('16.4 mm')
++    expect(RECOMMENDED_CUTOUTS.sphere.basis).toContain('median adult finger')
++    expect(RECOMMENDED_CUTOUTS.pill.basis).toContain('95th-percentile')
+     expect(RECOMMENDED_CUTOUTS.sphere.fits).toBe('a fingertip')
+     expect(RECOMMENDED_CUTOUTS.roundedSquare.fits).toContain('no hand')
+   })
+diff --git a/frontend/src/lib/recommendedCutouts.ts b/frontend/src/lib/recommendedCutouts.ts
+index bd0e353..696c92a 100644
+--- a/frontend/src/lib/recommendedCutouts.ts
++++ b/frontend/src/lib/recommendedCutouts.ts
+@@ -35,28 +35,28 @@ export const RECOMMENDED_CUTOUTS: Record<CutoutRecommendationId, CutoutRecommend
+     label: 'Pill',
+     size: `${FINGER_SLOT_LENGTH_MM} × ${FINGER_SLOT_THICKNESS_MM} mm`,
+     fits: 'a bare hand or a work glove',
+-    basis: 'The finger slot. 24 mm clears a 95th-percentile adult finger (about 18 mm) with a work glove on (about +4 mm of leather and clearance), and a bare finger still hooks it; 40 mm of length lets the fingertip pad pull up and under.',
++    basis: 'The finger slot, taken from the median adult hand (50th percentile: index 15.2 mm, middle 15.4 mm wide). With a work glove (~+4 mm) that is about 19.5 mm, so 24 mm leaves ~4 mm to spare — and a 95th-percentile finger (18.3 mm) with a glove (22.3 mm) still clears. 40 mm of length lets the fingertip pad pull up and under.',
+   },
+   pinchNotch: {
+     id: 'pinchNotch',
+     label: 'Finger notch',
+     size: `${PINCH_NOTCH_LENGTH_MM} × ${PINCH_NOTCH_THICKNESS_MM} mm`,
+     fits: 'a bare hand or a work glove',
+-    basis: 'Thumb and index pads side by side across the tool edge: two 95th-percentile pads (18 + 24 mm = 42 mm) plus clearance, and 26 mm thick so a gloved fingertip presses in.',
++    basis: 'Thumb and index pads side by side across the tool edge: a median adult thumb is 16.4 mm and an index finger 15.2 mm wide — 31.6 mm together, so 44 mm leaves clearance for two gloved pads; 26 mm thick so a gloved fingertip presses in.',
+   },
+   channel: {
+     id: 'channel',
+     label: 'Channel',
+     size: `${CHANNEL_LENGTH_MM} × ${CHANNEL_THICKNESS_MM} mm`,
+     fits: 'a bare hand or a work glove',
+-    basis: 'The same 26 mm hand rule as the pinch notch; 60 mm long so the slot bridges a pocket edge or two neighbouring pockets.',
++    basis: 'Same 26 mm thickness as the pinch notch — a median adult finger (~15 mm) plus a work glove; 60 mm long so the slot bridges a pocket edge or two neighbouring pockets.',
+   },
+   sphere: {
+     id: 'sphere',
+     label: 'Sphere',
+     size: `${SPHERE_RADIUS_MM * 2} mm`,
+     fits: 'a fingertip',
+-    basis: 'A 30 mm ball dish: the opening at the surface is about 28–30 mm across, so a gloved fingertip presses in and hooks under the rim. Sized to a finger, not to the tool.',
++    basis: 'A 30 mm ball dish: the opening at the surface is about 28–30 mm across — a median adult finger is ~15 mm wide, so a gloved fingertip (~19.5 mm) presses in and hooks under the rim. Sized to a finger, not to the tool.',
+   },
+   roundedSquare: {
+     id: 'roundedSquare',

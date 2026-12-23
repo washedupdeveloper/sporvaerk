@@ -68,6 +68,7 @@ let
       ./../patches/tracefinity-bin-sidebar-flow.patch
       ./../patches/tracefinity-help-tips-fluid-layout.patch
       ./../patches/tracefinity-recommended-cutouts.patch
+      ./../patches/tracefinity-median-hand-basis.patch
     ];
   };
 
