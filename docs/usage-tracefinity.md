@@ -49,6 +49,23 @@ read.
 Model weights are fixed-output derivations, so the first trace needs no network. The pin is
 checked against upstream's md5 table in `nix/tracefinity.nix`.
 
+## Photo fidelity on the way in
+
+The photo is not compressed in the browser or needlessly on the server. The file picked in the
+file dialog is appended to the upload form as it is (`lib/api.ts` `uploadImage`; `api.test.ts`
+asserts the very `File` object arrives — no canvas re-encode). The server stores an upload
+byte-for-byte when it needs no normalisation: upright, no capture crop, and its long edge
+within **4096 px** (a 12 MP phone photo is 4032 px wide, so it is kept at its own size; the mask
+model still reads at most 2048 px of it). When a re-encode is unavoidable (EXIF orientation
+baked into the pixels, a capture crop, downscaling, HEIC -> JPEG) the JPEG is written at
+quality 95 with 4:4:4 chroma — no subsampling. The corner-corrected photo, which every
+measurement is taken from, is stored as PNG (lossless) whatever the upload was.
+
+At every step of a session the sidebar's **Choose another photo** button picks a different
+file: it uploads and opens the new session in its place, carrying the station and the
+save-and-new loop over. On a session that already has outlines it asks first — **Replace
+photo** / **Keep this photo** — because the outlines stay with the old session.
+
 ## Scaling without paper (point-to-point)
 
 The corners step can scale a photo without calibration paper: choose **Measure** beside

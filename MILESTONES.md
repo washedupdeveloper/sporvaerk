@@ -932,3 +932,23 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 50 files / 386 (no new tests) — `recommendedCutouts.test.ts` median assertions,
   `CutoutCoach.test.tsx` tooltip names the median thumb (no new files).
 - New patch `tracefinity-median-hand-basis.patch`, last in the chain.
+
+## M57 — the photo keeps its pixels on the way in; choose another photo from a session (done)
+
+- backend `image_ingest.py`: `JPEG_REENCODE_QUALITY = 95`, `JPEG_REENCODE_SUBSAMPLING = 0`
+  (4:4:4) replace `quality=90`; an upload that needs no change is still returned
+  byte-for-byte.
+- backend `image_processor.py`: the corner-corrected photo is written as PNG (lossless) for
+  every upload type, not at the upload's own suffix.
+- backend `constants.py`: `MAX_UPLOAD_DIM = 4096` (was 2048, lived in `routes.py`); a 12 MP
+  phone photo (4032 px) is no longer downscaled on ingest or in the warp. The mask model
+  still reads at most `MAX_MASK_DIM` (2048 px).
+- frontend `app/trace/[id]/page.tsx`: **Choose another photo** in the sidebar at every step —
+  uploads the picked file, carries the station and `loop` query, opens the new session; a
+  session that already has outlines asks first (ConfirmModal, **Replace photo** / **Keep
+  this photo**).
+- tests: backend `tests/test_tracefinity_photo_fidelity.py` (6) in a new check
+  `unit-tracefinity-photo-fidelity`; frontend `page.test.tsx` +4 (a new
+  `trace editor choose another photo` block), `lib/api.test.ts` +1 (the File arrives
+  untouched), `src/lib/api.test.ts` added to the nix vitest list.
+- New patch `tracefinity-photo-fidelity.patch`, last in the chain.

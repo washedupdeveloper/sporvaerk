@@ -1,0 +1,310 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index d3f00b8..e83779d 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -22,7 +22,13 @@ logger = logging.getLogger(__name__)
+ 
+ from app.auth import get_user_id, require_instance_admin
+ from app.config import ensure_user_dirs, settings
+-from app.constants import GF_GRID, MAX_BIN_GRID_CELLS, MAX_BIN_GRID_UNITS, PAPER_SIZES
++from app.constants import (
++    GF_GRID,
++    MAX_BIN_GRID_CELLS,
++    MAX_BIN_GRID_UNITS,
++    MAX_UPLOAD_DIM,
++    PAPER_SIZES,
++)
+ from app.models.schemas import (
+     DEFAULT_SKETCH_NAME,
+     BinConfig,
+@@ -200,7 +206,6 @@ def _user_path(user_id: str) -> Path:
+ 
+ 
+ ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif"}
+-MAX_UPLOAD_DIM = 2048
+ CAPTURE_CROP_ORIGIN_TOLERANCE = 0.001
+ CAPTURE_CROP_SIZE_TOLERANCE = 0.001
+ CAPTURE_CROP_MAX_BOUND = 1.0 + CAPTURE_CROP_SIZE_TOLERANCE
+diff --git a/backend/app/constants.py b/backend/app/constants.py
+index 028c0e4..cac1266 100644
+--- a/backend/app/constants.py
++++ b/backend/app/constants.py
+@@ -2,6 +2,10 @@ from typing import Literal
+ 
+ GF_GRID = 42.0
+ 
++# Long edge the stored photo is kept at. 4096 keeps a 12 MP phone photo (4032 px) at
++# its own resolution; the mask model still reads at most MAX_MASK_DIM of it.
++MAX_UPLOAD_DIM = 4096
++
+ # Bin geometry is generated in full before bed-size splitting. Keep the
+ # resource ceiling tied to total grid cells while allowing long, narrow bins.
+ MIN_BIN_GRID_UNITS = 1.0
+diff --git a/backend/app/services/image_ingest.py b/backend/app/services/image_ingest.py
+index 9e77ade..a68e8e5 100644
+--- a/backend/app/services/image_ingest.py
++++ b/backend/app/services/image_ingest.py
+@@ -18,6 +18,12 @@ logger = logging.getLogger(__name__)
+ HEIC_EXTENSIONS = {".heic", ".heif"}
+ _ORIENTATION_TAG = 0x0112
+ DEFAULT_MAX_IMAGE_PIXELS = 64_000_000
++# JPEG is lossy every time it is written; when a photo needs a re-encode (orientation
++# baked in, cropped, downscaled) write at the top quality with full-resolution chroma
++# instead of the encoder's cheaper defaults. an upload that needs no change is
++# returned byte-for-byte and never reaches the encoder.
++JPEG_REENCODE_QUALITY = 95
++JPEG_REENCODE_SUBSAMPLING = 0  # 4:4:4
+ 
+ 
+ class ImageTooLargeError(ValueError):
+@@ -43,7 +49,12 @@ def encode_image(img: Image.Image, ext: str) -> tuple[bytes, str]:
+     """encode for storage, returns (bytes, ext). jpeg stays jpeg, anything else becomes png."""
+     buf = io.BytesIO()
+     if ext in (".jpg", ".jpeg"):
+-        img.convert("RGB").save(buf, format="JPEG", quality=90)
++        img.convert("RGB").save(
++            buf,
++            format="JPEG",
++            quality=JPEG_REENCODE_QUALITY,
++            subsampling=JPEG_REENCODE_SUBSAMPLING,
++        )
+     else:
+         ext = ".png"
+         img.save(buf, format="PNG")
+diff --git a/backend/app/services/image_processor.py b/backend/app/services/image_processor.py
+index 7a5233e..b4e5c6c 100644
+--- a/backend/app/services/image_processor.py
++++ b/backend/app/services/image_processor.py
+@@ -531,9 +531,11 @@ class ImageProcessor:
+ 
+         base = Path(image_path)
+         output_dir = base.parent.parent / "processed"
+-        output_path = output_dir / f"{base.stem}_corrected{base.suffix}"
++        # the corrected photo is what every measurement is taken from: store it
++        # lossless whatever the upload was, so the warp adds no second lossy generation
++        output_path = output_dir / f"{base.stem}_corrected.png"
+         corrected = Image.fromarray(cv2.cvtColor(warped, cv2.COLOR_BGR2RGB))
+-        encoded, _ = encode_image(corrected, base.suffix.lower())
++        encoded, _ = encode_image(corrected, ".png")
+         output_path.write_bytes(encoded)
+ 
+         return str(output_path), 1.0 / (PX_PER_MM * scale)
+diff --git a/frontend/src/app/trace/[id]/page.test.tsx b/frontend/src/app/trace/[id]/page.test.tsx
+index 17f6145..5bf61bf 100644
+--- a/frontend/src/app/trace/[id]/page.test.tsx
++++ b/frontend/src/app/trace/[id]/page.test.tsx
+@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
+   setCorners: vi.fn(),
+   traceTools: vi.fn(),
+   updatePolygons: vi.fn(),
++  uploadImage: vi.fn(),
+ }))
+ 
+ // useRouter hands a component the same object for as long as it stays mounted
+@@ -44,6 +45,7 @@ vi.mock('@/lib/api', () => ({
+   traceTools: mocks.traceTools,
+   updatePolygons: mocks.updatePolygons,
+   updateSession: vi.fn(),
++  uploadImage: mocks.uploadImage,
+ }))
+ 
+ // the editors draw on the photo; these tests only read the controls around them.
+@@ -198,6 +200,7 @@ beforeEach(() => {
+   })
+   mocks.traceTools.mockReset().mockResolvedValue({ polygons: tracedSession.polygons, mask_url: null })
+   mocks.updatePolygons.mockReset().mockResolvedValue({})
++  mocks.uploadImage.mockReset().mockResolvedValue({ session_id: 'session-2' })
+ })
+ 
+ afterEach(cleanup)
+@@ -577,3 +580,67 @@ describe('point-to-point reference scale', () => {
+     expect(mocks.setReference).not.toHaveBeenCalled()
+   })
+ })
++
++describe('trace editor choose another photo', () => {
++  const another = new File(['a second photo'], 'bench.jpg', { type: 'image/jpeg' })
++
++  beforeEach(() => {
++    mocks.listPhotoStations.mockResolvedValue([desk, bench])
++    mocks.listPhotoStationSuggestions.mockResolvedValue({
++      suggestions: [suggestion(desk), suggestion(bench)],
++      station_count: 2,
++    })
++  })
++
++  function pickAnother(file: File = another) {
++    const input = document.querySelector('input[data-testid="replace-photo-input"]') as HTMLInputElement
++    fireEvent.change(input, { target: { files: [file] } })
++  }
++
++  it('opens the chosen photo in a fresh session from the corners step', async () => {
++    await renderCornersStep(uploadedSession, '')
++
++    fireEvent.click(screen.getByRole('button', { name: 'Choose another photo' }))
++    pickAnother()
++
++    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledWith(another, null))
++    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/trace/session-2'))
++  })
++
++  it('carries the station and the save-and-new loop over to the new photo', async () => {
++    const select = await renderCornersStep(
++      { ...uploadedSession, station_id: 'station-1' },
++      'capture=1&station=station-1&loop=1',
++    )
++    await waitFor(() => expect(select.value).toBe('station-1'))
++
++    fireEvent.click(screen.getByRole('button', { name: 'Choose another photo' }))
++    pickAnother()
++
++    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledWith(another, 'station-1'))
++    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/trace/session-2?station=station-1&loop=1'))
++  })
++
++  it('asks before replacing the photo of a session that already has outlines', async () => {
++    await renderSaveStep(true, '')
++
++    fireEvent.click(screen.getByRole('button', { name: 'Choose another photo' }))
++
++    expect(await screen.findByRole('heading', { name: 'Choose another photo?' })).toBeTruthy()
++    expect(mocks.uploadImage).not.toHaveBeenCalled()
++    fireEvent.click(screen.getByRole('button', { name: 'Keep this photo' }))
++    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Choose another photo?' })).toBeNull())
++    expect(mocks.uploadImage).not.toHaveBeenCalled()
++  })
++
++  it('uploads the replacement once that is confirmed', async () => {
++    await renderSaveStep(true, '')
++
++    fireEvent.click(screen.getByRole('button', { name: 'Choose another photo' }))
++    fireEvent.click(await screen.findByRole('button', { name: 'Replace photo' }))
++    pickAnother()
++
++    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledWith(another, null))
++    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/trace/session-2'))
++  })
++})
+diff --git a/frontend/src/app/trace/[id]/page.tsx b/frontend/src/app/trace/[id]/page.tsx
+index 551ac37..452a4db 100644
+--- a/frontend/src/app/trace/[id]/page.tsx
++++ b/frontend/src/app/trace/[id]/page.tsx
+@@ -10,7 +10,8 @@ import { ReferenceScaleEditor } from '@/components/ReferenceScaleEditor'
+ import { PolygonEditor } from '@/components/PolygonEditor'
+ import { SessionInfo } from '@/components/SessionInfo'
+ import { Alert } from '@/components/Alert'
+-import { getSession, setCorners, setReference, traceTools, updatePolygons, updateSession, getImageUrl, getAvailableKeys, traceFromMask, saveToolsFromSession, listPhotoStations, listPhotoStationSuggestions, reusePhotoStationCorners, redetectCorners } from '@/lib/api'
++import { ConfirmModal } from '@/components/ConfirmModal'
++import { getSession, setCorners, setReference, traceTools, updatePolygons, updateSession, getImageUrl, getAvailableKeys, traceFromMask, saveToolsFromSession, listPhotoStations, listPhotoStationSuggestions, reusePhotoStationCorners, redetectCorners, uploadImage } from '@/lib/api'
+ import { cn } from '@/lib/utils'
+ import { parseLengthMm, pxLabel, referenceScale } from '@/lib/reference'
+ import { getPreferredTracerId, rememberTracerId } from '@/lib/tracerPreference'
+@@ -324,6 +325,9 @@ export default function TracePage() {
+   const [loading, setLoading] = useState(true)
+   const [processing, setProcessing] = useState(false)
+   const [error, setError] = useState<string | null>(null)
++  const [replacingPhoto, setReplacingPhoto] = useState(false)
++  const [confirmReplacePhoto, setConfirmReplacePhoto] = useState(false)
++  const replacePhotoInputRef = useRef<HTMLInputElement>(null)
+ 
+   const [corners, setLocalCorners] = useState<Point[]>([])
+   const [paperSize, setPaperSize] = useState<PaperSize>('a4')
+@@ -744,6 +748,30 @@ export default function TracePage() {
+     )
+   }
+ 
++  const handleReplacePhoto = async (file: File) => {
++    setConfirmReplacePhoto(false)
++    setReplacingPhoto(true)
++    setError(null)
++    try {
++      const stationId = activePhotoStationId ?? session?.station_id ?? null
++      const result = await uploadImage(file, stationId ?? null)
++      const search = new URLSearchParams()
++      if (stationId) search.set('station', stationId)
++      if (fromSaveAndNewLoop) search.set('loop', '1')
++      const query = search.toString()
++      router.push(`/trace/${result.session_id}${query ? `?${query}` : ''}`)
++    } catch (err) {
++      setError(err instanceof Error ? err.message : 'Could not upload the photo')
++      setReplacingPhoto(false)
++    }
++  }
++
++  const requestAnotherPhoto = () => {
++    // a session with outlines keeps them; replacing the photo starts a fresh one
++    if (polygons.length > 0) setConfirmReplacePhoto(true)
++    else replacePhotoInputRef.current?.click()
++  }
++
+   const traceSteps = singleTracer ? ['Corners', 'Save'] : ['Corners', 'Trace', 'Save']
+   const steps = hasCaptureStep ? ['Capture', ...traceSteps] : traceSteps
+   const traceStepIndex = singleTracer
+@@ -778,6 +806,30 @@ export default function TracePage() {
+       {/* left sidebar - controls */}
+       <div className="md:w-[240px] md:flex-shrink-0 bg-surface border-b md:border-b-0 md:border-r border-border overflow-y-auto flex flex-col max-h-[40vh] md:max-h-none">
+         <div className="p-3 space-y-3">
++          <div>
++            <button
++              type="button"
++              onClick={requestAnotherPhoto}
++              disabled={replacingPhoto || processing}
++              className="btn-secondary w-full py-1.5 text-xs inline-flex items-center justify-center gap-1.5"
++              title="Pick a different photo and start over on it. This session keeps the outlines it already has."
++            >
++              {replacingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
++              Choose another photo
++            </button>
++            <input
++              ref={replacePhotoInputRef}
++              type="file"
++              accept="image/*"
++              data-testid="replace-photo-input"
++              className="hidden"
++              onChange={(e) => {
++                const file = e.target.files?.[0]
++                e.target.value = ''
++                if (file) void handleReplacePhoto(file)
++              }}
++            />
++          </div>
+           <div className="glass rounded-[10px] px-3 py-3">
+             <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-widest mb-2">
+               {step === 'corners' && (traceStatus ? 'Tracing...' : 'Adjust Corners')}
+@@ -1351,6 +1403,18 @@ export default function TracePage() {
+         )}
+       </div>
+       </div>
++      <ConfirmModal
++        open={confirmReplacePhoto}
++        title="Choose another photo?"
++        message="The outlines already traced on this photo stay with this session. The new photo opens a fresh session."
++        confirmText="Replace photo"
++        cancelText="Keep this photo"
++        onConfirm={() => {
++          setConfirmReplacePhoto(false)
++          replacePhotoInputRef.current?.click()
++        }}
++        onCancel={() => setConfirmReplacePhoto(false)}
++      />
+     </div>
+   )
+ }
+diff --git a/frontend/src/lib/api.test.ts b/frontend/src/lib/api.test.ts
+index ce370fc..2f04e35 100644
+--- a/frontend/src/lib/api.test.ts
++++ b/frontend/src/lib/api.test.ts
+@@ -73,4 +73,13 @@ describe('api photo station requests', () => {
+     expect(formData.get('station_id')).toBe('station-2')
+     expect(formData.get('capture_crop')).toBe(JSON.stringify(crop))
+   })
++
++  it('sends the chosen file untouched so the browser does not recompress it', async () => {
++    const file = new File(['raw camera bytes'], 'photo.jpg', { type: 'image/jpeg' })
++
++    await uploadImage(file)
++
++    const formData = fetchMock.mock.calls[0][1].body as FormData
++    expect(formData.get('image')).toBe(file)
++  })
+ })

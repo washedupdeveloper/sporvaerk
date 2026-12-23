@@ -69,6 +69,7 @@ let
       ./../patches/tracefinity-help-tips-fluid-layout.patch
       ./../patches/tracefinity-recommended-cutouts.patch
       ./../patches/tracefinity-median-hand-basis.patch
+      ./../patches/tracefinity-photo-fidelity.patch
     ];
   };
 
@@ -370,6 +371,22 @@ in
           test ''${PIPESTATUS[0]} -eq 0
         '';
 
+    # Photo fidelity on the way in: an untouched upload stored byte-for-byte, a 12 MP photo
+    # at its own resolution, JPEG re-encode at 4:4:4 q95, the corrected photo lossless (PNG).
+    unit-tracefinity-photo-fidelity =
+      pkgs.runCommand "unit-tracefinity-photo-fidelity"
+        {
+          nativeBuildInputs = [ testEnv ];
+        }
+        ''
+          cp -r ${src}/backend backend
+          chmod -R u+w backend
+          export HOME=$TMPDIR
+          export PYTHONPATH=$TMPDIR/backend
+          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_photo_fidelity.py} | tee $out
+          test ''${PIPESTATUS[0]} -eq 0
+        '';
+
     # The bin-layout patch's frontend tests: quarter-turn snapping, padding in the fit
     # margin, the sidebar Padding control and Nest button, the rotation readout toolbar.
     unit-tracefinity-frontend = pkgs.stdenv.mkDerivation {
@@ -398,6 +415,7 @@ in
           src/lib/toolOutline.test.ts \
           src/components/ReferenceScaleEditor.test.tsx \
           src/lib/labels.test.ts \
+          src/lib/api.test.ts \
           src/components/ThicknessDialog.test.tsx \
           src/lib/cutouts.test.ts \
           src/lib/placedTools.test.ts \
