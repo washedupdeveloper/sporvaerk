@@ -1,0 +1,379 @@
+diff --git a/frontend/src/app/bins/[id]/page.test.tsx b/frontend/src/app/bins/[id]/page.test.tsx
+index 74346b4..c404d78 100644
+--- a/frontend/src/app/bins/[id]/page.test.tsx
++++ b/frontend/src/app/bins/[id]/page.test.tsx
+@@ -244,7 +244,7 @@ describe('bin page load', () => {
+ 
+     const sidebar = screen.getByTestId('bin-sidebar')
+     expect(sidebar.getAttribute('data-state')).toBe('expanded')
+-    expect(sidebar.className).toContain('w-[280px]')
++    expect(sidebar.className).toContain('w-[var(--bin-sidebar-w)]')
+ 
+     fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+     expect(sidebar.getAttribute('data-state')).toBe('collapsed')
+@@ -277,4 +277,20 @@ describe('bin page load', () => {
+     expect(editor.parentElement!.className).toContain('lg:flex-row')
+   })
+ 
++  it('explains the dimension figures and the preview with a "?" hover', async () => {
++    window.localStorage.clear()
++    render(<BinPage />)
++    await waitFor(() => expect(screen.getByTestId('bin-sidebar')).toBeTruthy())
++    for (const name of ['Width', 'Depth', 'Height', 'Padding', 'the 3D preview']) {
++      expect(screen.getAllByRole('button', { name: `About ${name}` }).length).toBeGreaterThan(0)
++    }
++    // the configurator's sliders and toggles share the same "?"
++    expect(screen.getByRole('button', { name: 'About Clearance' })).toBeTruthy()
++    // Height is asked in two places (the slider and the Dimensions card): the card's "?"
++    // explains the 7 mm units
++    const heightTips = screen.getAllByRole('button', { name: 'About Height' })
++      .map(b => b.parentElement!.querySelector('[role="tooltip"]')!.textContent)
++    expect(heightTips.some(t => t?.includes('Seven millimetres per height unit'))).toBe(true)
++  })
++
+ })
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 62bbc38..799a9a7 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -17,6 +17,7 @@ import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert, Undo2, R
+ import { Breadcrumb } from '@/components/Breadcrumb'
+ import { PlacedToolsCard } from '@/components/PlacedToolsCard'
+ import { FlowStrip } from '@/components/FlowStrip'
++import { HelpTip } from '@/components/HelpTip'
+ import { UnitToggle } from '@/components/UnitToggle'
+ import { useLengthUnit } from '@/hooks/useLengthUnit'
+ import { formatLength, formatSize } from '@/lib/units'
+@@ -624,7 +625,7 @@ export default function BinPage() {
+       <div
+         data-testid="bin-sidebar"
+         data-state={sidebarOpen ? 'expanded' : 'collapsed'}
+-        className={`flex-shrink-0 bg-surface border-r border-border flex flex-col transition-[width] duration-200 ${sidebarOpen ? 'w-[280px]' : 'w-9'}`}
++        className={`flex-shrink-0 bg-surface border-r border-border flex flex-col transition-[width] duration-200 ${sidebarOpen ? 'w-[var(--bin-sidebar-w)]' : 'w-9'}`}
+       >
+         <div className="flex items-center justify-between px-2 py-1.5 border-b border-border flex-shrink-0">
+           {sidebarOpen && (
+@@ -696,11 +697,20 @@ export default function BinPage() {
+               <UnitToggle />
+             </div>
+             <div className="text-[11px] text-text-secondary space-y-0.5">
+-              <div className="flex justify-between"><span>Width</span><span>{formatLength(binW, lengthUnit)}</span></div>
+-              <div className="flex justify-between"><span>Depth</span><span>{formatLength(binH, lengthUnit)}</span></div>
+-              <div className="flex justify-between"><span>Height</span><span>{formatLength(config.height_units * 7 + effectiveRimUnits * 7 + (config.stacking_lip ? 4.4 : 0), lengthUnit)}</span></div>
+-              <div className="flex justify-between" title="The rib kept between two pockets, and the material kept between a pocket and the inner bin wall (inset + padding)">
+-                <span>Padding</span>
++              <div className="flex justify-between">
++                <span>Width<HelpTip label="Width" text="The outside of the bin across: the grid columns × 42 mm. Auto-size grows the grid as tools move outwards." /></span>
++                <span>{formatLength(binW, lengthUnit)}</span>
++              </div>
++              <div className="flex justify-between">
++                <span>Depth<HelpTip label="Depth" text="The outside of the bin front to back: the grid rows × 42 mm." /></span>
++                <span>{formatLength(binH, lengthUnit)}</span>
++              </div>
++              <div className="flex justify-between">
++                <span>Height<HelpTip label="Height" text="Seven millimetres per height unit, plus the stacking lip when it is on. A taller bin allows a deeper pocket and a larger cutout depth." /></span>
++                <span>{formatLength(config.height_units * 7 + effectiveRimUnits * 7 + (config.stacking_lip ? 4.4 : 0), lengthUnit)}</span>
++              </div>
++              <div className="flex justify-between">
++                <span>Padding<HelpTip label="Padding" text="The rib kept between two pockets, and the material kept between a pocket and the inner bin wall (inset + padding). The figure on the right is the wall side of that rule." /></span>
+                 <span>{formatLength(requiredPocketGapMm(paddingFit), lengthUnit)} · wall {formatLength(requiredPocketWallMm(paddingFit), lengthUnit)}</span>
+               </div>
+             </div>
+@@ -880,7 +890,10 @@ export default function BinPage() {
+           {/* 3D preview - same width as canvas, below it on a narrow screen */}
+           <div className="flex-1 min-w-0 bg-surface border-t lg:border-t-0 lg:border-l border-border flex flex-col">
+             <div className="px-3 py-2 border-b border-border flex-shrink-0">
+-              <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">3D Preview</h3>
++              <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">
++                3D Preview
++                <HelpTip label="the 3D preview" text="Rebuilds by itself as soon as the layout settles. Drag to orbit the model and scroll to zoom. The Export button under the sidebar writes the file." />
++              </h3>
+             </div>
+             <div className="flex-1 min-h-0 relative bg-inset">
+               {generating && (
+diff --git a/frontend/src/app/globals.css b/frontend/src/app/globals.css
+index c7822a8..010722c 100644
+--- a/frontend/src/app/globals.css
++++ b/frontend/src/app/globals.css
+@@ -56,6 +56,15 @@
+   color-scheme: light;
+ }
+ 
++:root {
++  /* the app scales with the window: the tool editor's panel columns and the bin's settings
++     sidebar grow on a wide screen and narrow on a laptop. The page (column widths) and the
++     editor (the toolbar band that sits between the columns) read the same two values. */
++  --tool-left-col: clamp(220px, 19vw, 330px);
++  --tool-right-col: clamp(190px, 16vw, 270px);
++  --bin-sidebar-w: clamp(250px, 19vw, 360px);
++}
++
+ body {
+   font-family: 'Inter', system-ui, -apple-system, sans-serif;
+   background: var(--color-base);
+diff --git a/frontend/src/app/tools/[id]/page.test.tsx b/frontend/src/app/tools/[id]/page.test.tsx
+index 60f1fad..298bfbb 100644
+--- a/frontend/src/app/tools/[id]/page.test.tsx
++++ b/frontend/src/app/tools/[id]/page.test.tsx
+@@ -124,4 +124,13 @@ describe('tool page source photo', () => {
+     const profile = within(column).getByText('Side profile')
+     expect(profile.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+   })
++  it('sizes the floating panel columns from the window, not in fixed pixels', async () => {
++    const { container } = render(<ToolPage />)
++    await screen.findByTitle('Hide source photo')
++    expect(screen.getByTestId('editor-left-column').className).toContain('w-[var(--tool-left-col)]')
++    expect(screen.getByTestId('editor-right-column').className).toContain('w-[var(--tool-right-col)]')
++    // and the page itself fills the dynamic viewport, not the small-screen 100vh
++    expect(container.firstElementChild!.className).toContain('100dvh')
++  })
++
+ })
+diff --git a/frontend/src/app/tools/[id]/page.tsx b/frontend/src/app/tools/[id]/page.tsx
+index 94e1ec4..3088a63 100644
+--- a/frontend/src/app/tools/[id]/page.tsx
++++ b/frontend/src/app/tools/[id]/page.tsx
+@@ -152,11 +152,11 @@ export default function ToolPage() {
+   }
+ 
+   return (
+-    <div className={`h-[calc(100vh-44px)] relative overflow-hidden${showSourceImage ? ' editor-photo-active' : ''}`}>
++    <div className={`h-[calc(100dvh-44px)] relative overflow-hidden${showSourceImage ? ' editor-photo-active' : ''}`}>
+       {/* the top panels sit in two columns (left: breadcrumb + projects; right: side profile +
+           the cutout parameters the editor portals in) so panels stacked in a column push each
+           other down instead of covering one another or the centred toolbar */}
+-      <div data-testid="editor-left-column" className="absolute top-3.5 left-3.5 z-20 flex flex-col items-stretch gap-2 w-[280px]">
++      <div data-testid="editor-left-column" className="absolute top-3.5 left-3.5 z-20 flex flex-col items-stretch gap-2 w-[var(--tool-left-col)]">
+       {/* floating breadcrumb panel */}
+       <div className="glass-toolbar px-3 py-1.5 flex items-center gap-3">
+         <Breadcrumb segments={[
+@@ -207,7 +207,7 @@ export default function ToolPage() {
+       </div>
+       </div>
+ 
+-      <div data-testid="editor-right-column" className="absolute top-3.5 right-3.5 z-20 flex flex-col items-stretch gap-2 w-[240px]">
++      <div data-testid="editor-right-column" className="absolute top-3.5 right-3.5 z-20 flex flex-col items-stretch gap-2 w-[var(--tool-right-col)]">
+       <div className="glass-toolbar px-3 py-2">
+         <div className="flex items-center gap-1.5 text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">
+           <Ruler className="w-3 h-3" />
+diff --git a/frontend/src/app/trace/[id]/page.tsx b/frontend/src/app/trace/[id]/page.tsx
+index ec21b4b..551ac37 100644
+--- a/frontend/src/app/trace/[id]/page.tsx
++++ b/frontend/src/app/trace/[id]/page.tsx
+@@ -755,7 +755,7 @@ export default function TracePage() {
+     : '/trace'
+ 
+   return (
+-    <div className="h-[calc(100vh-44px)] flex flex-col w-full">
++    <div className="h-[calc(100dvh-44px)] flex flex-col w-full">
+       <StepBar
+         steps={steps}
+         current={stepIndex}
+diff --git a/frontend/src/components/BinConfigurator.depth.test.tsx b/frontend/src/components/BinConfigurator.depth.test.tsx
+index 22028cf..3c25527 100644
+--- a/frontend/src/components/BinConfigurator.depth.test.tsx
++++ b/frontend/src/components/BinConfigurator.depth.test.tsx
+@@ -16,7 +16,7 @@ describe('bin depth controls', () => {
+     const onChange = vi.fn()
+     render(<BinConfigurator config={{ ...FACTORY_BIN_CONFIG, height_units: height, cutout_depth: depth, stacking_lip: false }} onChange={onChange} />)
+     expect(row('Cutout Depth').getByRole('spinbutton').getAttribute('max')).toBe(String(maximum))
+-    fireEvent.click(row('Stacking lip').getByRole('button'))
++    fireEvent.click(row('Stacking lip').getByRole('switch'))
+     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ stacking_lip: true, cutout_depth: depth }))
+   })
+ 
+diff --git a/frontend/src/components/BinConfigurator.tsx b/frontend/src/components/BinConfigurator.tsx
+index ba83526..84d707a 100644
+--- a/frontend/src/components/BinConfigurator.tsx
++++ b/frontend/src/components/BinConfigurator.tsx
+@@ -1,9 +1,9 @@
+ 'use client'
+ 
+ import { useState } from 'react'
+-import { Info } from 'lucide-react'
+ import type { BinConfig } from '@/types'
+ import { NumericInput } from '@/components/NumericInput'
++import { HelpTip } from '@/components/HelpTip'
+ import { createPartialBinsValues } from '@/lib/binDefaults'
+ import { clampPocketDepth } from '@/lib/pocketDepth'
+ import { maxGridUnitsForOtherAxis } from '@/lib/constants'
+@@ -38,26 +38,18 @@ interface Props {
+   optimising?: boolean
+ }
+ 
+-function HelpTip({ text }: { text: string }) {
+-  return (
+-    <span className="group ml-1">
+-      <Info className="w-3 h-3 text-text-muted cursor-help inline-block" />
+-      <span className="absolute left-0 right-0 bottom-full mb-1.5 px-2 py-1.5 text-[11px] leading-tight text-text-primary bg-elevated border border-border-subtle rounded whitespace-normal opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-30 shadow-lg">
+-        {text}
+-      </span>
+-    </span>
+-  )
+-}
+-
+ function Toggle({ checked, onChange, label, help, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; help?: string; disabled?: boolean }) {
+   return (
+     <div className={`relative flex items-center justify-between py-2 ${disabled ? 'opacity-40 pointer-events-none' : ''}`}>
+       <span className="text-xs text-text-primary tracking-[0.3px]">
+         {label}
+-        {help && <HelpTip text={help} />}
++        {help && <HelpTip text={help} label={label} />}
+       </span>
+       <button
+         type="button"
++        role="switch"
++        aria-checked={checked}
++        aria-label={label}
+         disabled={disabled}
+         onClick={() => onChange(!checked)}
+         className={`relative inline-flex h-5 w-9 items-center rounded transition-colors ${
+@@ -108,7 +100,7 @@ function SliderRow({
+     <div className={`relative space-y-1.5 py-2 ${disabled ? 'opacity-40 pointer-events-none' : ''}`}>
+       <span className="text-xs text-text-primary tracking-[0.3px]">
+         {label}
+-        {help && <HelpTip text={help} />}
++        {help && <HelpTip text={help} label={label} />}
+       </span>
+       <div className="flex items-center gap-2">
+         <input
+diff --git a/frontend/src/components/FlowStrip.test.tsx b/frontend/src/components/FlowStrip.test.tsx
+index 22b1021..e031685 100644
+--- a/frontend/src/components/FlowStrip.test.tsx
++++ b/frontend/src/components/FlowStrip.test.tsx
+@@ -56,4 +56,11 @@ describe('flow strip', () => {
+     expect(screen.getByTestId('flow-next').textContent).toBe('Next: Export the bin')
+   })
+ 
++  it('carries a "?" that explains the strip', () => {
++    render(<FlowStrip placedCount={0} generated={false} canExport={false} />)
++    expect(screen.getByRole('button', { name: 'About the flow' })).toBeTruthy()
++    // the step list still holds exactly its four steps
++    expect(states()).toHaveLength(4)
++  })
++
+ })
+diff --git a/frontend/src/components/FlowStrip.tsx b/frontend/src/components/FlowStrip.tsx
+index 7afb621..98eb3c6 100644
+--- a/frontend/src/components/FlowStrip.tsx
++++ b/frontend/src/components/FlowStrip.tsx
+@@ -1,6 +1,7 @@
+ 'use client'
+ 
+ import { Check } from 'lucide-react'
++import { HelpTip } from '@/components/HelpTip'
+ 
+ interface Props {
+   placedCount: number
+@@ -58,6 +59,10 @@ export function FlowStrip({ placedCount, generated, canExport }: Props) {
+     <span data-testid="flow-next" className="text-[11px] text-text-secondary truncate">
+       Next: {nextAction(placedCount, generated, canExport)}
+     </span>
++    <HelpTip
++      label="the flow"
++      text="Tools → Layout → 3D → Export. The step with the accent edge is where you are; ticked steps are done. You can always jump ahead — the box stays editable, this is a reading of the state, not a wizard."
++    />
+     </div>
+   )
+ }
+diff --git a/frontend/src/components/HelpTip.test.tsx b/frontend/src/components/HelpTip.test.tsx
+new file mode 100644
+index 0000000..a207a8a
+--- /dev/null
++++ b/frontend/src/components/HelpTip.test.tsx
+@@ -0,0 +1,23 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it } from 'vitest'
++import { cleanup, render, screen } from '@testing-library/react'
++import { HelpTip } from './HelpTip'
++
++afterEach(cleanup)
++
++describe('HelpTip', () => {
++  it('is a "?" button named for its option with the explanation in a tooltip', () => {
++    render(<HelpTip label="Clearance" text="Extra space around tool outlines." />)
++    const trigger = screen.getByRole('button', { name: 'About Clearance' })
++    expect(trigger.getAttribute('type')).toBe('button')
++    const tip = screen.getByRole('tooltip')
++    expect(tip.textContent).toBe('Extra space around tool outlines.')
++    expect(tip.className).toContain('opacity-0')
++    expect(tip.className).toContain('group-hover/help:opacity-100')
++  })
++
++  it('reveals the explanation on keyboard focus as well as hover', () => {
++    render(<HelpTip label="Height" text="7 mm per unit." />)
++    expect(screen.getByRole('tooltip').className).toContain('group-focus-within/help:opacity-100')
++  })
++})
+diff --git a/frontend/src/components/HelpTip.tsx b/frontend/src/components/HelpTip.tsx
+new file mode 100644
+index 0000000..d45ad13
+--- /dev/null
++++ b/frontend/src/components/HelpTip.tsx
+@@ -0,0 +1,29 @@
++'use client'
++
++import type { ReactNode } from 'react'
++import { HelpCircle } from 'lucide-react'
++
++/**
++ * The "?" beside an option: a plain-language explanation of what the option does and when
++ * to change it. Hover or focus the "?" to read it; the tooltip stays in the DOM so screen
++ * readers and tests can read it too. One component so every explanation reads the same.
++ */
++export function HelpTip({ text, label }: { text: ReactNode; label: string }) {
++  return (
++    <span className="group/help relative inline-flex align-middle ml-1">
++      <button
++        type="button"
++        aria-label={`About ${label}`}
++        className="text-text-muted hover:text-accent cursor-help leading-none"
++      >
++        <HelpCircle className="w-3 h-3" aria-hidden="true" />
++      </button>
++      <span
++        role="tooltip"
++        className="pointer-events-none absolute left-0 bottom-full mb-1.5 z-40 w-60 rounded-[7px] border border-border-subtle bg-elevated px-2 py-1.5 text-[11px] font-normal normal-case leading-snug tracking-normal text-text-primary opacity-0 shadow-lg transition-opacity group-hover/help:opacity-100 group-focus-within/help:opacity-100"
++      >
++        {text}
++      </span>
++    </span>
++  )
++}
+diff --git a/frontend/src/components/ToolEditor.shortcuts.test.tsx b/frontend/src/components/ToolEditor.shortcuts.test.tsx
+index dfc3fee..7b62c91 100644
+--- a/frontend/src/components/ToolEditor.shortcuts.test.tsx
++++ b/frontend/src/components/ToolEditor.shortcuts.test.tsx
+@@ -196,4 +196,11 @@ describe('ToolEditor keyboard shortcuts', () => {
+     expect(screen.getByRole('button', { name: 'Auto-rotate' }).getAttribute('aria-keyshortcuts')).toBe('Shift+A')
+   })
+ 
++  it('keeps the toolbar clear of the panel columns, sized from the same variables', () => {
++    const { container } = setup()
++    const band = container.querySelector('div.pointer-events-none')!
++    expect(band.className).toContain('left-[calc(var(--tool-left-col,280px)+50px)]')
++    expect(band.className).toContain('right-[calc(var(--tool-right-col,240px)+28px)]')
++  })
++
+ })
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index e2f7773..13cdaa3 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -1073,11 +1073,11 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         onAxisMouseDown={handleAxisMouseDown}
+       />
+ 
+-      {/* floating toolbar: centred in the free space between the left panel column
+-          (left-[330px]) and the right one (right-[268px]: 240 wide + margin + gap) so it
+-          never overlaps and intercepts their clicks. The band is click-through; only the
+-          panel itself catches pointer events. */}
+-      <div className="absolute top-3.5 left-[330px] right-[268px] z-20 flex justify-center pointer-events-none">
++      {/* floating toolbar: centred in the free space between the left panel column and the
++          right one, inset by the page edge (14px) plus the gap (8px) on the left and the edge
++          plus the card margin on the right, so it never overlaps and intercepts their clicks.
++          The band is click-through; only the panel itself catches pointer events. */}
++      <div className="absolute top-3.5 left-[calc(var(--tool-left-col,280px)+50px)] right-[calc(var(--tool-right-col,240px)+28px)] z-20 flex justify-center pointer-events-none">
+         <div className="glass-toolbar px-2 py-1 max-w-full pointer-events-auto">
+         <ToolEditorToolbar
+           editMode={editMode}

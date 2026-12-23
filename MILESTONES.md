@@ -888,3 +888,18 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - `FlowStrip.tsx`: `nextAction(...)` beside the steps as `Next: …` (testid `flow-next`).
 - Tests: frontend 46 files / 366 — `FlowStrip.test.tsx` +3, `bins/[id]/page.test.tsx` +3.
 - New patch `tracefinity-bin-sidebar-flow.patch`, last in the chain.
+
+## M54 — "?" help everywhere it matters, and widths that follow the window (done)
+
+- `components/HelpTip.tsx` (new, shared): a focusable "?" button named "About <option>" with
+  its explanation in a tooltip on hover and focus. BinConfigurator's private tip (an `i`
+  span) is gone; toggles are `role="switch"` with `aria-checked`.
+- "?" added to the bin page's Width/Depth/Height/Padding rows (Padding's raw `title`
+  replaced), the 3D preview header, and the flow strip.
+- `globals.css`: `--tool-left-col`, `--tool-right-col`, `--bin-sidebar-w` (`clamp()`); the
+  tool page columns, the editor's toolbar band and the bin sidebar read them. `100dvh` on
+  the tool and trace pages.
+- Tests: frontend 47 files / 372 — `HelpTip.test.tsx` (2), `FlowStrip.test.tsx` +1,
+  `bins/[id]/page.test.tsx` +1, `tools/[id]/page.test.tsx` +1,
+  `ToolEditor.shortcuts.test.tsx` +1, `BinConfigurator.depth.test.tsx` switch query.
+- New patch `tracefinity-help-tips-fluid-layout.patch`, last in the chain.

@@ -101,6 +101,16 @@ window the 3D preview moves under the canvas instead of beside it.
 3D → Export) and, beside it, the single next action: add a tool, arrange the layout, wait
 for the save, or export.
 
+**Help on hover.** Options that carry a caveat have a small `?` beside them — hover it or
+tab to it to read what the option does and when to change it. The configurator's sliders and
+toggles, the bin's Width / Depth / Height / Padding figures, the 3D preview and the flow
+strip all explain themselves this way.
+
+**Size on screen.** The panels scale with the window: the bin sidebar and the tool editor's
+two floating columns are `clamp()` widths (narrow on a laptop, wide on a large monitor);
+the editor's toolbar stays between the columns at any width; full-height pages use `dvh`
+so they fill the visible viewport.
+
 ## Cutouts (pill, rounded square, sphere)
 
 **Tool editor keys.** V Select, A Add point, X Remove point, P Pill, Q Rounded square,

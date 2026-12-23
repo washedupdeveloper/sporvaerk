@@ -66,6 +66,7 @@ let
       ./../patches/tracefinity-arrow-nudge.patch
       ./../patches/tracefinity-tool-editor-flip-keys.patch
       ./../patches/tracefinity-bin-sidebar-flow.patch
+      ./../patches/tracefinity-help-tips-fluid-layout.patch
     ];
   };
 
@@ -419,6 +420,7 @@ in
           src/components/BinEditor.cutoutParams.test.tsx \
           src/components/BinEditor.shortcuts.test.tsx \
           src/components/BinEditor.nudge.test.tsx \
+          src/components/HelpTip.test.tsx \
           src/components/ToolEditor.shortcuts.test.tsx \
           src/hooks/__tests__/useHistory.test.ts \
           src/components/BinEditor.channels.test.tsx \
