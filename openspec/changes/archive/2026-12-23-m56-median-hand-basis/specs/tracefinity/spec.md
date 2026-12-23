@@ -4,14 +4,12 @@
 
 ### Requirement: Cutout defaults are named recommended sizes with the hand they fit
 
-Each cutout default MUST be presented as a recommended size with the hand it is sized for
-and the basis for the number: the cutout menu shows the size and a note that says they are
-recommended defaults, and the selected cutout's panel offers **Use recommended · <size>**
-with a "Fits …" line and a `?` carrying the basis. The basis for a hand-sized cutout MUST
-name the median adult hand it is taken from (50th-percentile widths: index 15.2 mm, middle
-15.4 mm, thumb 16.4 mm) and state that a 95th-percentile finger with a glove still clears;
-a cutout with no hand rule MUST say so. Any size stays draggable and typeable.
-
+Each cutout default MUST be shown as a recommended size: the cutout menu lists the size
+with a recommended note, and the selected cutout's panel offers **Use recommended · <size>**
+with a "Fits …" line and a `?` carrying the basis. The basis MUST name the median adult hand
+(50th-percentile widths: index 15.2, middle 15.4, thumb 16.4 mm) and note that a gloved
+95th-percentile finger still clears; a cutout with no hand rule says so. Any size stays
+editable.
 #### Scenario: The table's sizes are the ones a click places
 
 - **WHEN** the recommended table is read
