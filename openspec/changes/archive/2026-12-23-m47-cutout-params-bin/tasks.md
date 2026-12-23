@@ -20,4 +20,5 @@
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 70 files / 612 tests passed |
 | Patch chain | 30 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; 27 checks built; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
-| Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
+| Live (phoenix) | `nix flake update sporvaerk` to `6f9b0c6`, `sudo nixos-rebuild switch --flake .#workstation` (phoenix `5b62bbe`), `systemctl is-active sporvaerk-tracefinity` | active; `/health` 200; system `5jh388prrkwzl1nsk96sfy8qzxk8h1k1-nixos-system-workstation-26.11.20261020.5adc508` |
+| Live bundle | served chunks `0awhdqmi9f2t-.js` (74,747 B) and `17jtqgya_j05d.js` / `33xvealj4zyul.js` (30,639 / 31,799 B) | all 200 and byte-identical to the store build; the first carries `cutout-params`, the other two the `Cutout length (mm)` field labels |
