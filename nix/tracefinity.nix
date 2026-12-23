@@ -61,6 +61,7 @@ let
       ./../patches/tracefinity-per-tool-card.patch
       ./../patches/tracefinity-cutout-params-bin.patch
       ./../patches/tracefinity-keyboard-shortcuts.patch
+      ./../patches/tracefinity-tool-editor-shortcuts.patch
     ];
   };
 
@@ -412,6 +413,8 @@ in
           src/components/BinEditor.cutoutClick.test.tsx \
           src/components/BinEditor.cutoutParams.test.tsx \
           src/components/BinEditor.shortcuts.test.tsx \
+          src/components/ToolEditor.shortcuts.test.tsx \
+          src/hooks/__tests__/useHistory.test.ts \
           src/components/BinEditor.channels.test.tsx \
           src/components/BinEditor.rotation.test.tsx \
           src/components/BinEditor.labels.test.tsx \

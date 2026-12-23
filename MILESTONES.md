@@ -821,3 +821,20 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   `· <key>`, a Keyboard button; `page.tsx` passes `onDuplicateTool={handleDuplicateTool}`.
 - Tests: frontend 41 files / 317 — `lib/shortcuts.test.ts` (7), `BinEditor.shortcuts.test.tsx` (11).
 - New patch `tracefinity-keyboard-shortcuts.patch`, last in the chain.
+
+## M49 — the tool editor gets its keys; undo/redo answer Ctrl+Y (done)
+
+- `lib/shortcuts.ts`: `TOOL_SHORTCUTS` + `matchToolShortcut` (V select, A add point, X
+  remove point, P/Q/O cutout shapes, N finger notch, F fill in, R / Shift+R rotate ±90°,
+  G snap, Del/Backspace delete cutout, Esc deselect, `?` list; undo/redo owned by
+  `useHistory`). `shortcutLabel` reads both tables; the bin Redo entry lists Ctrl+Y.
+- `components/Kbd.tsx` (new, shared by both toolbars); `ShortcutsDialog` takes a table
+  (defaults to the bin list) and derives its groups from it.
+- `ToolEditor.tsx`: one listener, same handlers as the buttons, refuses disabled modes;
+  `ToolEditorToolbar.tsx`: kbd chips, `aria-keyshortcuts`, `aria-pressed`, title `· <key>`,
+  Keyboard button.
+- `hooks/useHistory.ts`: Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y with the `isTypingTarget` guard (the
+  latent bug: Ctrl+Z inside a Size field undid the outline); the bin page answers Ctrl+Y too.
+- Tests: frontend 43 files / 333 — `ToolEditor.shortcuts.test.tsx` (9), `lib/shortcuts.test.ts` +4,
+  `hooks/__tests__/useHistory.test.ts` +2.
+- New patch `tracefinity-tool-editor-shortcuts.patch`, last in the chain.

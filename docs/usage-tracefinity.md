@@ -92,6 +92,12 @@ cut 5 mm deep.
 
 ## Cutouts (pill, rounded square, sphere)
 
+**Tool editor keys.** V Select, A Add point, X Remove point, P Pill, Q Rounded square,
+O Sphere, N Finger notch, F Fill in, R / Shift+R rotate the whole outline 90°, G snap,
+Delete or Backspace removes the selected cutout, Esc deselects and `?` opens the list.
+Every key is the same handler as its toolbar button and is shown on that button (a kbd chip
+beside the label, the key at the end of its tooltip). Keys are ignored in a text field.
+
 The tool editor's cutout menu offers three shapes, all placed by dragging:
 
 - **Pill** — the finger slot (a stadium, 40 x 24 mm by default): press at one end and
@@ -279,8 +285,9 @@ remembered per browser. Values are stored in millimetres and every editable fiel
 millimetres — the toggle never rounds what goes into the model.
 
 **Undo / Redo.** The bin editor keeps a history of the bin's state (placed tools, text
-labels, bin config): Ctrl+Z undoes, Ctrl+Shift+Z redoes (outside text fields), and the two
-buttons beside the flow strip do the same. One drag is one undo step, and Add tool, Nest and
+labels, bin config): Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes (outside text fields), and
+the two buttons beside the flow strip do the same. The tool editor's own history answers the
+same three chords and ignores them while a field has focus. One drag is one undo step, and Add tool, Nest and
 Optimise each make one; loading the bin starts a fresh history.
 
 **Keyboard shortcuts.** With the canvas focused: **V** Select tool, **T** Text tool,
