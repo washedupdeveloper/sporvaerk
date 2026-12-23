@@ -21,3 +21,4 @@
 | Capture page: no getUserMedia, no Start camera, photo uploads with the station, Skip to Save works | `pnpm exec vitest run src/app/trace/page.test.tsx` | 35 passed |
 | Types | `pnpm exec tsc --noEmit` | TSC=0 |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; unit-tracefinity-frontend 55 files / 451 tests; tracefinity-surface PASS; e2e all scenarios passed |
+| Live | phoenix `flake.lock` → `f0c1af5`; workstation `port = 42069; host = "0.0.0.0"; authSetupEnabled = false;` | system `v7gjhbiysk9hx83kx8yb6bh7c13y65rx`; `sporvaerk-tracefinity` active; `ss` → `LISTEN 0.0.0.0:42069`; `/health` 200 on 127.0.0.1 and on 192.168.0.100:42069; `/api/auth/status` → `{"mode":"native","setup_required":false,"authenticated":false}`; served chunk `2wvxmv2seh1dq.js` carries `No live preview` + the EXIF copy and `11zq4sjbojk0p.js` carries `capture:"environment"`, md5 equal to the store build |
