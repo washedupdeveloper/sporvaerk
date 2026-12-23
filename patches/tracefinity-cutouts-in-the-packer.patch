@@ -1,0 +1,346 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index e83779d..5c3a921 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -104,7 +104,7 @@ from app.services.thickness import effective_depth_override as _effective_depth_
+ from app.services.thickness import profile_extremes as _profile_extremes
+ from app.services.thickness import thickness_mm as _thickness_mm
+ from app.services.image_service import generate_tool_thumbnail
+-from app.services.nesting import NestInput, clamp_channels_to_wall, nest_placed_tools, optimise_placed_tools
++from app.services.nesting import NestInput, clamp_channels_to_wall, finger_hole_footprint, nest_placed_tools, optimise_placed_tools
+ from shapely.geometry import Polygon as ShapelyPolygon
+ from app.services.photo_checks import check_photo, extract_focal_length_35mm
+ from app.services.photo_station_store import PhotoStationStore
+@@ -639,6 +639,13 @@ def _build_bin_from_tools(
+             raise HTTPException(status_code=404, detail=f"tool {tool_id} not found")
+ 
+         all_points_mm.extend([(p.x, p.y) for p in tool.points])
++        # a cutout is cut with the tool that holds it: a hole reaching past the outline is
++        # sized with it, as the editor clamps its footprint to the same wall margin
++        for fh in tool.finger_holes:
++            fp = finger_hole_footprint(fh)
++            if fp is not None:
++                b = fp.bounds
++                all_points_mm.extend([(b[0], b[1]), (b[2], b[3])])
+         placed.append(PlacedTool(
+             id=str(uuid.uuid4()),
+             tool_id=tool_id,
+diff --git a/backend/app/services/nesting.py b/backend/app/services/nesting.py
+index ab9a426..cff9cb2 100644
+--- a/backend/app/services/nesting.py
++++ b/backend/app/services/nesting.py
+@@ -159,8 +159,80 @@ def _pocket_of(tool: NestInput, clearance: float) -> Polygon:
+     return _valid(Polygon(tool.points)).buffer(clearance, join_style=2, mitre_limit=5)
+ 
+ 
++def _field(hole, key, default=None):
++    if isinstance(hole, dict):
++        return hole.get(key, default)
++    return getattr(hole, key, default)
++
++
++def finger_hole_footprint(hole) -> Polygon | None:
++    """The plan footprint of one finger hole, as the editor's cutoutFootprint draws it.
++
++    A circle or cylinder is a 24-gon of its radius; the rectangular family (square, rectangle,
++    filleted rectangle, stadium, rounded square) is its width x height box turned about its
++    centre, the radius diameter when the width or height is unset. None when the hole has no
++    usable size.
++    """
++    shape = _field(hole, "shape") or "circle"
++    try:
++        x = float(_field(hole, "x") or 0.0)
++        y = float(_field(hole, "y") or 0.0)
++        r = float(_field(hole, "radius") or 0.0)
++    except (TypeError, ValueError):
++        return None
++    if shape in ("circle", "cylinder"):
++        if r <= 0.0:
++            return None
++        seg = 24
++        return _valid(Polygon([
++            (x + r * math.cos(2.0 * math.pi * i / seg), y + r * math.sin(2.0 * math.pi * i / seg))
++            for i in range(seg)
++        ]))
++    try:
++        w = float(_field(hole, "width") or 0.0) or r * 2.0
++        h = float(_field(hole, "height") or 0.0) or r * 2.0
++        rot = math.radians(float(_field(hole, "rotation") or 0.0))
++    except (TypeError, ValueError):
++        return None
++    if w <= 0.0 or h <= 0.0:
++        return None
++    cos_a, sin_a = math.cos(rot), math.sin(rot)
++    hw, hh = w / 2.0, h / 2.0
++    return _valid(Polygon([
++        (x + lx * cos_a - ly * sin_a, y + lx * sin_a + ly * cos_a)
++        for lx, ly in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))
++    ]))
++
++
++def _with_finger_holes(shape: Polygon, holes, clearance: float) -> Polygon:
++    """A keep-out shape grown by every finger hole, the hole grown by the clearance like the
++    pocket.
++
++    The editor clamps a cutout's footprint to the same wall margin as an outline (inset +
++    clearance + padding) and the same gap to another tool's outline (2*clearance + padding).
++    A pocket is the outline grown by the clearance, so a hole grown by the clearance obeys the
++    pocket's rules: `inset + padding` from the wall, `padding` from another tool.
++    """
++    for hole in holes or []:
++        fp = finger_hole_footprint(hole)
++        if fp is None:
++            continue
++        if clearance > 0:
++            fp = fp.buffer(clearance, join_style=2, mitre_limit=5)
++        shape = _valid(shape.union(fp))
++    return shape
++
++
++def _shape_of(tool: NestInput, clearance: float) -> Polygon:
++    """The shape the packer keeps inside the wall margin and the padding from other tools:
++    the cut pocket, the outline grown by the clearance and every finger hole's footprint."""
++    pocket = _pocket_of(tool, clearance)
++    grown = _valid(Polygon(tool.points)).buffer(clearance, join_style=2, mitre_limit=5)
++    return _valid(_with_finger_holes(_valid(pocket.union(grown)), tool.finger_holes, clearance))
++
++
+ def _pocket_bounds(tools: list[NestInput], clearance: float) -> tuple[float, float, float, float]:
+-    bounds = [_pocket_of(t, clearance).bounds for t in tools]
++    bounds = [_shape_of(t, clearance).bounds for t in tools]
+     return (min(b[0] for b in bounds), min(b[1] for b in bounds),
+             max(b[2] for b in bounds), max(b[3] for b in bounds))
+ 
+@@ -265,7 +337,14 @@ def layout_violations(
+     """Check the invariants a nest result must satisfy (used by tests and callers)."""
+     problems: list[str] = []
+     if pockets is None:
+-        pockets = [_valid(Polygon(r.points)).buffer(clearance, join_style=2) for r in results]
++        pockets = [
++            _with_finger_holes(
++                _valid(Polygon(r.points)).buffer(clearance, join_style=2),
++                r.finger_holes,
++                clearance,
++            )
++            for r in results
++        ]
+     for i, r in enumerate(results):
+         if round(r.rotation) % 90 != 0:
+             problems.append(f"{r.id}: rotation {r.rotation} is not a quarter turn")
+@@ -306,13 +385,13 @@ def nest_placed_tools(
+     padding = max(0.0, padding)
+     tools = [reset_orientation(t) for t in tools]
+ 
+-    order = sorted(range(len(tools)), key=lambda i: -_pocket_of(tools[i], clearance).area)
++    order = sorted(range(len(tools)), key=lambda i: -_shape_of(tools[i], clearance).area)
+     variants: dict[int, list[tuple[float, NestInput, Polygon, object]]] = {}
+     for i in order:
+         row = []
+         for angle in ANGLES:
+             cand = _normalise(_rotate_tool(tools[i], angle))
+-            pocket = _pocket_of(cand, clearance)
++            pocket = _shape_of(cand, clearance)
+             footprint = pocket.buffer(padding / 2.0, join_style=2, mitre_limit=5) if padding > 0 else pocket
+             row.append((angle, cand, pocket, footprint))
+         variants[i] = row
+@@ -425,24 +504,12 @@ def _footprint_of(pocket: Polygon, padding: float) -> Polygon:
+     return pocket.buffer(padding / 2.0, join_style=2, mitre_limit=5)
+ 
+ 
+-def _constraint_shape(tool: NestInput, clearance: float) -> Polygon:
+-    """What the padding is measured on: the cut pocket plus the outline grown by clearance.
+-
+-    The generator cuts the smoothed outline grown by the clearance; the editor and the
+-    spec measure the outline grown by the clearance. Smoothing moves the edge by up to a
+-    millimetre, so a layout has to satisfy the bigger of the two on every side.
+-    """
+-    pocket = _pocket_of(tool, clearance)
+-    grown = _valid(Polygon(tool.points)).buffer(clearance, join_style=2, mitre_limit=5)
+-    return _valid(pocket.union(grown))
+-
+-
+ def _quarter_turns(tool: NestInput, clearance: float, padding: float):
+-    """(angle, placed tool, constraint shape, footprint) for each quarter turn."""
++    """(angle, placed tool, keep-out shape, footprint) for each quarter turn."""
+     row = []
+     for angle in ANGLES:
+         cand = _normalise(_rotate_tool(tool, angle))
+-        shape = _constraint_shape(cand, clearance)
++        shape = _shape_of(cand, clearance)
+         row.append((angle, cand, shape, _footprint_of(shape, padding)))
+     return row
+ 
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 799a9a7..c72d961 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -9,7 +9,7 @@ import { ToolBrowser } from '@/components/ToolBrowser'
+ import { getBin, updateBin, generateBinStl, nestBin, optimiseBin, getBinStlUrl, getBinZipUrl, getBinThreemfUrl, getBinInsertUrl, getImageUrl, listTools, updateTool } from '@/lib/api'
+ import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefaultBinConfig, saveDefaultBinConfig } from '@/lib/binDefaults'
+ import { binExportLabels } from '@/lib/binExports'
+-import { layoutExtentMm } from '@/lib/cutouts'
++import { cutoutFootprint, layoutExtentMm } from '@/lib/cutouts'
+ import { duplicatePlacedTool } from '@/lib/placedTools'
+ import { downloadExport } from '@/lib/download'
+ import type { BinConfig, BinData, FingerHole, PlacedTool, TextLabel } from '@/types'
+@@ -500,12 +500,16 @@ export default function BinPage() {
+ 
+   const handleAddTool = useCallback((tool: PlacedTool) => {
+     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+-    for (const p of tool.points) {
++    const reach = (p: { x: number; y: number }) => {
+       minX = Math.min(minX, p.x)
+       minY = Math.min(minY, p.y)
+       maxX = Math.max(maxX, p.x)
+       maxY = Math.max(maxY, p.y)
+     }
++    // the tool's body is its outline plus its cutouts: a hole reaching past the outline is
++    // sized and centred with it (the editor clamps its footprint to the wall margin)
++    for (const p of tool.points) reach(p)
++    for (const fh of tool.finger_holes) for (const p of cutoutFootprint(fh)) reach(p)
+     const toolW = maxX - minX
+     const toolH = maxY - minY
+ 
+diff --git a/frontend/src/lib/cutouts.test.ts b/frontend/src/lib/cutouts.test.ts
+index 7063fb1..8ad3f08 100644
+--- a/frontend/src/lib/cutouts.test.ts
++++ b/frontend/src/lib/cutouts.test.ts
+@@ -152,6 +152,12 @@ describe('isRectangularCutout', () => {
+     // channels alone still size a bin
+     expect(layoutExtentMm([], [channel])).toEqual({ maxX: 150, maxY: 73 })
+   })
++
++  it('sizes the grid for a tool cutout that reaches past its outline', () => {
++    const hole = { id: 'h1', x: 70, y: 45, radius: 12, rotation: 0, shape: 'circle' as const }
++    const tools = [{ points: [{ x: 10, y: 10 }, { x: 80, y: 40 }], finger_holes: [hole] }]
++    expect(layoutExtentMm(tools, [])).toEqual({ maxX: 82, maxY: 57 })
++  })
+ })
+ 
+ describe('resizeCutoutTyped', () => {
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index 6bd0a24..71083cb 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -164,26 +164,26 @@ export function resizeRoundCutout(
+  * sampled, every rectangular family uses its bounding rectangle (a stadium's or a rounded
+  * square's corner is a little inside that rectangle, so the check is conservative there).
+  */
+-/** The furthest x and y of a layout in millimetres: every placed tool's outline and every
+- *  finger channel's footprint. Null when the layout holds neither. */
++/** The furthest x and y of a layout in millimetres: every placed tool's outline and its
++ *  finger holes, and every finger channel's footprint. Null when the layout holds none. */
+ export function layoutExtentMm(
+-  tools: { points: { x: number; y: number }[] }[],
++  tools: { points: { x: number; y: number }[]; finger_holes?: FingerHole[] }[],
+   channels: FingerHole[] = [],
+ ): { maxX: number; maxY: number } | null {
+   let maxX = -Infinity
+   let maxY = -Infinity
+-  for (const tool of tools) {
+-    for (const point of tool.points) {
++  const reach = (points: { x: number; y: number }[]) => {
++    for (const point of points) {
+       maxX = Math.max(maxX, point.x)
+       maxY = Math.max(maxY, point.y)
+     }
+   }
+-  for (const channel of channels) {
+-    for (const point of cutoutFootprint(channel)) {
+-      maxX = Math.max(maxX, point.x)
+-      maxY = Math.max(maxY, point.y)
+-    }
++  for (const tool of tools) {
++    reach(tool.points)
++    // a tool's cutouts are cut with it: a hole reaching past the outline sizes the bin too
++    for (const hole of tool.finger_holes ?? []) reach(cutoutFootprint(hole))
+   }
++  for (const channel of channels) reach(cutoutFootprint(channel))
+   return maxX === -Infinity ? null : { maxX, maxY }
+ }
+ 
+diff --git a/frontend/src/lib/padding.test.ts b/frontend/src/lib/padding.test.ts
+index 0386a64..22d9256 100644
+--- a/frontend/src/lib/padding.test.ts
++++ b/frontend/src/lib/padding.test.ts
+@@ -53,6 +53,25 @@ describe('padding geometry', () => {
+     expect(v[0].requiredMm).toBe(5)
+   })
+ 
++  it('flags a cutout that breaks the wall keep-out or the padding gap', () => {
++    // a and b sit at the wall limit and 7 mm apart (the gap the padding asks for)
++    const a = square(8.6, 8.6, 50)
++    const b = square(65.6, 8.6, 50)
++    expect(paddingViolations([{ id: 'a', points: a }, { id: 'b', points: b }], fit, 168, 168)).toEqual([])
++    // a dish reaching left to x = 2 breaks the wall margin
++    const wall = { id: 'h1', x: 12, y: 40, radius: 10, rotation: 0, shape: 'circle' as const }
++    const v = paddingViolations([{ id: 'a', points: a, finger_holes: [wall] }], fit, 168, 168)
++    expect(v).toHaveLength(1)
++    expect(v[0].kind).toBe('wall')
++    // a dish on a's right edge reaches 2 mm from b: the outline gap the padding needs is 7
++    const edge = { id: 'h2', x: 58.6, y: 30, radius: 5, rotation: 0, shape: 'circle' as const }
++    const g = paddingViolations(
++      [{ id: 'a', points: a, finger_holes: [edge] }, { id: 'b', points: b }], fit, 168, 168,
++    )
++    expect(g).toHaveLength(1)
++    expect(g[0].kind).toBe('tool-gap')
++  })
++
+   it('flags a tool closer to the bin wall than inset + clearance + padding', () => {
+     // 8.6 mm is exactly the limit; 8.5 mm is a violation
+     const ok = square(8.6, 8.6, 50)
+diff --git a/frontend/src/lib/padding.ts b/frontend/src/lib/padding.ts
+index e0ad94e..5e13157 100644
+--- a/frontend/src/lib/padding.ts
++++ b/frontend/src/lib/padding.ts
+@@ -7,7 +7,11 @@
+ // `padding`, not twice it — but a pocket may not come closer than `padding` to the wall.
+ //
+ // These checks mirror services/nesting.py so the canvas, the Nest button and the STL
+-// generator agree on what the padding means.
++// generator agree on what the padding means. A tool's cutouts are bodies of their own, like
++// the outline: a cutout footprint keeps the wall margin and the gap to another tool's outline.
++
++import type { FingerHole } from '@/types'
++import { cutoutFootprint } from '@/lib/cutouts'
+ 
+ export interface PaddingConfig {
+   clearance: number
+@@ -173,6 +177,13 @@ function wallMargin(points: PadPoint[], binWidthMm: number, binHeightMm: number)
+ export interface PadTool {
+   id: string
+   points: PadPoint[]
++  /** the tool's finger holes: a cutout's footprint is part of the body for the padding */
++  finger_holes?: FingerHole[]
++}
++
++/** A tool's body: its outline and each cutout footprint. */
++function bodyOf(tool: PadTool): PadPoint[][] {
++  return [tool.points, ...(tool.finger_holes ?? []).map(cutoutFootprint)]
+ }
+ 
+ /** Every place the layout breaks the padding: tool-to-tool pockets and pocket-to-wall. */
+@@ -189,7 +200,9 @@ export function paddingViolations(
+   const needPocketGap = requiredPocketGapMm(fit)
+   const needPocketWall = requiredPocketWallMm(fit)
+   for (let i = 0; i < tools.length; i++) {
+-    const margin = wallMargin(tools[i].points, binWidthMm, binHeightMm)
++    const body = bodyOf(tools[i])
++    // the wall margin of the body is the tightest of its outline and its cutouts
++    const margin = Math.min(...body.map(p => wallMargin(p, binWidthMm, binHeightMm)))
+     if (margin < needWall - 1e-6) {
+       const pocketMargin = Math.max(0, margin - fit.clearance)
+       out.push({
+@@ -201,7 +214,11 @@ export function paddingViolations(
+       })
+     }
+     for (let j = i + 1; j < tools.length; j++) {
+-      const gap = polygonGap(tools[i].points, tools[j].points, needGap + 1)
++      const other = bodyOf(tools[j])
++      // a cutout keeps the same gap to another tool's outline as that outline keeps
++      let gap = polygonGap(tools[i].points, tools[j].points, needGap + 1)
++      for (const p of body.slice(1)) gap = Math.min(gap, polygonGap(p, tools[j].points, needGap + 1))
++      for (const p of other.slice(1)) gap = Math.min(gap, polygonGap(tools[i].points, p, needGap + 1))
+       if (gap < needGap - 1e-6) {
+         const pocketGap = Math.max(0, gap - 2 * fit.clearance)
+         out.push({

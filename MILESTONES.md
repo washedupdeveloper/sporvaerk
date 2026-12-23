@@ -952,3 +952,41 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   `trace editor choose another photo` block), `lib/api.test.ts` +1 (the File arrives
   untouched), `src/lib/api.test.ts` added to the nix vitest list.
 - New patch `tracefinity-photo-fidelity.patch`, last in the chain.
+
+## M58 — the cutout depth sits with the cutout's other typed fields (done)
+
+- `frontend/src/components/CutoutParamFields.tsx`: an optional `depth` prop renders the same
+  `DepthInput` the toolbar used inside the panel's 2-column grid, under the typed sizes, with a
+  `?` (HelpTip) naming the inherited default and the maximum.
+- `frontend/src/components/BinEditor.tsx`: passes `depth` for a selected tool cutout only —
+  `depth_override`, the inherited default (tool override, else measured thickness, else the
+  bin's cutout depth), `maxCutoutDepth` and `setHoleDepthOverride`; the tool editor's
+  `CutoutParamFields` passes nothing.
+- `frontend/src/components/BinEditorToolbar.tsx`: the cutout block's depth row and its
+  `selectedHoleToolDepth` / `onSetHoleDepthOverride` props are gone; the shape summary and
+  **Remove cutout** stay.
+- tests: `BinEditor.cutoutParams.test.tsx` +5 (depth shown with placeholder + Default chip,
+  typed override, max clamp, measured thickness as default, reset), `BinEditorToolbar.depth.test.tsx`
+  updated (no spinbutton for a hole), `BinEditorToolbar.rotation.test.tsx` prop dropped.
+- New patch `tracefinity-cutout-depth-panel.patch`, last in the chain.
+
+## M59 — a tool's finger holes are part of its keep-out in the layout (done)
+
+- `backend/app/services/nesting.py`: `finger_hole_footprint` mirrors the editor's
+  `cutoutFootprint` (24-gon for a circle, the rotated width x height box for the rectangular
+  family); `_shape_of` = pocket ∪ outline⊕clearance ∪ every hole footprint⊕clearance, in the
+  pocket's currency (a hole keeps `inset + padding` from the wall and `padding` from another
+  tool's pocket = the editor's `inset + clearance + padding` and `2*clearance + padding`).
+  Nest, optimise, `_pocket_bounds` (grid span and centring) and `layout_violations` use it.
+- `backend/app/api/routes.py`: `_build_bin_from_tools` sizes a new bin from the outlines and
+  their cutout footprints.
+- `frontend/src/lib/cutouts.ts`: `layoutExtentMm` reaches over each placed tool's finger holes
+  (auto-size); `frontend/src/lib/padding.ts`: `paddingViolations` measures a tool body (outline
+  + cutout footprints) against the wall and the other tools; `app/bins/[id]/page.tsx`:
+  `handleAddTool` sizes and centres by the body.
+- Live effect: the `test` bin (2101G + tool 1, padding 0) now optimises to 5x3 (15 cells) with
+  the dishes inside the keep-out, instead of 7x2 (14 cells) with two dishes through the wall.
+- tests: `tests/test_tracefinity_nesting.py` +3 (red proved: dish at 82 in an 84 mm grid, grid
+  2 units, gap 0.0 mm); `lib/padding.test.ts` +1, `lib/cutouts.test.ts` +1; e2e keeps the
+  fixture tool's stadium slot inside the wall keep-out after nest and optimise.
+- New patch `tracefinity-cutouts-in-the-packer.patch`, last in the chain.

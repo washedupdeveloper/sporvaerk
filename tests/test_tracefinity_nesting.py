@@ -344,3 +344,73 @@ def test_nest_pulls_a_finger_channel_inside_the_packed_grid():
     margin = 2.6 + 1.0 + 10.0
     assert ch.x + 30.0 <= gx * 42.0 - margin + 1e-6
     assert ch.x - 30.0 >= margin - 1e-6
+
+
+# --- finger holes are part of the tool's keep-out shape ----------------------------------
+
+
+def _dish(x: float, y: float, r: float = 15.0, **over) -> dict:
+    hole = {"id": "h1", "x": x, "y": y, "radius": r, "rotation": 0.0, "shape": "circle"}
+    hole.update(over)
+    return hole
+
+
+def _dish_polygon(hole: dict) -> Polygon:
+    """The 24-gon the editor's cutoutFootprint draws for a circle."""
+    seg = 24
+    return Polygon([
+        (hole["x"] + hole["radius"] * math.cos(2.0 * math.pi * i / seg),
+         hole["y"] + hole["radius"] * math.sin(2.0 * math.pi * i / seg))
+        for i in range(seg)
+    ])
+
+
+def _packed(name: str, tools, padding: float, clearance: float = 1.0, inset: float = 2.6):
+    if name == "nest":
+        return nest_placed_tools(tools, clearance, padding, inset, False)
+    return optimise_placed_tools(tools, clearance, padding, inset, False, "wide")
+
+
+def test_a_finger_hole_past_the_outline_keeps_the_wall_keep_out():
+    """A sphere dish sits at the handle edge, past the outline (the 2101G's two dishes do).
+    A packer that keeps only the outline inside the wall margin leaves the dish through the
+    wall; the editor clamps a cutout footprint to the same margin (inset + clearance + padding)."""
+    tool = NestInput("a", _rect(100.0, 50.0), [_dish(50.0, 50.0)], [], 0.0)
+    clearance, padding, inset = 1.0, 0.0, 2.6
+    margin = inset + clearance + padding
+    for name in ("nest", "optimise"):
+        results, gx, gy = _packed(name, [tool], padding, clearance, inset)
+        assert layout_violations(results, gx, gy, clearance, padding, inset) == [], name
+        h = results[0].finger_holes[0]
+        assert h["y"] + h["radius"] <= gy * 42.0 - margin + 1e-6, (name, h, gy)
+        assert h["y"] - h["radius"] >= margin - 1e-6, (name, h)
+        assert h["x"] + h["radius"] <= gx * 42.0 - margin + 1e-6, (name, h)
+
+
+def test_a_finger_hole_past_the_outline_sizes_the_grid():
+    """A dish 20 mm above the top edge of a 100 x 50 tool: the pocket fits two grid units
+    (84 mm) but the dish's footprint needs three, so the grid is three units tall."""
+    tool = NestInput("a", _rect(100.0, 50.0), [_dish(50.0, 70.0)], [], 0.0)
+    _nr, _ngx, ngy = nest_placed_tools([tool], 1.0, 0.0, 2.6, False)
+    _or, _ogx, ogy = optimise_placed_tools([tool], 1.0, 0.0, 2.6, False, "wide")
+    assert ngy == 3.0, ngy
+    assert ogy == 3.0, ogy
+
+
+def test_a_finger_hole_past_the_outline_keeps_the_padding_to_another_tool():
+    """A dish on the right edge of a 120 x 30 tool, beside an identical tool: the dish keeps
+    the outline gap (2 * clearance + padding) to the other tool's outline."""
+    # two wide, short tools the packer lays side by side (6 cells) rather than stacks (8 cells)
+    a = NestInput("a", _rect(120.0, 30.0), [_dish(120.0, 15.0, 10.0)], [], 0.0)
+    b = NestInput("b", _rect(120.0, 30.0), [_dish(120.0, 15.0, 10.0)], [], 0.0)
+    clearance, padding, inset = 1.0, 2.0, 2.6
+    need = 2.0 * clearance + padding
+    for name in ("nest", "optimise"):
+        results, gx, gy = _packed(name, [a, b], padding, clearance, inset)
+        by_id = {r.id: r for r in results}
+        dish_a = _dish_polygon(by_id["a"].finger_holes[0])
+        dish_b = _dish_polygon(by_id["b"].finger_holes[0])
+        assert dish_a.distance(Polygon(by_id["b"].points)) >= need - 1e-6, name
+        assert dish_b.distance(Polygon(by_id["a"].points)) >= need - 1e-6, name
+        assert dish_a.distance(dish_b) >= need - 1e-6, name
+        assert layout_violations(results, gx, gy, clearance, padding, inset) == [], name

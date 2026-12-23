@@ -70,6 +70,8 @@ let
       ./../patches/tracefinity-recommended-cutouts.patch
       ./../patches/tracefinity-median-hand-basis.patch
       ./../patches/tracefinity-photo-fidelity.patch
+      ./../patches/tracefinity-cutout-depth-panel.patch
+      ./../patches/tracefinity-cutouts-in-the-packer.patch
     ];
   };
 

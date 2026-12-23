@@ -1,0 +1,333 @@
+diff --git a/frontend/src/components/BinEditor.cutoutParams.test.tsx b/frontend/src/components/BinEditor.cutoutParams.test.tsx
+index 771c0d5..14fae4f 100644
+--- a/frontend/src/components/BinEditor.cutoutParams.test.tsx
++++ b/frontend/src/components/BinEditor.cutoutParams.test.tsx
+@@ -1,6 +1,7 @@
+ // @vitest-environment jsdom
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import type { ComponentProps } from 'react'
++import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+ import { BinEditor } from './BinEditor'
+ import type { FingerHole, PlacedTool } from '@/types'
+ 
+@@ -20,11 +21,12 @@ const baseProps = {
+ 
+ const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
+ 
+-const makeTools = (hole: FingerHole): PlacedTool[] => [
++const makeTools = (hole: FingerHole, extra: Partial<PlacedTool> = {}): PlacedTool[] => [
+   {
+     id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
+     points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 50 }, { x: 10, y: 50 }],
+     interior_rings: [], finger_holes: [hole],
++    ...extra,
+   },
+ ]
+ 
+@@ -40,9 +42,13 @@ describe('BinEditor cutout parameter panel', () => {
+   })
+   afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+ 
+-  function setup(tools: PlacedTool[], onPlacedToolsChange = vi.fn()) {
++  function setup(
++    tools: PlacedTool[],
++    onPlacedToolsChange = vi.fn(),
++    overrides: Partial<ComponentProps<typeof BinEditor>> = {},
++  ) {
+     const { container } = render(
+-      <BinEditor {...baseProps} placedTools={tools}
++      <BinEditor {...baseProps} {...overrides} placedTools={tools}
+         onPlacedToolsChange={onPlacedToolsChange} paddingFit={fit} />
+     )
+     vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
+@@ -120,6 +126,55 @@ describe('BinEditor cutout parameter panel', () => {
+     expect(container.querySelector('[data-testid="cutout-params"] button[aria-label="About the recommended size"]')).toBeTruthy()
+   })
+ 
++  it('shows the cutout depth in the panel with the inherited value and a Default chip', () => {
++    const { selectHole, panel } = setup(makeTools(stadium(63, 42)))
++    selectHole()
++    const inside = within(panel() as HTMLElement)
++    expect(inside.getByText('Depth')).toBeTruthy()
++    const depth = inside.getByPlaceholderText('10.00') as HTMLInputElement
++    expect(depth.value).toBe('')
++    expect(inside.getByText('Default')).toBeTruthy()
++  })
++
++  it('types a depth for the selected cutout and writes its depth_override', () => {
++    const { selectHole, panel, holes } = setup(makeTools(stadium(63, 42)))
++    selectHole()
++    const depth = within(panel() as HTMLElement).getByPlaceholderText('10.00')
++    fireEvent.change(depth, { target: { value: '17' } })
++    fireEvent.blur(depth)
++    expect(holes()[0].depth_override).toBe(17)
++    // the other typed fields are untouched by the depth edit
++    expect(holes()[0].width).toBe(44)
++    expect(holes()[0].height).toBe(26)
++  })
++
++  it('clamps a typed cutout depth to the bin maximum, as its tool may reach it', () => {
++    const { selectHole, panel, holes } = setup(makeTools(stadium(63, 42)), vi.fn(), { maxCutoutDepth: 7.25 })
++    selectHole()
++    const depth = within(panel() as HTMLElement).getByPlaceholderText('7.25')
++    fireEvent.change(depth, { target: { value: '8' } })
++    fireEvent.blur(depth)
++    expect(holes()[0].depth_override).toBe(7.25)
++  })
++
++  it('shows a measured tool thickness as the cutout depth it inherits', () => {
++    const { selectHole, panel } = setup(makeTools(stadium(63, 42), { thickness_mm: 9.5 }))
++    selectHole()
++    const inside = within(panel() as HTMLElement)
++    expect(inside.getByText('Measured 9.5 mm')).toBeTruthy()
++    expect(inside.getByPlaceholderText('9.50')).toBeTruthy()
++  })
++
++  it('resets an overridden cutout depth back to the inherited one from the panel', () => {
++    const { selectHole, panel, holes } = setup(makeTools(stadium(63, 42, { depth_override: 15 })))
++    selectHole()
++    const inside = within(panel() as HTMLElement)
++    expect(inside.queryByText('Default')).toBeNull()
++    expect((inside.getByPlaceholderText('10.00') as HTMLInputElement).value).toBe('15')
++    fireEvent.click(inside.getByLabelText('Reset depth to the bin default (10.00 mm)'))
++    expect(holes()[0].depth_override).toBeNull()
++  })
++
+   it('offers the recommended 30 mm dish on a sphere cutout', () => {
+     const { container, holes } = setup(makeTools({ id: 'h1', x: 63, y: 42, radius: 4, rotation: 0, shape: 'circle' }))
+     // a sphere cutout is drawn as a circle: select it through the generic shape query
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 7bb9bb5..e2fb884 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -630,6 +630,8 @@ export function BinEditor({
+             ?.finger_holes.find(fh => fh.id === selection.holeId))
+     : null
+ 
++  const selectedHoleToolId = selection?.type === 'hole' ? selection.toolId : null
++
+   // a cutout inherits its holder tool's default depth: the tool's override, else its thickness
+   const selectedHoleToolDepth = selection?.type === 'hole' && selection.toolId !== CHANNELS_ID
+     ? (() => {
+@@ -922,8 +924,7 @@ export function BinEditor({
+           selectedTool={selectedTool ?? null}
+           selectedLabel={selectedLabel ?? null}
+           selectedHole={selectedHole ?? null}
+-          selectedHoleToolId={selection?.type === 'hole' ? selection.toolId : null}
+-          selectedHoleToolDepth={selectedHoleToolDepth}
++          selectedHoleToolId={selectedHoleToolId}
+           onEditTool={onEditTool}
+           onRemoveTool={handleDeleteTool}
+           onRemoveLabel={handleDeleteLabel}
+@@ -935,7 +936,6 @@ export function BinEditor({
+           defaultCutoutDepth={defaultCutoutDepth}
+           maxCutoutDepth={maxCutoutDepth}
+           onSetCutoutDepthOverride={setCutoutDepthOverride}
+-          onSetHoleDepthOverride={setHoleDepthOverride}
+           onRemoveHole={handleDeleteHole}
+           onAddChannel={handleAddChannel}
+           onRotateTool={handleRotateToolBy}
+@@ -949,7 +949,19 @@ export function BinEditor({
+           <div className="mb-1.5 flex items-center justify-between">
+             <CutoutParamTitle hole={selectedHole} />
+           </div>
+-          <CutoutParamFields hole={selectedHole} onEdit={updateSelectedHole} recommended={selection?.type === 'hole' && selection.toolId === CHANNELS_ID ? 'channel' : undefined} />
++          <CutoutParamFields
++            hole={selectedHole}
++            onEdit={updateSelectedHole}
++            recommended={selectedHoleToolId === CHANNELS_ID ? 'channel' : undefined}
++            depth={selectedHoleToolId ? {
++              value: selectedHole.depth_override,
++              defaultDepth: selectedHoleToolDepth?.depth ?? defaultCutoutDepth,
++              maxDepth: maxCutoutDepth,
++              defaultLabel: selectedHoleToolDepth?.measured ? `Measured ${selectedHoleToolDepth.depth.toFixed(1)} mm` : undefined,
++              resetKey: `hole:${selectedHoleToolId}:${selectedHole.id}`,
++              onCommit: (d) => setHoleDepthOverride(selectedHoleToolId, selectedHole.id, d),
++            } : undefined}
++          />
+         </div>
+       )}
+       <BinEditorCanvas
+diff --git a/frontend/src/components/BinEditorToolbar.depth.test.tsx b/frontend/src/components/BinEditorToolbar.depth.test.tsx
+index e6fa154..e3cf461 100644
+--- a/frontend/src/components/BinEditorToolbar.depth.test.tsx
++++ b/frontend/src/components/BinEditorToolbar.depth.test.tsx
+@@ -15,7 +15,7 @@ const props = {
+   selectedTool, selectedLabel: null, selectedHole: null, selectedHoleToolId: null,
+   onRemoveTool: vi.fn(), onRemoveLabel: vi.fn(), onUpdateLabel: vi.fn(),
+   defaultCutoutDepth: 20, maxCutoutDepth: 14.25,
+-  onSetCutoutDepthOverride: vi.fn(), onSetHoleDepthOverride: vi.fn(),
++  onSetCutoutDepthOverride: vi.fn(),
+ }
+ 
+ describe('per-feature depth controls', () => {
+@@ -58,14 +58,11 @@ describe('per-feature depth controls', () => {
+     expect(screen.getByLabelText('Reset depth to the bin default (9.50 mm)')).toBeTruthy()
+   })
+ 
+-  it('allows a finger hole to reach the same maximum as its tool', () => {
+-    const onSetHoleDepthOverride = vi.fn()
++  it('leaves a selected cutout\'s depth to its parameter panel, not the toolbar', () => {
+     render(<BinEditorToolbar {...props} selectedTool={null} selectedHoleToolId="placed"
+-      selectedHole={{ id: 'hole', x: 1, y: 1, radius: 2, shape: 'cylinder' }}
+-      maxCutoutDepth={7.25} onSetHoleDepthOverride={onSetHoleDepthOverride} />)
+-    const depth = screen.getByPlaceholderText('7.25')
+-    fireEvent.change(depth, { target: { value: '8' } })
+-    fireEvent.blur(depth)
+-    expect(onSetHoleDepthOverride).toHaveBeenCalledWith('placed', 'hole', 7.25)
++      selectedHole={{ id: 'hole', x: 1, y: 1, radius: 2, shape: 'cylinder' }} />)
++    // the shape summary and remove button stay; no depth spinbutton sits in the toolbar
++    expect(screen.getByText('cylinder r=2.0mm')).toBeTruthy()
++    expect(screen.queryByRole('spinbutton')).toBeNull()
+   })
+ })
+diff --git a/frontend/src/components/BinEditorToolbar.rotation.test.tsx b/frontend/src/components/BinEditorToolbar.rotation.test.tsx
+index f111c43..8935c12 100644
+--- a/frontend/src/components/BinEditorToolbar.rotation.test.tsx
++++ b/frontend/src/components/BinEditorToolbar.rotation.test.tsx
+@@ -33,7 +33,6 @@ const baseProps = {
+   defaultCutoutDepth: 20,
+   maxCutoutDepth: 20,
+   onSetCutoutDepthOverride: () => {},
+-  onSetHoleDepthOverride: () => {},
+ }
+ 
+ describe('bin editor rotation readout and quarter-turn steps', () => {
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index 6ab2d74..623cfd5 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -100,8 +100,6 @@ interface Props {
+   selectedLabel: TextLabel | null
+   selectedHole: FingerHole | null
+   selectedHoleToolId: string | null
+-  // the default depth a selected cutout inherits from its holder tool (override, else thickness)
+-  selectedHoleToolDepth?: { depth: number; measured: boolean } | null
+   onEditTool?: (toolId: string) => void
+   onRemoveTool: () => void
+   onRemoveLabel: () => void
+@@ -113,7 +111,6 @@ interface Props {
+   defaultCutoutDepth: number
+   maxCutoutDepth: number
+   onSetCutoutDepthOverride: (toolId: string, depth: number | null) => void
+-  onSetHoleDepthOverride: (toolId: string, holeId: string, depth: number | null) => void
+   onRemoveHole?: () => void
+   onAddChannel?: () => void
+   onRotateTool?: (toolId: string, deltaDeg: number) => void
+@@ -172,7 +169,6 @@ export function BinEditorToolbar({
+   selectedLabel,
+   selectedHole,
+   selectedHoleToolId,
+-  selectedHoleToolDepth,
+   onEditTool,
+   onRemoveTool,
+   onRemoveLabel,
+@@ -184,7 +180,6 @@ export function BinEditorToolbar({
+   defaultCutoutDepth,
+   maxCutoutDepth,
+   onSetCutoutDepthOverride,
+-  onSetHoleDepthOverride,
+   onRemoveHole,
+   onAddChannel,
+   onRotateTool,
+@@ -414,20 +409,6 @@ export function BinEditorToolbar({
+               ? ` ${(selectedHole.radius * 2).toFixed(0)}mm`
+               : ` r=${selectedHole.radius.toFixed(1)}mm`}
+           </span>
+-          <div
+-            className="flex items-center gap-1 text-[10px] text-text-muted"
+-            title={`Cutout depth (mm). Default: ${clampPocketDepth(selectedHoleToolDepth?.depth ?? defaultCutoutDepth, maxCutoutDepth).toFixed(2)}mm. Max: ${maxCutoutDepth.toFixed(2)}mm. Set deeper than the tool to clear protruding features.`}
+-          >
+-            <span>Depth</span>
+-            <DepthInput
+-              value={selectedHole.depth_override}
+-              defaultDepth={selectedHoleToolDepth?.depth ?? defaultCutoutDepth}
+-              defaultLabel={selectedHoleToolDepth?.measured ? `Measured ${selectedHoleToolDepth.depth.toFixed(1)} mm` : undefined}
+-              maxDepth={maxCutoutDepth}
+-              onCommit={(d) => onSetHoleDepthOverride(selectedHoleToolId, selectedHole.id, d)}
+-              resetKey={`hole:${selectedHoleToolId}:${selectedHole.id}`}
+-            />
+-          </div>
+           {onRemoveHole && (
+             <button
+               type="button"
+diff --git a/frontend/src/components/CutoutParamFields.tsx b/frontend/src/components/CutoutParamFields.tsx
+index 993d8dd..0d4b0c7 100755
+--- a/frontend/src/components/CutoutParamFields.tsx
++++ b/frontend/src/components/CutoutParamFields.tsx
+@@ -4,6 +4,8 @@ import type { FingerHole } from '@/types'
+ import { cutoutShapeLabel, isRectangularCutout, roundedSquareRadius } from '@/lib/cutouts'
+ import { NumericInput } from '@/components/NumericInput'
+ import { HelpTip } from '@/components/HelpTip'
++import { DepthInput } from '@/components/BinEditorToolbar'
++import { clampPocketDepth } from '@/lib/pocketDepth'
+ import { RECOMMENDED_CUTOUTS, recommendationForShape, recommendedPatch, type CutoutRecommendationId } from '@/lib/recommendedCutouts'
+ 
+ const fieldInput = 'w-full px-1 py-1 bg-elevated border border-border-subtle rounded-[6px] text-text-primary text-[11px] text-center outline-none focus:border-accent'
+@@ -35,18 +37,32 @@ function Field({ label, value, min, max, step, title, onCommit }: {
+   )
+ }
+ 
++/** the bin editor's cutout-depth control: the DepthInput it already used, shown with the
++ *  typed fields instead of in the toolbar */
++export interface CutoutDepthField {
++  value: number | null | undefined
++  defaultDepth: number
++  maxDepth: number
++  onCommit: (depth: number | null) => void
++  resetKey: string
++  defaultLabel?: string
++}
++
+ /**
+  * The typed parameters of a selected cutout: Length/Thickness for the pill, Width/Height for
+  * the rounded square, Radius for the sphere, Side for a square, plus Rotation on the
+  * rectangular shapes and the rounded-square corner. Shared by the bin editor's floating
+  * side panel; every edit is passed up as a partial patch so the caller applies the same
+- * clamping and mirroring rules as a drag.
++ * clamping and mirroring rules as a drag. The bin editor also passes `depth`, the cutout's
++ * depth into the bin, so it sits with the other fields.
+  */
+-export function CutoutParamFields({ hole, onEdit, recommended }: {
++export function CutoutParamFields({ hole, onEdit, recommended, depth }: {
+   hole: FingerHole
+   onEdit: (patch: Partial<FingerHole>) => void
+   /** which recommendation to offer; defaults to the one for the cutout's shape */
+   recommended?: CutoutRecommendationId | null
++  /** the cutout's depth into the bin; omitted by the tool editor (it has no bin depth) */
++  depth?: CutoutDepthField
+ }) {
+   const shape = hole.shape
+   const rec = recommended === null ? null
+@@ -123,6 +139,30 @@ export function CutoutParamFields({ hole, onEdit, recommended }: {
+           onCommit={v => onEdit({ rotation: v })}
+         />
+       )}
++      {depth && (
++        <div className="col-span-2 flex flex-col gap-0.5 text-[9px] uppercase tracking-wide text-text-muted">
++          <span className="flex items-center">
++            Depth
++            <HelpTip
++              label="the cutout depth"
++              text={<>How deep this cutout is cut into the bin (mm). Empty inherits the
++                {depth.defaultLabel ? ` ${depth.defaultLabel.toLowerCase()}` : " bin's cutout depth"} —
++                {clampPocketDepth(depth.defaultDepth, depth.maxDepth).toFixed(2)} mm. The deepest cut is
++                {depth.maxDepth.toFixed(2)} mm; set it deeper than the tool to clear protruding features.</>}
++            />
++          </span>
++          <div className="flex items-center gap-1">
++            <DepthInput
++              value={depth.value}
++              defaultDepth={depth.defaultDepth}
++              maxDepth={depth.maxDepth}
++              defaultLabel={depth.defaultLabel}
++              onCommit={depth.onCommit}
++              resetKey={depth.resetKey}
++            />
++          </div>
++        </div>
++      )}
+       {rec && (
+         <div className="col-span-2 mt-0.5 flex flex-col gap-0.5 border-t border-border-subtle pt-1.5">
+           <button

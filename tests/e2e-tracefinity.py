@@ -478,6 +478,38 @@ def main() -> int:
             )
             check("nested pockets keep the padding from the bin wall", wall_ok, f"pockets {bx0:.2f},{by0:.2f},{bx1:.2f},{by1:.2f} in bin {gx*42:.1f}x{gy*42:.1f} (inset {inset}, pad {pad})")
 
+            # a tool's finger holes are part of its keep-out: the fixture tool's stadium slot
+            # at its bottom edge reaches past the outline, so a packer that ignores cutouts
+            # pushes the slot through the wall (M59)
+            def _hole_margin(placed_tools, cfg, pad_mm):
+                """Smallest wall margin of any finger-hole footprint, and the margin it needs."""
+                clr = float(cfg.get("cutout_clearance", 1.0))
+                need_mm = inset + clr + pad_mm
+                w_mm = float(cfg["grid_x"]) * 42.0
+                h_mm = float(cfg["grid_y"]) * 42.0
+                worst = None
+                for pt in placed_tools:
+                    for fh in pt.get("finger_holes") or []:
+                        r_mm = float(fh.get("radius") or 0.0)
+                        rot = math.radians(float(fh.get("rotation") or 0.0))
+                        if (fh.get("shape") or "circle") in ("circle", "cylinder"):
+                            ex = ey = r_mm
+                        else:
+                            hw = float(fh.get("width") or r_mm * 2) / 2.0
+                            hh = float(fh.get("height") or r_mm * 2) / 2.0
+                            ex = abs(hw * math.cos(rot)) + abs(hh * math.sin(rot))
+                            ey = abs(hw * math.sin(rot)) + abs(hh * math.cos(rot))
+                        m = min(fh["x"] - ex, fh["y"] - ey, w_mm - (fh["x"] + ex), h_mm - (fh["y"] + ey))
+                        worst = m if worst is None else min(worst, m)
+                return worst, need_mm
+
+            nm, nn = _hole_margin(nested["placed_tools"], ncfg, pad)
+            check(
+                "nest keeps the tool's finger holes inside the wall keep-out",
+                nm is not None and nm >= nn - 1e-6,
+                f"smallest finger-hole margin {nm} mm (needs {nn:.2f} mm)",
+            )
+
             # the cut pockets as the generator makes them (smoothed outline + clearance):
             # measure the rib on those, since smoothing moves the edge by up to a millimetre
             cut_gap = None
@@ -553,6 +585,12 @@ def main() -> int:
                     for b in (pk.bounds for pk in opockets)
                 )
                 check("optimise layout keeps the padding from the wall", owalls, f"{[tuple(round(v, 2) for v in pk.bounds) for pk in opockets]} in {wgx*42:.1f}x{wgy*42:.1f}")
+                om, on = _hole_margin(opt_w["placed_tools"], ocfg, pad)
+                check(
+                    "optimise layout keeps the tool's finger holes inside the wall keep-out",
+                    om is not None and om >= on - 1e-6,
+                    f"smallest finger-hole margin {om} mm (needs {on:.2f} mm)",
+                )
 
                 code, opt_t = api.json("POST", f"/api/bins/{nid}/optimise", {"padding": pad, "orientation": "tall"})
                 tcfg = (opt_t.get("bin_config") or {}) if code == 200 else {}

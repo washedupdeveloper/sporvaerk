@@ -190,7 +190,8 @@ cutout moves by dragging, resizes from its handles and — for the pill and the 
 10 px rotation button) whatever the zoom or window size.
 
 **Cutouts in the bin view.** In the bin editor each finger hole is its own body: click it
-to select it (the toolbar shows its depth field and a **Remove cutout** button) — the cutout
+to select it (its parameter panel shows its depth field beside the typed sizes and the toolbar
+a **Remove cutout** button) — the cutout
 stays selected after the press is released, so its handles are there to resize and rotate it,
 and only a click on the empty canvas clears the selection — drag it to
 move just that cutout — the tool outline and the other cutouts stay put, and the move snaps
@@ -211,7 +212,9 @@ a resize stops growing where the wall keep-out or another tool's padding is reac
 turn that would cross a limit is not applied. The same parameters can be typed: a selected
 cutout (or channel) opens a small parameter panel at the right edge — Length and Thickness
 for a pill, Width and Height for the rounded square (plus Corner), Side for a square, Radius
-for a sphere, and Rotation for the rectangular shapes. Type a value and press Enter; it is
+for a sphere, Rotation for the rectangular shapes and, for a tool's cutout, its Depth into the
+bin (empty inherits the tool's thickness or the bin's cutout depth, with a **Default** chip and
+a reset). Type a value and press Enter; it is
 floored and clamped like the grips, keeping the cutout's centre where it is.
 
 **Finger channels (several tools, one slot).** A channel is a finger slot that belongs to
@@ -413,6 +416,14 @@ Two helpers sit in the bin editor (upstream has neither; they come from
   lets you choose 4×3 or 3×4 (padding 0), 5×3 or 3×5 (padding 2) and 5×4 or 4×5
   (clearance 5 / padding 5). The call is `POST /api/bins/{id}/optimise` with
   `{"padding": 2, "orientation": "wide"|"tall"}`.
+
+A tool's finger holes are part of its keep-out in the layout: a dish or notch that reaches
+past the outline is packed with it, so it keeps the same wall margin (`inset + clearance +
+padding`) and the same outline gap (`2 × clearance + padding`) to another tool as the outline
+does, and the grid grows to hold it — Nest tools and Optimise layout never push a cutout
+through the wall. Auto-size and adding a tool measure the tool's outline and its cutouts
+together, and the padding warning below counts a cutout in the wall margin or too close to
+another tool as a violation.
 
 The padding is also a constraint while you edit. The canvas draws each tool's pocket band
 and keep-out halo and a dashed boundary the outline may not cross
