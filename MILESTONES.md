@@ -1028,3 +1028,28 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   5 failed across the three files that existed.
 - `tracefinity-surface` greps `capture:"environment"` and `No live preview` in the bundle.
 - New patch `tracefinity-phone-camera.patch`, last in the chain.
+
+## M62 - a photo whose paper was not found says so (done)
+
+- Measured on the owner's phone upload (`4032x2268`, session `126e725b`): the sheet's bottom
+  edge sits 38 px from the frame; the detector's frame-edge guard rejects any candidate whose
+  box comes within 2 % of the border (45 px; 90 px in the bright-region path), so
+  `detect_paper_corners` returned `None`, `corner_source` was `none`, and the editor silently
+  painted the assumed 10 % inset quad as a detection - 740 px off on the right edge. Padding
+  the same file 5 % detects it correctly.
+- `lib/constants.ts`: the copy lives once - `PAPER_NOT_FOUND_TITLE`, `PAPER_NOT_FOUND_BODY`,
+  `SHEET_GAP_HINT`.
+- `app/trace/[id]/page.tsx`: on the corners step in the paper scale mode a session with no
+  `detected_corners` and no station shows a warning notice that the four handles are a guess;
+  detected or station corners stay silent; `redetectCorners` now records `detected_corners` on
+  the session so a successful redetect drops the notice; the measure mode never shows it.
+- `app/trace/page.tsx` and `components/ImageUploader.tsx`: `SHEET_GAP_HINT` where the phone
+  camera app is offered (a live camera shows neither).
+- tests: `app/trace/[id]/page.test.tsx` +5 (36), `app/trace/page.test.tsx` +1 (36),
+  `ImageUploader.test.tsx` +1 (6). Red before the change: 4 failed across 3 files.
+- `tracefinity-surface` greps `find the paper in this photo` and
+  `small gap of table around the sheet`.
+- New patch `tracefinity-paper-not-found-notice.patch`, last in the chain.
+- Not a detector change: relaxing the guard measured 40-50 px corner error (2 % scale) on
+  this file versus <=8 px for all five fixture photos - reworking the closing kernel is its
+  own change.

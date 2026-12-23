@@ -73,6 +73,7 @@ let
       ./../patches/tracefinity-cutout-depth-panel.patch
       ./../patches/tracefinity-cutouts-in-the-packer.patch
       ./../patches/tracefinity-phone-camera.patch
+      ./../patches/tracefinity-paper-not-found-notice.patch
     ];
   };
 
@@ -332,6 +333,10 @@ in
           # capture page's own copy for a phone without a live camera
           grep -rq 'capture:"environment"' ${frontend}
           grep -rq 'No live preview' ${frontend}
+          # a photo whose paper was not found says so, and the phone camera app is told
+          # to leave a gap of table around the sheet
+          grep -rq 'find the paper in this photo' ${frontend}
+          grep -rq 'small gap of table around the sheet' ${frontend}
           test -f ${frontend}/public/favicon.ico
           test -f ${frontend}/public/favicon-32.png
           test -f ${frontend}/public/apple-touch-icon.png

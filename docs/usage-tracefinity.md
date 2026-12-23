@@ -488,6 +488,14 @@ still applies server-side. What still needs HTTPS or localhost is everything dra
 live frame: the preview itself, the capture-area overlay and **Skip to Save** from a frame
 (on a phone the loop flow's Skip to Save takes the camera-app photo instead).
 
+**Leave a gap of table around the sheet.** The corner detector drops a sheet whose box
+comes close to the picture's border, and the phone's camera app has no preview to frame
+against -- so a shot that fills the frame edge to edge loses its sheet: the corners step
+then opens on a guess. When that happens it says so ("We couldn't find the paper in this
+photo"): drag the four handles onto the paper's corners, or retake with a small gap of
+table around the sheet (the phone capture page and the uploader on a phone both ask for
+that gap before you shoot). **Redetect Corners** drops the notice once it finds the sheet.
+
 ## Back up and restore
 
 Stop the launcher, copy `storage/` from the data dir. Restoring is copying it back. Editing

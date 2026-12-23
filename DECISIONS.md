@@ -90,6 +90,7 @@ The shot uploads as a file - it keeps its EXIF, so the camera distance check run
 station still applies server-side. The live preview, capture-area overlay and camera-frame
 Skip to Save keep needing HTTPS or localhost. Desktop stays unchanged. | Adding a service
 worker/PWA (a manifest, a service worker, a certificate the phone trusts - the HTTPS option chosen against); giving up the camera and keeping the library picker only; drawing the capture area over a stalled photo | change `m61-phone-camera`; `lib/camera.test.ts`; `CameraInput.test.tsx`; `ImageUploader.test.tsx` +2; `app/trace/page.test.tsx` +3 |
+| What does the app do when the corner detector finds no paper? | **Say so.** A session with no `detected_corners` and no station shows, on the corners step in the paper scale mode, "We couldn't find the paper in this photo" and that the four handles are a guess (`PAPER_NOT_FOUND_TITLE`/`PAPER_NOT_FOUND_BODY` in `lib/constants.ts`); the phone camera-app path shows `SHEET_GAP_HINT` (leave a gap of table around the sheet) before the shot. Redetect writes `detected_corners` and drops the notice. | Relaxing the detector's frame-edge guard (measured: accepts the phone framing but corners land 40-50 px off; the 2 % close merges bottom-row specks, `minAreaRect` overshoots to y=2338); a PWA or HTTPS preview so the phone can frame against a live overlay; leaving the assumption silent | `app/trace/[id]/page.test.tsx` +5; `app/trace/page.test.tsx` +1; `ImageUploader.test.tsx` +1 |
 
 ## Still open (working default unless the owner vetoes)
 

@@ -1,0 +1,250 @@
+diff --git a/frontend/src/app/trace/[id]/page.test.tsx b/frontend/src/app/trace/[id]/page.test.tsx
+index 5bf61bf..ed4033c 100644
+--- a/frontend/src/app/trace/[id]/page.test.tsx
++++ b/frontend/src/app/trace/[id]/page.test.tsx
+@@ -166,7 +166,7 @@ async function renderSaveStep(photoStations: boolean, query: string) {
+   await screen.findByRole('heading', { name: 'Select Tools' })
+ }
+ 
+-async function renderCornersStep(session: typeof uploadedSession, query = 'capture=1', options = 3) {
++async function renderCornersStep(session: Record<string, unknown>, query = 'capture=1', options = 3) {
+   mocks.searchParams = new URLSearchParams(query)
+   mocks.getSession.mockResolvedValue(session)
+   render(<TracePage />)
+@@ -644,3 +644,47 @@ describe('trace editor choose another photo', () => {
+     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/trace/session-2'))
+   })
+ })
++
++describe('paper not found', () => {
++  const noCorners = { ...uploadedSession, corners: null, detected_corners: null }
++
++  it('says the handles are a guess when the detector found no paper', async () => {
++    await renderCornersStep(noCorners, 'capture=1', 1)
++
++    expect(screen.getByText(`We couldn't find the paper in this photo`)).toBeTruthy()
++    expect(screen.getByText(/The four handles are a guess/)).toBeTruthy()
++    expect(screen.getByText(/a small gap of table around the sheet/)).toBeTruthy()
++  })
++
++  it('keeps quiet when the corners came from the detector', async () => {
++    await renderCornersStep(uploadedSession, 'capture=1', 1)
++
++    expect(screen.queryByText(`We couldn't find the paper in this photo`)).toBeNull()
++  })
++
++  it('keeps quiet when a station supplied the corners without a detection of its own', async () => {
++    mocks.listPhotoStations.mockResolvedValue([desk])
++    mocks.listPhotoStationSuggestions.mockResolvedValue({ suggestions: [suggestion(desk)], station_count: 1 })
++    await renderCornersStep({ ...noCorners, corners: stationCorners, station_id: 'station-1' }, 'capture=1', 2)
++
++    expect(screen.queryByText(`We couldn't find the paper in this photo`)).toBeNull()
++  })
++
++  it('drops the notice once Redetect finds the paper', async () => {
++    mocks.redetectCorners.mockResolvedValue({ corners: mocks.movedCorners })
++    await renderCornersStep(noCorners, 'capture=1', 1)
++    expect(screen.getByText(/The four handles are a guess/)).toBeTruthy()
++
++    fireEvent.click(screen.getByRole('button', { name: 'Redetect Corners' }))
++
++    await waitFor(() => expect(screen.queryByText(/The four handles are a guess/)).toBeNull())
++  })
++
++  it('says nothing in the measure mode, which does not use paper corners', async () => {
++    await renderCornersStep(noCorners, 'capture=1', 1)
++
++    fireEvent.click(screen.getByRole('button', { name: 'Measure' }))
++
++    expect(screen.queryByText(/The four handles are a guess/)).toBeNull()
++  })
++})
+diff --git a/frontend/src/app/trace/[id]/page.tsx b/frontend/src/app/trace/[id]/page.tsx
+index 452a4db..597493f 100644
+--- a/frontend/src/app/trace/[id]/page.tsx
++++ b/frontend/src/app/trace/[id]/page.tsx
+@@ -18,6 +18,7 @@ import { getPreferredTracerId, rememberTracerId } from '@/lib/tracerPreference'
+ import { useTheme } from '@/hooks/useTheme'
+ import { CornersHint, TraceHint, EditHint } from '@/components/OnboardingIllustrations'
+ import { PhotoWarningsBanner } from '@/components/PhotoWarningsBanner'
++import { PAPER_NOT_FOUND_BODY, PAPER_NOT_FOUND_TITLE } from '@/lib/constants'
+ import { StepBar } from '@/components/StepBar'
+ import type { PaperSize, PhotoWarning, Point, Polygon, Session, PhotoStation, PhotoStationSuggestion } from '@/types'
+ 
+@@ -238,6 +239,7 @@ function usePhotoStations({
+       setSession((current) => current ? {
+         ...current,
+         corners: result.corners,
++        detected_corners: result.corners,
+         paper_size: current.paper_size || paperSize,
+         station_id: null,
+       } : current)
+@@ -472,6 +474,9 @@ export default function TracePage() {
+     setIncludedPolygons(new Set(polygons.map((poly) => poly.id)))
+   }, [skipToSaveRequested, step, polygons, setIncludedPolygons])
+ 
++  // no corners were detected and no station supplied them: the handles on screen are the
++  // editor's inset guess until somebody places them on the paper
++  const cornersAssumed = session !== null && !session.detected_corners?.length && !session.station_id
+   const singleTracer = tracers.length <= 1
+   const referencePx = referencePoints.length === 2
+     ? Math.hypot(referencePoints[1].x - referencePoints[0].x, referencePoints[1].y - referencePoints[0].y)
+@@ -839,6 +844,12 @@ export default function TracePage() {
+ 
+           {step === 'corners' && (
+             <div className="space-y-3">
++              {cornersAssumed && scaleMode === 'paper' && (
++                <Alert variant="warning">
++                  <p className="font-medium">{PAPER_NOT_FOUND_TITLE}</p>
++                  <p className="mt-1">{PAPER_NOT_FOUND_BODY}</p>
++                </Alert>
++              )}
+               <CornersHint />
+               <div>
+                 <span className="text-xs text-text-primary tracking-[0.3px]">Scale from</span>
+diff --git a/frontend/src/app/trace/page.test.tsx b/frontend/src/app/trace/page.test.tsx
+index 88ee24b..367a1e1 100644
+--- a/frontend/src/app/trace/page.test.tsx
++++ b/frontend/src/app/trace/page.test.tsx
+@@ -708,6 +708,25 @@ describe('camera app on the phone', () => {
+     expect(screen.queryByRole('button', { name: /^Capture$/ })).toBeNull()
+     expect(screen.getByText('No live preview')).toBeTruthy()
+     expect(screen.getByText(/keeps its EXIF, so the camera distance check runs/)).toBeTruthy()
++    expect(screen.getByText(/Leave a small gap of table around the sheet/)).toBeTruthy()
++  })
++
++  it('keeps the gap hint off a desktop that has the live camera', async () => {
++    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: mocks.getUserMedia } })
++    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
++    Object.defineProperty(window, 'matchMedia', {
++      configurable: true,
++      value: vi.fn().mockImplementation((query: string) => ({
++        matches: false,
++        addEventListener: vi.fn(),
++        removeEventListener: vi.fn(),
++      })),
++    })
++
++    render(<CapturePage />)
++
++    await readyButton(/^Capture$/)
++    expect(screen.queryByText(/Leave a small gap of table around the sheet/)).toBeNull()
+   })
+ 
+   it('uploads the photo the camera app handed back, with the selected station', async () => {
+diff --git a/frontend/src/app/trace/page.tsx b/frontend/src/app/trace/page.tsx
+index 9d05351..af91823 100644
+--- a/frontend/src/app/trace/page.tsx
++++ b/frontend/src/app/trace/page.tsx
+@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
+ import { Camera, Crop, Loader2, SkipForward, Upload } from 'lucide-react'
+ import { Alert } from '@/components/Alert'
+ import { CameraInput } from '@/components/CameraInput'
++import { SHEET_GAP_HINT } from '@/lib/constants'
+ import { CaptureAreaOverlay } from '@/components/CaptureAreaOverlay'
+ import { PHOTO_GUIDE_URL } from '@/components/PhotoWarningsBanner'
+ import { StepBar } from '@/components/StepBar'
+@@ -533,6 +534,9 @@ function CapturePageContent() {
+           </div>
+ 
+           <div className="p-3 md:mt-auto space-y-2">
++            {cameraApp && (
++              <p className="text-[11px] leading-snug text-text-muted">{SHEET_GAP_HINT}</p>
++            )}
+             {canSkipToSave && (cameraApp ? (
+               <CameraInput
+                 onFile={(file) => uploadFile(file, true)}
+diff --git a/frontend/src/components/ImageUploader.test.tsx b/frontend/src/components/ImageUploader.test.tsx
+index 072172f..9cf601a 100644
+--- a/frontend/src/components/ImageUploader.test.tsx
++++ b/frontend/src/components/ImageUploader.test.tsx
+@@ -100,4 +100,11 @@ describe('ImageUploader on a phone without a live camera', () => {
+     expect(openPicker).toHaveBeenCalledTimes(1)
+     expect((openPicker.mock.instances[0] as unknown as HTMLInputElement).getAttribute('capture')).toBeNull()
+   })
++
++  it('tells the phone to leave a gap of table around the sheet', async () => {
++    render(<ImageUploader onUpload={() => {}} />)
++
++    await screen.findByRole('button', { name: 'Take photo' })
++    expect(screen.getByText(/Leave a small gap of table around the sheet/)).toBeTruthy()
++  })
+ })
+diff --git a/frontend/src/components/ImageUploader.tsx b/frontend/src/components/ImageUploader.tsx
+index 118ea5b..f8ce66b 100644
+--- a/frontend/src/components/ImageUploader.tsx
++++ b/frontend/src/components/ImageUploader.tsx
+@@ -5,6 +5,7 @@ import { Camera, Upload } from 'lucide-react'
+ import { CameraInput } from '@/components/CameraInput'
+ import { useReducedMotion } from '@/hooks/useReducedMotion'
+ import { useCameraApp } from '@/hooks/useCameraApp'
++import { SHEET_GAP_HINT } from '@/lib/constants'
+ 
+ function UploadIllustration({ reduceMotion }: { reduceMotion: boolean }) {
+   const anim = reduceMotion ? '' : 'upload-anim'
+@@ -277,24 +278,27 @@ export function ImageUploader({ onUpload, onCaptureRequest, disabled }: Props) {
+                 </button>
+               </div>
+             ) : cameraApp ? (
+-              <div className="flex flex-col sm:flex-row gap-2 justify-center sm:justify-start">
+-                <CameraInput
+-                  onFile={onUpload}
+-                  disabled={disabled}
+-                  className={`${PRIMARY_ACTION} disabled:opacity-50 disabled:cursor-not-allowed`}
+-                >
+-                  <Camera className="w-4 h-4" />
+-                  Take photo
+-                </CameraInput>
+-                <button
+-                  type="button"
+-                  onClick={openFilePicker}
+-                  className="min-h-11 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-elevated border border-border-subtle text-text-primary text-sm font-semibold hover:bg-glass-hover transition-colors cursor-pointer"
+-                >
+-                  <Upload className="w-4 h-4" />
+-                  Upload photo
+-                </button>
+-              </div>
++              <>
++                <div className="flex flex-col sm:flex-row gap-2 justify-center sm:justify-start">
++                  <CameraInput
++                    onFile={onUpload}
++                    disabled={disabled}
++                    className={`${PRIMARY_ACTION} disabled:opacity-50 disabled:cursor-not-allowed`}
++                  >
++                    <Camera className="w-4 h-4" />
++                    Take photo
++                  </CameraInput>
++                  <button
++                    type="button"
++                    onClick={openFilePicker}
++                    className="min-h-11 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-elevated border border-border-subtle text-text-primary text-sm font-semibold hover:bg-glass-hover transition-colors cursor-pointer"
++                  >
++                    <Upload className="w-4 h-4" />
++                    Upload photo
++                  </button>
++                </div>
++                <p className="mt-3 text-xs text-text-muted">{SHEET_GAP_HINT}</p>
++              </>
+             ) : (
+               <button type="button" onClick={openFilePicker} className={PRIMARY_ACTION}>
+                 <Upload className="w-4 h-4" />
+diff --git a/frontend/src/lib/constants.ts b/frontend/src/lib/constants.ts
+index 3fa1832..54e4055 100644
+--- a/frontend/src/lib/constants.ts
++++ b/frontend/src/lib/constants.ts
+@@ -14,6 +14,15 @@ export const ZOOM_FACTOR = 1.15
+ export const DEFAULT_CUTOUT_DEPTH = 20
+ export const DOCS_BASE_URL = 'https://github.com/tracefinity/tracefinity/blob/main/docs'
+ 
++// A photo whose paper the detector could not find: the corners step opens on an inset
++// guess, and the phone's camera app is told to leave a gap of table around the sheet
++// (the detector drops a sheet whose box comes near the picture's edge).
++export const PAPER_NOT_FOUND_TITLE = `We couldn't find the paper in this photo`
++export const PAPER_NOT_FOUND_BODY =
++  `The four handles are a guess. Drag them onto the paper's corners, or retake the photo with a small gap of table around the sheet.`
++export const SHEET_GAP_HINT =
++  `Leave a small gap of table around the sheet — a sheet that touches the edge of the picture can't be found.`
++
+ // Bin geometry is generated in full before bed-size splitting. Keep the
+ // resource ceiling tied to total grid cells while allowing long, narrow bins.
+ export const MIN_GRID_UNITS = 1
