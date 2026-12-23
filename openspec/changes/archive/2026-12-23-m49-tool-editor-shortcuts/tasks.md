@@ -21,4 +21,5 @@
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 73 files / 645 tests passed |
 | Patch chain | 32 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; 28 checks built; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
-| Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
+| Live (phoenix) | `nix flake update sporvaerk` to `d5707cc`, `sudo nixos-rebuild switch --flake .#workstation` (phoenix `ac3641d`), `systemctl is-active sporvaerk-tracefinity` | active; `/health` 200; system `bjsvazm4d5flbkxmh2378djr70d24ryz-nixos-system-workstation-26.11.20261020.5adc508` |
+| Live bundle | served `_next/static/chunks/32mqc23bvg_1a.js` (200, 59,335 B) | byte-identical to the store build; carries `Select and drag vertices / cutouts · V` once, `aria-keyshortcuts` 13× |
