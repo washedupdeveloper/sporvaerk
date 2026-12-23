@@ -22,3 +22,4 @@
 | Uploader phone card: the gap hint | `pnpm exec vitest run src/components/ImageUploader.test.tsx` | 6 passed |
 | Types | `pnpm exec tsc --noEmit` | TSC=0 |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; tracefinity-frontend-tests 55 files / 458 tests; tracefinity-surface PASS |
+| Live | phoenix `flake.lock` → `348d3b0` (`457a241`); `nixos-rebuild switch` | system `bf34k2yidj66d3kazqcy5sji9yybr8yj`; `sporvaerk-tracefinity` active; `ss` → `LISTEN 0.0.0.0:42069`; `/health` 200; `/api/auth/status` → `{"mode":"native","setup_required":false,"authenticated":false}`; served chunk `07x88g0dkvaw3.js` carries `Leave a small gap of table around the sheet` and `find the paper in this photo`, md5 `5eed554c8c18777bbace2177a4b7b039` equal to the store build |
