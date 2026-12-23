@@ -124,6 +124,23 @@ on the tool — drag it out from the edge or the middle of the canvas. With a pi
 selected, the **Printable notch · 40 × 24 mm** button snaps its length and thickness back
 to the standard finger notch.
 
+**Recommended cutout sizes.** Every default cutout size is a recommendation sized to the
+hand that uses it, and the UI says so:
+
+| Cutout | Default | Sized for |
+| --- | --- | --- |
+| Pill (finger slot) | 40 × 24 mm | a bare hand or a work glove — 24 mm clears a 95th-percentile finger (~18 mm) plus a glove (~+4 mm); 40 mm lets the pad pull up and under |
+| Finger notch (pinch notch) | 44 × 26 mm | a bare hand or a work glove — thumb and index pads side by side |
+| Channel | 60 × 26 mm | the same 26 mm hand rule; 60 mm bridges a pocket edge |
+| Sphere (ball dish) | 30 mm | a fingertip — the opening at the surface is ~28–30 mm |
+| Rounded square | 20 × 20 mm | nothing in particular — the general-purpose cutout |
+
+The cutout menu shows these sizes and their titles say what they fit; the selected cutout's
+panel offers **Use recommended · <size>** with the same explanation behind a `?`. A tool
+with no cutout yet opens with a one-time coach offering the recommended finger notch (Add
+it, or Not now — it does not come back). Nothing is locked: drag for any size or type exact
+numbers in the panel.
+
 **Floating panels.** The tool editor page's cards sit in two columns: the breadcrumb and the
 Projects card on the left, the Side profile card on the right. The selected cutout's
 parameter panel opens in the right column under Side profile, so the panels stack and never

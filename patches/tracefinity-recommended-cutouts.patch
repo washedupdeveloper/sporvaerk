@@ -1,0 +1,576 @@
+diff --git a/frontend/src/components/BinEditor.cutoutParams.test.tsx b/frontend/src/components/BinEditor.cutoutParams.test.tsx
+index d847086..771c0d5 100644
+--- a/frontend/src/components/BinEditor.cutoutParams.test.tsx
++++ b/frontend/src/components/BinEditor.cutoutParams.test.tsx
+@@ -108,8 +108,29 @@ describe('BinEditor cutout parameter panel', () => {
+   it('sets the selected pill to the printable 40 x 24 notch in one click', () => {
+     const { selectHole, holes } = setup(makeTools(stadium(63, 42, { width: 52, height: 30 })))
+     selectHole()
+-    fireEvent.click(screen.getByRole('button', { name: /Printable notch/ }))
++    fireEvent.click(screen.getByRole('button', { name: /Use recommended/ }))
+     expect(holes()[0]).toMatchObject({ width: 40, height: 24, radius: 20 })
+   })
+ 
++  it('names the recommended size and the hand it is based on', () => {
++    const { selectHole, panel, container } = setup(makeTools(stadium(63, 42, { width: 52, height: 30 })))
++    selectHole()
++    expect(panel()!.textContent).toContain('Use recommended · 40 × 24 mm')
++    expect(panel()!.textContent).toContain('Fits a bare hand or a work glove')
++    expect(container.querySelector('[data-testid="cutout-params"] button[aria-label="About the recommended size"]')).toBeTruthy()
++  })
++
++  it('offers the recommended 30 mm dish on a sphere cutout', () => {
++    const { container, holes } = setup(makeTools({ id: 'h1', x: 63, y: 42, radius: 4, rotation: 0, shape: 'circle' }))
++    // a sphere cutout is drawn as a circle: select it through the generic shape query
++    const shape = container.querySelector('svg circle[fill="rgb(51, 65, 85)"]')!
++    fireEvent.mouseDown(shape)
++    fireEvent.mouseUp(window)
++    fireEvent.click(shape)
++    const button = screen.getByRole('button', { name: 'Use recommended · 30 mm' })
++    expect(button.getAttribute('title')).toContain('a fingertip')
++    fireEvent.click(button)
++    expect(holes()[0]).toMatchObject({ shape: 'circle', radius: 15 })
++  })
++
+ })
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 571cc4f..7bb9bb5 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -949,7 +949,7 @@ export function BinEditor({
+           <div className="mb-1.5 flex items-center justify-between">
+             <CutoutParamTitle hole={selectedHole} />
+           </div>
+-          <CutoutParamFields hole={selectedHole} onEdit={updateSelectedHole} />
++          <CutoutParamFields hole={selectedHole} onEdit={updateSelectedHole} recommended={selection?.type === 'hole' && selection.toolId === CHANNELS_ID ? 'channel' : undefined} />
+         </div>
+       )}
+       <BinEditorCanvas
+diff --git a/frontend/src/components/CutoutCoach.test.tsx b/frontend/src/components/CutoutCoach.test.tsx
+new file mode 100644
+index 0000000..eaadbcb
+--- /dev/null
++++ b/frontend/src/components/CutoutCoach.test.tsx
+@@ -0,0 +1,44 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { COACH_KEY, CutoutCoach } from './CutoutCoach'
++
++beforeEach(() => window.localStorage.clear())
++afterEach(() => { cleanup(); window.localStorage.clear() })
++
++describe('CutoutCoach', () => {
++  it('offers the recommended finger notch with the hand it is sized for', () => {
++    render(<CutoutCoach onAdd={vi.fn()} />)
++    const coach = screen.getByTestId('cutout-coach')
++    expect(coach.textContent).toContain('44 × 26 mm')
++    expect(coach.textContent).toContain('a bare hand or a work glove')
++    expect(screen.getByRole('button', { name: 'Add the recommended notch' })).toBeTruthy()
++    expect(screen.getByRole('button', { name: 'Not now' })).toBeTruthy()
++  })
++
++  it('explains the number behind the size in a "?" tooltip', () => {
++    render(<CutoutCoach onAdd={vi.fn()} />)
++    expect(screen.getByRole('button', { name: 'About the recommended notch' })).toBeTruthy()
++    expect(screen.getByRole('tooltip').textContent).toContain('95th-percentile')
++  })
++
++  it('adds the notch and remembers it was used', () => {
++    const onAdd = vi.fn()
++    render(<CutoutCoach onAdd={onAdd} />)
++    fireEvent.click(screen.getByRole('button', { name: 'Add the recommended notch' }))
++    expect(onAdd).toHaveBeenCalledTimes(1)
++    expect(screen.queryByTestId('cutout-coach')).toBeNull()
++    expect(window.localStorage.getItem(COACH_KEY)).toBe('1')
++  })
++
++  it('goes away for good from Not now, adding nothing', () => {
++    const onAdd = vi.fn()
++    render(<CutoutCoach onAdd={onAdd} />)
++    fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
++    expect(onAdd).not.toHaveBeenCalled()
++    expect(window.localStorage.getItem(COACH_KEY)).toBe('1')
++    cleanup()
++    render(<CutoutCoach onAdd={onAdd} />)
++    expect(screen.queryByTestId('cutout-coach')).toBeNull()
++  })
++})
+diff --git a/frontend/src/components/CutoutCoach.tsx b/frontend/src/components/CutoutCoach.tsx
+new file mode 100644
+index 0000000..00992ec
+--- /dev/null
++++ b/frontend/src/components/CutoutCoach.tsx
+@@ -0,0 +1,57 @@
++'use client'
++
++import { useEffect, useState } from 'react'
++import { HelpTip } from '@/components/HelpTip'
++import { RECOMMENDED_CUTOUTS } from '@/lib/recommendedCutouts'
++
++export const COACH_KEY = 'sporvaerk:cutout-coach-dismissed'
++
++/**
++ * The first-run coach on the tool editor: a tool with no cutout yet gets the one cutout
++ * every bin benefits from, named with the size and the hand it is sized for. Either button
++ * dismisses it for good (localStorage) — the user stays free to draw any other size.
++ */
++export function CutoutCoach({ onAdd }: { onAdd: () => void }) {
++  const [hidden, setHidden] = useState(true)
++  useEffect(() => {
++    try {
++      setHidden(window.localStorage.getItem(COACH_KEY) === '1')
++    } catch {
++      setHidden(false)
++    }
++  }, [])
++  if (hidden) return null
++  const rec = RECOMMENDED_CUTOUTS.pinchNotch
++  const dismiss = () => {
++    try {
++      window.localStorage.setItem(COACH_KEY, '1')
++    } catch {
++      // storage unavailable: the coach still closes for this view
++    }
++    setHidden(true)
++  }
++  return (
++    <div
++      data-testid="cutout-coach"
++      className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 w-[320px] glass-toolbar px-3 py-2 text-[11px] text-text-secondary shadow-lg"
++    >
++      <p className="text-text-primary font-medium">Start with a finger notch</p>
++      <p className="mt-0.5 leading-snug">
++        The recommended notch is {rec.size} — it fits {rec.fits}.
++        <HelpTip label="the recommended notch" text={rec.basis} />
++      </p>
++      <div className="mt-1.5 flex items-center gap-1.5">
++        <button
++          type="button"
++          onClick={() => { dismiss(); onAdd() }}
++          className="btn-primary px-2 py-1 text-[11px]"
++        >
++          Add the recommended notch
++        </button>
++        <button type="button" onClick={dismiss} className="btn-secondary px-2 py-1 text-[11px]">
++          Not now
++        </button>
++      </div>
++    </div>
++  )
++}
+diff --git a/frontend/src/components/CutoutParamFields.tsx b/frontend/src/components/CutoutParamFields.tsx
+index f9e3bb5..993d8dd 100755
+--- a/frontend/src/components/CutoutParamFields.tsx
++++ b/frontend/src/components/CutoutParamFields.tsx
+@@ -1,8 +1,10 @@
+ 'use client'
+ 
+ import type { FingerHole } from '@/types'
+-import { FINGER_SLOT_LENGTH_MM, FINGER_SLOT_THICKNESS_MM, cutoutShapeLabel, isRectangularCutout, roundedSquareRadius } from '@/lib/cutouts'
++import { cutoutShapeLabel, isRectangularCutout, roundedSquareRadius } from '@/lib/cutouts'
+ import { NumericInput } from '@/components/NumericInput'
++import { HelpTip } from '@/components/HelpTip'
++import { RECOMMENDED_CUTOUTS, recommendationForShape, recommendedPatch, type CutoutRecommendationId } from '@/lib/recommendedCutouts'
+ 
+ const fieldInput = 'w-full px-1 py-1 bg-elevated border border-border-subtle rounded-[6px] text-text-primary text-[11px] text-center outline-none focus:border-accent'
+ 
+@@ -40,11 +42,16 @@ function Field({ label, value, min, max, step, title, onCommit }: {
+  * side panel; every edit is passed up as a partial patch so the caller applies the same
+  * clamping and mirroring rules as a drag.
+  */
+-export function CutoutParamFields({ hole, onEdit }: {
++export function CutoutParamFields({ hole, onEdit, recommended }: {
+   hole: FingerHole
+   onEdit: (patch: Partial<FingerHole>) => void
++  /** which recommendation to offer; defaults to the one for the cutout's shape */
++  recommended?: CutoutRecommendationId | null
+ }) {
+   const shape = hole.shape
++  const rec = recommended === null ? null
++    : recommended ? RECOMMENDED_CUTOUTS[recommended]
++    : recommendationForShape(shape)
+   const rect = isRectangularCutout(shape) && !!hole.width && !!hole.height
+   const h = hole.height || hole.radius * 2
+   const w = hole.width || hole.radius * 2
+@@ -116,19 +123,21 @@ export function CutoutParamFields({ hole, onEdit }: {
+           onCommit={v => onEdit({ rotation: v })}
+         />
+       )}
+-      {shape === 'stadium' && (
+-        <button
+-          type="button"
+-          onClick={() => onEdit({
+-            width: FINGER_SLOT_LENGTH_MM,
+-            height: FINGER_SLOT_THICKNESS_MM,
+-            radius: FINGER_SLOT_LENGTH_MM / 2,
+-          })}
+-          title="Set the pill to the 40 × 24 mm finger notch that prints cleanly on any home printer"
+-          className="col-span-2 rounded-[6px] border border-border-subtle bg-elevated px-2 py-1 text-[10px] text-text-secondary hover:bg-border/50 hover:text-text-primary transition-colors"
+-        >
+-          Printable notch · 40 × 24 mm
+-        </button>
++      {rec && (
++        <div className="col-span-2 mt-0.5 flex flex-col gap-0.5 border-t border-border-subtle pt-1.5">
++          <button
++            type="button"
++            onClick={() => onEdit(recommendedPatch(rec.id))}
++            title={`${rec.size} — fits ${rec.fits}. ${rec.basis}`}
++            className="rounded-[6px] border border-border-subtle bg-elevated px-2 py-1 text-[10px] text-text-secondary hover:bg-border/50 hover:text-text-primary transition-colors text-left"
++          >
++            Use recommended · {rec.size}
++          </button>
++          <span className="flex items-center text-[10px] leading-snug text-text-muted">
++            Fits {rec.fits}
++            <HelpTip label="the recommended size" text={rec.basis} />
++          </span>
++        </div>
+       )}
+     </div>
+   )
+diff --git a/frontend/src/components/ToolEditor.coach.test.tsx b/frontend/src/components/ToolEditor.coach.test.tsx
+new file mode 100644
+index 0000000..9e5f00e
+--- /dev/null
++++ b/frontend/src/components/ToolEditor.coach.test.tsx
+@@ -0,0 +1,62 @@
++// @vitest-environment jsdom
++import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { ToolEditor } from './ToolEditor'
++import { COACH_KEY } from './CutoutCoach'
++import type { FingerHole, Point } from '@/types'
++
++const outline: Point[] = [
++  { x: 0, y: 0 },
++  { x: 60, y: 0 },
++  { x: 60, y: 20 },
++  { x: 0, y: 20 },
++]
++const existing: FingerHole = { id: 'fh-1', x: 30, y: 10, radius: 12, width: 40, height: 24, rotation: 0, shape: 'stadium' }
++
++beforeAll(() => {
++  Object.defineProperty(window, 'matchMedia', {
++    writable: true,
++    value: vi.fn().mockReturnValue({ matches: false }),
++  })
++})
++beforeEach(() => window.localStorage.clear())
++afterEach(() => { cleanup(); window.localStorage.clear() })
++
++function setup(holes: FingerHole[] = []) {
++  const onFingerHolesChange = vi.fn()
++  const result = render(
++    <ToolEditor points={outline} fingerHoles={holes} smoothed={false} smoothLevel={0.5}
++      onPointsChange={() => {}} onFingerHolesChange={onFingerHolesChange}
++      onSmoothedChange={() => {}} onSmoothLevelChange={() => {}} />
++  )
++  return { ...result, onFingerHolesChange }
++}
++
++describe('ToolEditor first-run coach', () => {
++  it('shows on a tool that has no cutout yet', async () => {
++    setup()
++    expect(await screen.findByTestId('cutout-coach')).toBeTruthy()
++  })
++
++  it('stays away once the tool has a cutout', async () => {
++    setup([existing])
++    await new Promise(r => setTimeout(r, 0))
++    expect(screen.queryByTestId('cutout-coach')).toBeNull()
++  })
++
++  it('adds the recommended 44 × 26 notch from the coach', async () => {
++    const { onFingerHolesChange } = setup()
++    fireEvent.click(await screen.findByRole('button', { name: 'Add the recommended notch' }))
++    const holes = onFingerHolesChange.mock.calls.at(-1)![0] as FingerHole[]
++    expect(holes).toHaveLength(1)
++    expect(holes[0]).toMatchObject({ shape: 'stadium', width: 44, height: 26 })
++    expect(screen.queryByTestId('cutout-coach')).toBeNull()
++  })
++
++  it('stays dismissed after Not now', async () => {
++    window.localStorage.setItem(COACH_KEY, '1')
++    setup()
++    await new Promise(r => setTimeout(r, 0))
++    expect(screen.queryByTestId('cutout-coach')).toBeNull()
++  })
++})
+diff --git a/frontend/src/components/ToolEditor.test.tsx b/frontend/src/components/ToolEditor.test.tsx
+index 6440387..c775982 100644
+--- a/frontend/src/components/ToolEditor.test.tsx
++++ b/frontend/src/components/ToolEditor.test.tsx
+@@ -485,6 +485,9 @@ describe('ToolEditor cutout drawing', () => {
+     // the toolbar's own Finger notch button plus the menu entry
+     expect(screen.getAllByRole('button', { name: /Finger notch/ })).toHaveLength(2)
+     expect(screen.getByText(/can sit anywhere/)).toBeTruthy()
++    // the sizes are named as recommended, with the hand they are sized for
++    expect(screen.getByText(/Sizes are the recommended defaults/)).toBeTruthy()
++    expect(screen.getByRole('button', { name: /Pill/ }).getAttribute('title')).toContain('bare hand or a work glove')
+     expect(screen.queryByText('Finger hole')).toBeNull()
+     expect(screen.queryByText('Cylinder (flat)')).toBeNull()
+     expect(screen.queryByText('Stadium slot (finger)')).toBeNull()
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index 13cdaa3..3816068 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -15,8 +15,9 @@ import {
+   type SymmetryAxis, type KeepSide,
+ } from '@/lib/symmetry'
+ import { DISPLAY_SCALE, SNAP_GRID, ZOOM_FACTOR, OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX } from '@/lib/constants'
+-import { cutoutFromDrag, isRectangularCutout, resizeRectCutout, resizeRoundCutout, DRAG_DRAW_MIN_MM, FINGER_SLOT_LENGTH_MM, FINGER_SLOT_THICKNESS_MM, PINCH_NOTCH_LENGTH_MM, PINCH_NOTCH_THICKNESS_MM, type DrawCutoutMode } from '@/lib/cutouts'
++import { cutoutFromDrag, isRectangularCutout, resizeRectCutout, resizeRoundCutout, DRAG_DRAW_MIN_MM, FINGER_SLOT_LENGTH_MM, FINGER_SLOT_THICKNESS_MM, PINCH_NOTCH_LENGTH_MM, PINCH_NOTCH_THICKNESS_MM, ROUNDED_SQUARE_MM, SPHERE_RADIUS_MM, type DrawCutoutMode } from '@/lib/cutouts'
+ import { CutoutParamFields, CutoutParamTitle } from '@/components/CutoutParamFields'
++import { CutoutCoach } from '@/components/CutoutCoach'
+ import { ShortcutsDialog } from '@/components/ShortcutsDialog'
+ import { isTypingTarget, matchToolShortcut, TOOL_SHORTCUTS } from '@/lib/shortcuts'
+ import { useHistory } from '@/hooks/useHistory'
+@@ -510,8 +511,8 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+   const createCutout = (xMm: number, yMm: number): FingerHole | null => {
+     const base = { id: `fh-${Date.now()}`, x: xMm, y: yMm, rotation: 0 }
+     switch (editMode) {
+-      case 'sphere': return { ...base, radius: 15, shape: 'circle' as const }
+-      case 'rounded_square': return { ...base, radius: 10, width: 20, height: 20, shape: 'rounded_square' as const }
++      case 'sphere': return { ...base, radius: SPHERE_RADIUS_MM, shape: 'circle' as const }
++      case 'rounded_square': return { ...base, radius: ROUNDED_SQUARE_MM / 2, width: ROUNDED_SQUARE_MM, height: ROUNDED_SQUARE_MM, shape: 'rounded_square' as const }
+       case 'pill': return { ...base, radius: FINGER_SLOT_THICKNESS_MM / 2, width: FINGER_SLOT_LENGTH_MM, height: FINGER_SLOT_THICKNESS_MM, shape: 'stadium' as const }
+       default: return null
+     }
+@@ -1160,6 +1161,13 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         return rightPanelHost ? createPortal(panel, rightPanelHost) : panel
+       })()}
+ 
++      {/* first-run coach: a tool with no cutout yet is offered the finger notch every bin
++          benefits from, with the size and the hand it is sized for; dismissed for good from
++          either button, after which any size is the user's own business */}
++      {fingerHoles.length === 0 && (
++        <CutoutCoach onAdd={addFingerNotch} />
++      )}
++
+       {/* floating info pill: bottom left */}
+       <div className="absolute bottom-3.5 left-3.5 z-20 glass-toolbar px-3 py-1.5 text-[11px] text-text-secondary">
+         {displayPoints.length} vertices{previewSmoothed ? ` (${points.length} raw)` : ''}, {displayHoles.length} cutout{displayHoles.length !== 1 ? 's' : ''}
+diff --git a/frontend/src/components/ToolEditorToolbar.tsx b/frontend/src/components/ToolEditorToolbar.tsx
+index dc5d953..f3f9b2e 100644
+--- a/frontend/src/components/ToolEditorToolbar.tsx
++++ b/frontend/src/components/ToolEditorToolbar.tsx
+@@ -7,6 +7,7 @@ import type { FingerHole } from '@/types'
+ import { SNAP_GRID_MIN, SNAP_GRID_MAX, OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX, OUTLINE_SCALE_MIN, OUTLINE_SCALE_MAX } from '@/lib/constants'
+ import { NumericInput } from '@/components/NumericInput'
+ import { Kbd } from '@/components/Kbd'
++import { RECOMMENDED_CUTOUTS } from '@/lib/recommendedCutouts'
+ 
+ export type EditMode = 'select' | 'add-vertex' | 'delete-vertex' | 'sphere' | 'rounded_square' | 'pill' | 'fill-ring'
+ 
+@@ -207,14 +208,15 @@ export function ToolEditorToolbar({
+                 <div className="fixed inset-0 z-10" onClick={() => setCutoutOpen(false)} />
+                 <div className="absolute top-full left-0 mt-1 bg-elevated border border-border rounded-lg shadow-lg z-20 py-1 min-w-[210px]">
+                   {([
+-                    { mode: 'pill' as EditMode, icon: <RectangleHorizontal className="w-4 h-4" />, label: 'Pill', size: '40x24mm', shortcut: 'pill' as const },
+-                    { mode: 'rounded_square' as EditMode, icon: <Square className="w-4 h-4" />, label: 'Rounded square', size: '20mm', shortcut: 'rounded-square' as const },
+-                    { mode: 'sphere' as EditMode, icon: <Circle className="w-4 h-4" />, label: 'Sphere', size: '30mm', shortcut: 'sphere' as const },
++                    { mode: 'pill' as EditMode, icon: <RectangleHorizontal className="w-4 h-4" />, label: 'Pill', rec: RECOMMENDED_CUTOUTS.pill, shortcut: 'pill' as const },
++                    { mode: 'rounded_square' as EditMode, icon: <Square className="w-4 h-4" />, label: 'Rounded square', rec: RECOMMENDED_CUTOUTS.roundedSquare, shortcut: 'rounded-square' as const },
++                    { mode: 'sphere' as EditMode, icon: <Circle className="w-4 h-4" />, label: 'Sphere', rec: RECOMMENDED_CUTOUTS.sphere, shortcut: 'sphere' as const },
+                   ]).map(item => (
+                     <button
+                       key={item.mode}
+                       onClick={() => { setEditMode(item.mode); setCutoutOpen(false) }}
+                       aria-keyshortcuts={item.label === 'Pill' ? 'P' : item.label === 'Rounded square' ? 'Q' : 'O'}
++                      title={`Recommended ${item.rec.size} — fits ${item.rec.fits}. ${item.rec.basis}`}
+                       className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left hover:bg-border ${
+                         editMode === item.mode ? 'text-accent' : 'text-text-primary'
+                       }`}
+@@ -222,22 +224,26 @@ export function ToolEditorToolbar({
+                       <span className="flex-shrink-0">{item.icon}</span>
+                       <span className="flex-1 text-left">{item.label}</span>
+                       <Kbd id={item.shortcut} />
+-                      <span className="text-text-muted text-xs flex-shrink-0">{item.size}</span>
++                      <span className="text-text-muted text-xs flex-shrink-0">{item.rec.size}</span>
+                     </button>
+                   ))}
+                   <button
+                     onClick={() => { setCutoutOpen(false); onAddFingerNotch() }}
+                     aria-keyshortcuts="N"
++                    title={`Recommended ${RECOMMENDED_CUTOUTS.pinchNotch.size} — fits ${RECOMMENDED_CUTOUTS.pinchNotch.fits}. ${RECOMMENDED_CUTOUTS.pinchNotch.basis}`}
+                     className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left hover:bg-border text-text-primary border-t border-border-subtle mt-1"
+                   >
+                     <span className="flex-shrink-0"><RectangleHorizontal className="w-4 h-4" /></span>
+                     <span className="flex-1 text-left">Finger notch</span>
+                     <Kbd id="finger-notch" />
+-                    <span className="text-text-muted text-xs flex-shrink-0">44x26mm</span>
++                    <span className="text-text-muted text-xs flex-shrink-0">{RECOMMENDED_CUTOUTS.pinchNotch.size}</span>
+                   </button>
+                   <p className="px-3 pt-1 pb-1.5 text-[10px] leading-snug text-text-muted border-t border-border-subtle">
+                     A cutout can sit anywhere on the tool — drag it out from the edge or the middle of the canvas.
+                   </p>
++                  <p className="px-3 pt-1 pb-1.5 text-[10px] leading-snug text-text-muted border-t border-border-subtle">
++                    Sizes are the recommended defaults — sized for a bare hand or a work glove. Drag to draw any other size, or type exact numbers in the cutout panel.
++                  </p>
+                 </div>
+               </>
+             )}
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index 99a6e93..b6f52f0 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -55,6 +55,10 @@ export const DRAG_DRAW_MIN_MM = 2
+ export const CHANNELS_ID = '__channels__'
+ export const CHANNEL_LENGTH_MM = 60
+ export const CHANNEL_THICKNESS_MM = PINCH_NOTCH_THICKNESS_MM
++// the sphere (ball dish) and rounded-square defaults a click places; the hand-sized ones
++// are the constants above (see lib/recommendedCutouts for the basis of each)
++export const SPHERE_RADIUS_MM = 15
++export const ROUNDED_SQUARE_MM = 20
+ 
+ export interface CutoutDraft {
+   x: number
+diff --git a/frontend/src/lib/recommendedCutouts.test.ts b/frontend/src/lib/recommendedCutouts.test.ts
+new file mode 100644
+index 0000000..ac3a1a1
+--- /dev/null
++++ b/frontend/src/lib/recommendedCutouts.test.ts
+@@ -0,0 +1,43 @@
++import { describe, expect, it } from 'vitest'
++import { RECOMMENDED_CUTOUTS, recommendationForShape, recommendedPatch } from './recommendedCutouts'
++import {
++  CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, FINGER_SLOT_LENGTH_MM, FINGER_SLOT_THICKNESS_MM,
++  PINCH_NOTCH_LENGTH_MM, PINCH_NOTCH_THICKNESS_MM, ROUNDED_SQUARE_MM, SPHERE_RADIUS_MM,
++} from './cutouts'
++
++describe('recommended cutout sizes', () => {
++  it('are the sizes the editors place on a click', () => {
++    expect(RECOMMENDED_CUTOUTS.pill.size).toBe(`${FINGER_SLOT_LENGTH_MM} × ${FINGER_SLOT_THICKNESS_MM} mm`)
++    expect(RECOMMENDED_CUTOUTS.pinchNotch.size).toBe(`${PINCH_NOTCH_LENGTH_MM} × ${PINCH_NOTCH_THICKNESS_MM} mm`)
++    expect(RECOMMENDED_CUTOUTS.channel.size).toBe(`${CHANNEL_LENGTH_MM} × ${CHANNEL_THICKNESS_MM} mm`)
++    expect(RECOMMENDED_CUTOUTS.sphere.size).toBe(`${SPHERE_RADIUS_MM * 2} mm`)
++    expect(RECOMMENDED_CUTOUTS.roundedSquare.size).toBe(`${ROUNDED_SQUARE_MM} × ${ROUNDED_SQUARE_MM} mm`)
++    expect(RECOMMENDED_CUTOUTS.pill.size).toBe('40 × 24 mm')
++    expect(RECOMMENDED_CUTOUTS.pinchNotch.size).toBe('44 × 26 mm')
++  })
++
++  it('says which hand each size fits and on what number', () => {
++    for (const rec of Object.values(RECOMMENDED_CUTOUTS)) {
++      expect(rec.fits.length, rec.id).toBeGreaterThan(0)
++      expect(rec.basis, rec.id).toContain('mm')
++    }
++    expect(RECOMMENDED_CUTOUTS.pill.fits).toBe('a bare hand or a work glove')
++    expect(RECOMMENDED_CUTOUTS.pinchNotch.basis).toContain('95th-percentile')
++    expect(RECOMMENDED_CUTOUTS.sphere.fits).toBe('a fingertip')
++    expect(RECOMMENDED_CUTOUTS.roundedSquare.fits).toContain('no hand')
++  })
++
++  it('maps a cutout shape to its recommendation', () => {
++    expect(recommendationForShape('stadium')?.id).toBe('pill')
++    expect(recommendationForShape('circle')?.id).toBe('sphere')
++    expect(recommendationForShape('rounded_square')?.id).toBe('roundedSquare')
++    expect(recommendationForShape('square')).toBeNull()
++  })
++
++  it('patches a cutout back to the recommended numbers', () => {
++    expect(recommendedPatch('pill')).toEqual({ width: 40, height: 24, radius: 20 })
++    expect(recommendedPatch('channel')).toEqual({ width: 60, height: 26, radius: 30 })
++    expect(recommendedPatch('sphere')).toEqual({ radius: 15 })
++    expect(recommendedPatch('roundedSquare')).toEqual({ width: 20, height: 20, radius: 10 })
++  })
++})
+diff --git a/frontend/src/lib/recommendedCutouts.ts b/frontend/src/lib/recommendedCutouts.ts
+new file mode 100644
+index 0000000..bd0e353
+--- /dev/null
++++ b/frontend/src/lib/recommendedCutouts.ts
+@@ -0,0 +1,94 @@
++// The recommended size of every cutout and the hand it is taken from. The numbers are the
++// ones the editors place on a click (lib/cutouts constants); the basis is the hand table
++// they come from, so the advice a first-time user reads and the size a button places
++// cannot drift apart.
++
++import type { FingerHole } from '@/types'
++import {
++  CHANNEL_LENGTH_MM,
++  CHANNEL_THICKNESS_MM,
++  FINGER_SLOT_LENGTH_MM,
++  FINGER_SLOT_THICKNESS_MM,
++  PINCH_NOTCH_LENGTH_MM,
++  PINCH_NOTCH_THICKNESS_MM,
++  ROUNDED_SQUARE_MM,
++  SPHERE_RADIUS_MM,
++} from './cutouts'
++
++export type CutoutRecommendationId = 'pill' | 'pinchNotch' | 'channel' | 'sphere' | 'roundedSquare'
++
++export interface CutoutRecommendation {
++  id: CutoutRecommendationId
++  /** the name the toolbar and the ? list use */
++  label: string
++  /** the size a click places, in words */
++  size: string
++  /** who the size fits, reads after "Fits " */
++  fits: string
++  /** the hand table the size is taken from */
++  basis: string
++}
++
++export const RECOMMENDED_CUTOUTS: Record<CutoutRecommendationId, CutoutRecommendation> = {
++  pill: {
++    id: 'pill',
++    label: 'Pill',
++    size: `${FINGER_SLOT_LENGTH_MM} × ${FINGER_SLOT_THICKNESS_MM} mm`,
++    fits: 'a bare hand or a work glove',
++    basis: 'The finger slot. 24 mm clears a 95th-percentile adult finger (about 18 mm) with a work glove on (about +4 mm of leather and clearance), and a bare finger still hooks it; 40 mm of length lets the fingertip pad pull up and under.',
++  },
++  pinchNotch: {
++    id: 'pinchNotch',
++    label: 'Finger notch',
++    size: `${PINCH_NOTCH_LENGTH_MM} × ${PINCH_NOTCH_THICKNESS_MM} mm`,
++    fits: 'a bare hand or a work glove',
++    basis: 'Thumb and index pads side by side across the tool edge: two 95th-percentile pads (18 + 24 mm = 42 mm) plus clearance, and 26 mm thick so a gloved fingertip presses in.',
++  },
++  channel: {
++    id: 'channel',
++    label: 'Channel',
++    size: `${CHANNEL_LENGTH_MM} × ${CHANNEL_THICKNESS_MM} mm`,
++    fits: 'a bare hand or a work glove',
++    basis: 'The same 26 mm hand rule as the pinch notch; 60 mm long so the slot bridges a pocket edge or two neighbouring pockets.',
++  },
++  sphere: {
++    id: 'sphere',
++    label: 'Sphere',
++    size: `${SPHERE_RADIUS_MM * 2} mm`,
++    fits: 'a fingertip',
++    basis: 'A 30 mm ball dish: the opening at the surface is about 28–30 mm across, so a gloved fingertip presses in and hooks under the rim. Sized to a finger, not to the tool.',
++  },
++  roundedSquare: {
++    id: 'roundedSquare',
++    label: 'Rounded square',
++    size: `${ROUNDED_SQUARE_MM} × ${ROUNDED_SQUARE_MM} mm`,
++    fits: 'no hand in particular — it is the general-purpose cutout',
++    basis: 'Not sized to a hand: a 20 mm square with rounded corners (20 % radius) is the default general cutout — a peg, a cable, a magnet. Drag it for any other size.',
++  },
++}
++
++/** The recommendation for a cutout shape, or null for shapes with no default (square etc.) */
++export function recommendationForShape(shape?: string): CutoutRecommendation | null {
++  switch (shape) {
++    case 'stadium': return RECOMMENDED_CUTOUTS.pill
++    case 'circle': return RECOMMENDED_CUTOUTS.sphere
++    case 'rounded_square': return RECOMMENDED_CUTOUTS.roundedSquare
++    default: return null
++  }
++}
++
++/** The patch that brings a cutout back to its recommended size */
++export function recommendedPatch(id: CutoutRecommendationId): Partial<FingerHole> {
++  switch (id) {
++    case 'pill':
++      return { width: FINGER_SLOT_LENGTH_MM, height: FINGER_SLOT_THICKNESS_MM, radius: FINGER_SLOT_LENGTH_MM / 2 }
++    case 'channel':
++      return { width: CHANNEL_LENGTH_MM, height: CHANNEL_THICKNESS_MM, radius: CHANNEL_LENGTH_MM / 2 }
++    case 'sphere':
++      return { radius: SPHERE_RADIUS_MM }
++    case 'roundedSquare':
++      return { width: ROUNDED_SQUARE_MM, height: ROUNDED_SQUARE_MM, radius: ROUNDED_SQUARE_MM / 2 }
++    default:
++      return {}
++  }
++}

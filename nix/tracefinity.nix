@@ -67,6 +67,7 @@ let
       ./../patches/tracefinity-tool-editor-flip-keys.patch
       ./../patches/tracefinity-bin-sidebar-flow.patch
       ./../patches/tracefinity-help-tips-fluid-layout.patch
+      ./../patches/tracefinity-recommended-cutouts.patch
     ];
   };
 
@@ -401,6 +402,7 @@ in
           src/lib/placedTools.test.ts \
           src/lib/shortcuts.test.ts \
           src/lib/nudge.test.ts \
+          src/lib/recommendedCutouts.test.ts \
           src/lib/units.test.ts \
           src/components/UnitToggle.test.tsx \
           src/lib/binPadding.test.ts \
@@ -421,6 +423,8 @@ in
           src/components/BinEditor.shortcuts.test.tsx \
           src/components/BinEditor.nudge.test.tsx \
           src/components/HelpTip.test.tsx \
+          src/components/CutoutCoach.test.tsx \
+          src/components/ToolEditor.coach.test.tsx \
           src/components/ToolEditor.shortcuts.test.tsx \
           src/hooks/__tests__/useHistory.test.ts \
           src/components/BinEditor.channels.test.tsx \

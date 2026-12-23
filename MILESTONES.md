@@ -903,3 +903,19 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   `bins/[id]/page.test.tsx` +1, `tools/[id]/page.test.tsx` +1,
   `ToolEditor.shortcuts.test.tsx` +1, `BinConfigurator.depth.test.tsx` switch query.
 - New patch `tracefinity-help-tips-fluid-layout.patch`, last in the chain.
+
+## M55 — recommended cutout sizes, named with the hand they fit; a first-run coach (done)
+
+- `lib/recommendedCutouts.ts` (new): one table for pill / pinch notch / channel / sphere /
+  rounded square — size from the `lib/cutouts` constants, the hand it fits, and the basis.
+  `lib/cutouts.ts` gains `SPHERE_RADIUS_MM`, `ROUNDED_SQUARE_MM`; the tool editor's click
+  defaults read them.
+- `components/CutoutCoach.tsx` (new) + `ToolEditor`: a tool with no cutout shows "Start with
+  a finger notch — 44 × 26 mm, fits a bare hand or a work glove", `?` for the basis, **Add
+  the recommended notch** / **Not now**, remembered in `sporvaerk:cutout-coach-dismissed`.
+- `ToolEditorToolbar`: the cutout menu shows the recommended sizes with bases in the titles
+  and a note that they are defaults, not limits. `CutoutParamFields`: **Use recommended ·
+  <size>** + "Fits …" + `?` for the selected shape (channel gets its own in the bin editor).
+- Tests: frontend 50 files / 386 — `recommendedCutouts.test.ts` (4), `CutoutCoach.test.tsx` (4),
+  `ToolEditor.coach.test.tsx` (4), `BinEditor.cutoutParams.test.tsx` +2, `ToolEditor.test.tsx` +2 assertions.
+- New patch `tracefinity-recommended-cutouts.patch`, last in the chain.
