@@ -1549,7 +1549,10 @@ the same two variables. Full-bleed pages MUST size themselves with `100dvh`.
 Each cutout default MUST be presented as a recommended size with the hand it is sized for
 and the basis for the number: the cutout menu shows the size and a note that says they are
 recommended defaults, and the selected cutout's panel offers **Use recommended · <size>**
-with a "Fits …" line and a `?` carrying the basis. Any size stays draggable and typeable.
+with a "Fits …" line and a `?` carrying the basis. The basis for a hand-sized cutout MUST
+name the median adult hand it is taken from (50th-percentile widths: index 15.2 mm, middle
+15.4 mm, thumb 16.4 mm) and state that a 95th-percentile finger with a glove still clears;
+a cutout with no hand rule MUST say so. Any size stays draggable and typeable.
 
 #### Scenario: The table's sizes are the ones a click places
 
@@ -1573,6 +1576,24 @@ with a "Fits …" line and a `?` carrying the basis. Any size stays draggable an
 
 - **WHEN** a 4 mm-radius sphere cutout is selected
 - **THEN** the panel offers **Use recommended · 30 mm** and clicking it sets the radius to 15
+
+#### Scenario: The pill's basis is the median adult hand
+
+- **WHEN** the pill's basis is read
+- **THEN** it names the median adult hand (index 15.2 mm, middle 15.4 mm), the 50th
+  percentile, the ~4 mm glove allowance and that a 95th-percentile finger still clears
+
+#### Scenario: The pinch notch's basis is the median thumb and index
+
+- **WHEN** the pinch notch's basis is read — the coach's `?` tooltip shows it
+- **THEN** it names the median adult thumb (16.4 mm) and index finger (15.2 mm) and the
+  44 mm span with clearance
+
+#### Scenario: The sphere's basis names the median finger
+
+- **WHEN** the sphere's basis is read
+- **THEN** it names the median adult finger (~15 mm) against the ~28–30 mm opening, and the
+  rounded square still reports no hand rule
 
 ### Requirement: A first-run coach offers the finger notch on a tool with no cutout
 
