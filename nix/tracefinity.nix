@@ -64,6 +64,7 @@ let
       ./../patches/tracefinity-tool-editor-shortcuts.patch
       ./../patches/tracefinity-panel-column.patch
       ./../patches/tracefinity-arrow-nudge.patch
+      ./../patches/tracefinity-tool-editor-flip-keys.patch
     ];
   };
 

@@ -1,0 +1,291 @@
+diff --git a/frontend/src/components/BinEditor.cutoutParams.test.tsx b/frontend/src/components/BinEditor.cutoutParams.test.tsx
+index e661bb6..d847086 100644
+--- a/frontend/src/components/BinEditor.cutoutParams.test.tsx
++++ b/frontend/src/components/BinEditor.cutoutParams.test.tsx
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+-import { cleanup, fireEvent, render } from '@testing-library/react'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+ import { BinEditor } from './BinEditor'
+ import type { FingerHole, PlacedTool } from '@/types'
+ 
+@@ -105,4 +105,11 @@ describe('BinEditor cutout parameter panel', () => {
+     // it stopped at the limit instead of jumping to 400, and the centre is unchanged
+     expect(h.x).toBeCloseTo(30, 1)
+   })
++  it('sets the selected pill to the printable 40 x 24 notch in one click', () => {
++    const { selectHole, holes } = setup(makeTools(stadium(63, 42, { width: 52, height: 30 })))
++    selectHole()
++    fireEvent.click(screen.getByRole('button', { name: /Printable notch/ }))
++    expect(holes()[0]).toMatchObject({ width: 40, height: 24, radius: 20 })
++  })
++
+ })
+diff --git a/frontend/src/components/CutoutParamFields.tsx b/frontend/src/components/CutoutParamFields.tsx
+index 0192bc1..f9e3bb5 100755
+--- a/frontend/src/components/CutoutParamFields.tsx
++++ b/frontend/src/components/CutoutParamFields.tsx
+@@ -1,7 +1,7 @@
+ 'use client'
+ 
+ import type { FingerHole } from '@/types'
+-import { cutoutShapeLabel, isRectangularCutout, roundedSquareRadius } from '@/lib/cutouts'
++import { FINGER_SLOT_LENGTH_MM, FINGER_SLOT_THICKNESS_MM, cutoutShapeLabel, isRectangularCutout, roundedSquareRadius } from '@/lib/cutouts'
+ import { NumericInput } from '@/components/NumericInput'
+ 
+ const fieldInput = 'w-full px-1 py-1 bg-elevated border border-border-subtle rounded-[6px] text-text-primary text-[11px] text-center outline-none focus:border-accent'
+@@ -116,6 +116,20 @@ export function CutoutParamFields({ hole, onEdit }: {
+           onCommit={v => onEdit({ rotation: v })}
+         />
+       )}
++      {shape === 'stadium' && (
++        <button
++          type="button"
++          onClick={() => onEdit({
++            width: FINGER_SLOT_LENGTH_MM,
++            height: FINGER_SLOT_THICKNESS_MM,
++            radius: FINGER_SLOT_LENGTH_MM / 2,
++          })}
++          title="Set the pill to the 40 × 24 mm finger notch that prints cleanly on any home printer"
++          className="col-span-2 rounded-[6px] border border-border-subtle bg-elevated px-2 py-1 text-[10px] text-text-secondary hover:bg-border/50 hover:text-text-primary transition-colors"
++        >
++          Printable notch · 40 × 24 mm
++        </button>
++      )}
+     </div>
+   )
+ }
+diff --git a/frontend/src/components/ToolEditor.shortcuts.test.tsx b/frontend/src/components/ToolEditor.shortcuts.test.tsx
+index 63d6d45..dfc3fee 100644
+--- a/frontend/src/components/ToolEditor.shortcuts.test.tsx
++++ b/frontend/src/components/ToolEditor.shortcuts.test.tsx
+@@ -2,6 +2,7 @@
+ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+ import { ToolEditor } from './ToolEditor'
++import type { ComponentProps } from 'react'
+ import type { FingerHole, Point } from '@/types'
+ 
+ // a 20 x 10 rectangle: four points (so Remove point is enabled) and not square (so a
+@@ -31,14 +32,17 @@ const bbox = (pts: Point[]) => {
+   return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }
+ }
+ 
++// not symmetric about its centre (11, 3.5), so a flip changes the points
++const asym: Point[] = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 4 }, { x: 4, y: 10 }]
++
+ describe('ToolEditor keyboard shortcuts', () => {
+-  function setup(holes: FingerHole[] = []) {
++  function setup(holes: FingerHole[] = [], extra: Partial<ComponentProps<typeof ToolEditor>> = {}) {
+     const onPointsChange = vi.fn()
+     const onFingerHolesChange = vi.fn()
+     const result = render(
+       <ToolEditor points={outline} fingerHoles={holes} smoothed={false} smoothLevel={0.5}
+         onPointsChange={onPointsChange} onFingerHolesChange={onFingerHolesChange}
+-        onSmoothedChange={() => {}} onSmoothLevelChange={() => {}} />
++        onSmoothedChange={() => {}} onSmoothLevelChange={() => {}} {...extra} />
+     )
+     vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
+       x: 0, y: 0, left: 0, top: 0, right: 960, bottom: 560,
+@@ -160,4 +164,36 @@ describe('ToolEditor keyboard shortcuts', () => {
+     fireEvent.keyDown(input, { key: 'Backspace' })
+     expect(btn(/Select/).getAttribute('aria-pressed')).toBe('true')
+   })
++  it('Shift+H flips the outline left-right and Shift+V top-bottom', () => {
++    const { onPointsChange } = setup([], { points: asym })
++    press('H', { shiftKey: true })
++    const flipped = onPointsChange.mock.calls.at(-1)![0] as Point[]
++    expect(flipped).toContainEqual({ x: 18, y: 10 })
++    press('V', { shiftKey: true })
++    const vflipped = onPointsChange.mock.calls.at(-1)![0] as Point[]
++    expect(vflipped).toContainEqual({ x: 4, y: -3 })
++  })
++
++  it('Shift+A asks for an auto-orient and turns the outline by the returned angle', async () => {
++    const onAutoRotate = vi.fn().mockResolvedValue(30)
++    const { onPointsChange } = setup([], { onAutoRotate })
++    press('A', { shiftKey: true })
++    expect(onAutoRotate).toHaveBeenCalledTimes(1)
++    await new Promise(r => setTimeout(r, 0))
++    expect(onPointsChange).toHaveBeenCalled()
++  })
++
++  it('Shift+A does nothing when the page offers no auto-orient', () => {
++    const { onPointsChange } = setup()
++    press('A', { shiftKey: true })
++    expect(onPointsChange).not.toHaveBeenCalled()
++  })
++
++  it('the flip and auto buttons carry their keys', () => {
++    setup([], { onAutoRotate: vi.fn() })
++    expect(screen.getByRole('button', { name: 'Flip horizontally' }).getAttribute('aria-keyshortcuts')).toBe('Shift+H')
++    expect(screen.getByRole('button', { name: 'Flip vertically' }).getAttribute('aria-keyshortcuts')).toBe('Shift+V')
++    expect(screen.getByRole('button', { name: 'Auto-rotate' }).getAttribute('aria-keyshortcuts')).toBe('Shift+A')
++  })
++
+ })
+diff --git a/frontend/src/components/ToolEditor.test.tsx b/frontend/src/components/ToolEditor.test.tsx
+index 07f4460..6440387 100644
+--- a/frontend/src/components/ToolEditor.test.tsx
++++ b/frontend/src/components/ToolEditor.test.tsx
+@@ -476,12 +476,15 @@ describe('ToolEditor cutout drawing', () => {
+   // (10, 10) and 320 px to the right is 34.2857 mm
+   const MM_PER_PX = (480 / 560) / 8
+ 
+-  it('lists three cutouts: pill, rounded square and sphere', () => {
++  it('lists the cutouts and the finger notch quick-add, noting it can sit anywhere', () => {
+     const e = setup()
+     fireEvent.click(screen.getByText('Cutout'))
+     for (const label of ['Pill', 'Rounded square', 'Sphere']) {
+       expect(screen.getByRole('button', { name: new RegExp(label) })).toBeTruthy()
+     }
++    // the toolbar's own Finger notch button plus the menu entry
++    expect(screen.getAllByRole('button', { name: /Finger notch/ })).toHaveLength(2)
++    expect(screen.getByText(/can sit anywhere/)).toBeTruthy()
+     expect(screen.queryByText('Finger hole')).toBeNull()
+     expect(screen.queryByText('Cylinder (flat)')).toBeNull()
+     expect(screen.queryByText('Stadium slot (finger)')).toBeNull()
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index f90a0f8..e2f7773 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -992,6 +992,16 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       case 'rotate-ccw':
+         rotateAll(-90)
+         return true
++      case 'flip-horizontal':
++        flipAll('horizontal')
++        return true
++      case 'flip-vertical':
++        flipAll('vertical')
++        return true
++      case 'auto-orient':
++        if (!onAutoRotate || autoRotating) return false
++        void handleAutoRotateWrapped()
++        return true
+       case 'snap':
+         setSnapEnabled(v => !v)
+         return true
+diff --git a/frontend/src/components/ToolEditorToolbar.tsx b/frontend/src/components/ToolEditorToolbar.tsx
+index 3c1f1a4..dc5d953 100644
+--- a/frontend/src/components/ToolEditorToolbar.tsx
++++ b/frontend/src/components/ToolEditorToolbar.tsx
+@@ -225,6 +225,19 @@ export function ToolEditorToolbar({
+                       <span className="text-text-muted text-xs flex-shrink-0">{item.size}</span>
+                     </button>
+                   ))}
++                  <button
++                    onClick={() => { setCutoutOpen(false); onAddFingerNotch() }}
++                    aria-keyshortcuts="N"
++                    className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left hover:bg-border text-text-primary border-t border-border-subtle mt-1"
++                  >
++                    <span className="flex-shrink-0"><RectangleHorizontal className="w-4 h-4" /></span>
++                    <span className="flex-1 text-left">Finger notch</span>
++                    <Kbd id="finger-notch" />
++                    <span className="text-text-muted text-xs flex-shrink-0">44x26mm</span>
++                  </button>
++                  <p className="px-3 pt-1 pb-1.5 text-[10px] leading-snug text-text-muted border-t border-border-subtle">
++                    A cutout can sit anywhere on the tool — drag it out from the edge or the middle of the canvas.
++                  </p>
+                 </div>
+               </>
+             )}
+@@ -281,14 +294,18 @@ export function ToolEditorToolbar({
+           <button
+             onClick={() => flipAll('horizontal')}
+             className="p-1 rounded-[7px] hover:bg-border/50 hover:text-text-secondary"
+-            title="Flip horizontally"
++            title="Flip horizontally · Shift+H"
++            aria-label="Flip horizontally"
++            aria-keyshortcuts="Shift+H"
+           >
+             <FlipHorizontal2 className="w-3.5 h-3.5" />
+           </button>
+           <button
+             onClick={() => flipAll('vertical')}
+             className="p-1 rounded-[7px] hover:bg-border/50 hover:text-text-secondary"
+-            title="Flip vertically"
++            title="Flip vertically · Shift+V"
++            aria-label="Flip vertically"
++            aria-keyshortcuts="Shift+V"
+           >
+             <FlipVertical2 className="w-3.5 h-3.5" />
+           </button>
+@@ -297,7 +314,9 @@ export function ToolEditorToolbar({
+               onClick={onAutoRotate}
+               disabled={autoRotating}
+               className="px-2 py-1 rounded-[7px] text-[11px] flex items-center gap-1 transition-colors hover:bg-border/50 text-text-secondary disabled:opacity-40 disabled:cursor-wait"
+-              title="Auto-rotate to minimise bounding box"
++              title="Auto-rotate to minimise bounding box · Shift+A"
++              aria-label="Auto-rotate"
++              aria-keyshortcuts="Shift+A"
+             >
+               <Locate className="w-3.5 h-3.5" />
+               Auto
+diff --git a/frontend/src/lib/shortcuts.test.ts b/frontend/src/lib/shortcuts.test.ts
+index 37ab9a7..cc274a1 100644
+--- a/frontend/src/lib/shortcuts.test.ts
++++ b/frontend/src/lib/shortcuts.test.ts
+@@ -122,3 +122,20 @@ describe('nudge shortcuts', () => {
+     }
+   })
+ })
++
++describe('flip and auto-orient keys', () => {
++  it('answers Shift+H, Shift+V and Shift+A; Shift+R stays counter-clockwise', () => {
++    expect(matchToolShortcut(key('H', { shiftKey: true }))).toBe('flip-horizontal')
++    expect(matchToolShortcut(key('V', { shiftKey: true }))).toBe('flip-vertical')
++    expect(matchToolShortcut(key('A', { shiftKey: true }))).toBe('auto-orient')
++    expect(matchToolShortcut(key('R', { shiftKey: true }))).toBe('rotate-ccw')
++    expect(matchToolShortcut(key('X', { shiftKey: true }))).toBeNull()
++  })
++
++  it('gives the new keys a label in the dialog table', () => {
++    for (const id of ['flip-horizontal', 'flip-vertical', 'auto-orient'] as const) {
++      expect(shortcutLabel(id)).not.toBe('')
++      expect(TOOL_SHORTCUTS.some(s => s.id === id)).toBe(true)
++    }
++  })
++})
+diff --git a/frontend/src/lib/shortcuts.ts b/frontend/src/lib/shortcuts.ts
+index 06975b8..fcd2362 100644
+--- a/frontend/src/lib/shortcuts.ts
++++ b/frontend/src/lib/shortcuts.ts
+@@ -33,6 +33,9 @@ export type ToolShortcutId =
+   | 'fill-ring'
+   | 'rotate-cw'
+   | 'rotate-ccw'
++  | 'flip-horizontal'
++  | 'flip-vertical'
++  | 'auto-orient'
+   | 'snap'
+   | 'delete-hole'
+   | 'deselect'
+@@ -84,6 +87,9 @@ export const TOOL_SHORTCUTS: ToolShortcut[] = [
+   { id: 'fill-ring', chords: [['F']], label: 'Fill in', description: 'Fill an interior hole', group: 'Cutouts' },
+   { id: 'rotate-cw', chords: [['R']], label: 'Rotate 90° clockwise', description: 'Turn the whole outline 90° clockwise', group: 'Edit' },
+   { id: 'rotate-ccw', chords: [['Shift', 'R']], label: 'Rotate 90° counter-clockwise', description: 'Turn the whole outline 90° back', group: 'Edit' },
++  { id: 'flip-horizontal', chords: [['Shift', 'H']], label: 'Flip horizontally', description: 'Mirror the outline left-right around its centre', group: 'Edit' },
++  { id: 'flip-vertical', chords: [['Shift', 'V']], label: 'Flip vertically', description: 'Mirror the outline top-bottom around its centre', group: 'Edit' },
++  { id: 'auto-orient', chords: [['Shift', 'A']], label: 'Auto-orient', description: 'Turn the outline to the smallest bounding box it fits', group: 'Edit' },
+   { id: 'delete-hole', chords: [['Del'], ['Backspace']], label: 'Delete cutout', description: 'Remove the selected cutout', group: 'Edit' },
+   { id: 'deselect', chords: [['Esc']], label: 'Deselect', description: 'Back to Select mode with nothing selected', group: 'Edit' },
+   { id: 'undo', chords: [['Ctrl', 'Z']], label: 'Undo', description: 'Undo the last change', group: 'Edit', owner: 'history' },
+@@ -136,7 +142,15 @@ export function matchToolShortcut(e: ShortcutEvent): ToolShortcutId | null {
+   if (k === '?') return 'shortcuts'
+   if (k === 'Escape') return 'deselect'
+   if (k === 'Delete' || k === 'Backspace') return 'delete-hole'
+-  if (e.shiftKey) return k.toLowerCase() === 'r' ? 'rotate-ccw' : null
++  if (e.shiftKey) {
++    switch (k.toLowerCase()) {
++      case 'r': return 'rotate-ccw'
++      case 'h': return 'flip-horizontal'
++      case 'v': return 'flip-vertical'
++      case 'a': return 'auto-orient'
++      default: return null
++    }
++  }
+   switch (k.toLowerCase()) {
+     case 'v': return 'select-mode'
+     case 'a': return 'add-vertex'

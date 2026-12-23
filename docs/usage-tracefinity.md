@@ -93,10 +93,15 @@ cut 5 mm deep.
 ## Cutouts (pill, rounded square, sphere)
 
 **Tool editor keys.** V Select, A Add point, X Remove point, P Pill, Q Rounded square,
-O Sphere, N Finger notch, F Fill in, R / Shift+R rotate the whole outline 90°, G snap,
-Delete or Backspace removes the selected cutout, Esc deselects and `?` opens the list.
-Every key is the same handler as its toolbar button and is shown on that button (a kbd chip
-beside the label, the key at the end of its tooltip). Keys are ignored in a text field.
+O Sphere, N Finger notch, F Fill in, R / Shift+R rotate the whole outline 90°, Shift+H /
+Shift+V flip it about its centre, Shift+A auto-orients it to the smallest bounding box,
+G snap, Delete or Backspace removes the selected cutout, Esc deselects and `?` opens the
+list. Every key is the same handler as its toolbar button and is shown on that button (a
+kbd chip beside the label, the key at the end of its tooltip). Keys are ignored in a text
+field. The cutout menu lists the finger notch too and notes that a cutout can sit anywhere
+on the tool — drag it out from the edge or the middle of the canvas. With a pill cutout
+selected, the **Printable notch · 40 × 24 mm** button snaps its length and thickness back
+to the standard finger notch.
 
 **Floating panels.** The tool editor page's cards sit in two columns: the breadcrumb and the
 Projects card on the left, the Side profile card on the right. The selected cutout's

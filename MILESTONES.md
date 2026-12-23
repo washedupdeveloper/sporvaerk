@@ -865,3 +865,17 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 46 files / 353 — `lib/nudge.test.ts` (5), `BinEditor.nudge.test.tsx` (7),
   `lib/shortcuts.test.ts` +4.
 - New patch `tracefinity-arrow-nudge.patch`, last in the chain.
+
+## M52 — flip / auto-orient keys, finger notch discovery, printable preset (done)
+
+- `lib/shortcuts.ts`: `flip-horizontal` (Shift+H), `flip-vertical` (Shift+V),
+  `auto-orient` (Shift+A) in the tool table; Shift branch maps r/h/v/a.
+- `ToolEditor.tsx`: the three keys call `flipAll` / `handleAutoRotateWrapped` (same
+  handlers as the buttons; auto-orient refuses when there is no page handler or one is
+  running). `ToolEditorToolbar.tsx`: aria-keyshortcuts + titles on flip/auto; cutout menu
+  gains a Finger notch entry and the "anywhere on the tool" note.
+- `CutoutParamFields.tsx`: Printable notch · 40 × 24 mm preset for pills (shared by both
+  panels).
+- Tests: frontend 46 files / 360 — `lib/shortcuts.test.ts` +2, `ToolEditor.shortcuts.test.tsx` +4,
+  `ToolEditor.test.tsx` menu test, `BinEditor.cutoutParams.test.tsx` +1.
+- New patch `tracefinity-tool-editor-flip-keys.patch`, last in the chain.
