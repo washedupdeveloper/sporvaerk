@@ -20,4 +20,5 @@
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 72 files / 630 tests passed |
 | Patch chain | 31 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; 27 checks built; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
-| Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
+| Live (phoenix) | `nix flake update sporvaerk` to `6e3da55`, `sudo nixos-rebuild switch --flake .#workstation` (phoenix `95d3514`), `systemctl is-active sporvaerk-tracefinity` | active; `/health` 200; system `fr09pl7k6lr3w8bd36icmxha5fpncvzn-nixos-system-workstation-26.11.20261020.5adc508` |
+| Live bundle | served `_next/static/chunks/3lvosej9tc6kk.js` (200, 81,692 B) | byte-identical to the store build; carries `shortcuts-dialog` once, `aria-keyshortcuts` 10×, `Delete selection` once |
