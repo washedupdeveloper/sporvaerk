@@ -62,6 +62,7 @@ let
       ./../patches/tracefinity-cutout-params-bin.patch
       ./../patches/tracefinity-keyboard-shortcuts.patch
       ./../patches/tracefinity-tool-editor-shortcuts.patch
+      ./../patches/tracefinity-panel-column.patch
     ];
   };
 
@@ -425,6 +426,7 @@ in
           'src/app/bins/[id]/page.test.tsx' \
           'src/app/bins/[id]/page.channels.test.tsx' \
           'src/app/trace/[id]/page.test.tsx' \
+          'src/app/tools/[id]/page.test.tsx' \
           src/lib/gridSize.test.ts | tee vitest.log
         test ''${PIPESTATUS[0]} -eq 0
         runHook postBuild

@@ -98,6 +98,11 @@ Delete or Backspace removes the selected cutout, Esc deselects and `?` opens the
 Every key is the same handler as its toolbar button and is shown on that button (a kbd chip
 beside the label, the key at the end of its tooltip). Keys are ignored in a text field.
 
+**Floating panels.** The tool editor page's cards sit in two columns: the breadcrumb and the
+Projects card on the left, the Side profile card on the right. The selected cutout's
+parameter panel opens in the right column under Side profile, so the panels stack and never
+cover each other or the toolbar.
+
 The tool editor's cutout menu offers three shapes, all placed by dragging:
 
 - **Pill** — the finger slot (a stadium, 40 x 24 mm by default): press at one end and

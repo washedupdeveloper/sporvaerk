@@ -838,3 +838,15 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 43 files / 333 — `ToolEditor.shortcuts.test.tsx` (9), `lib/shortcuts.test.ts` +4,
   `hooks/__tests__/useHistory.test.ts` +2.
 - New patch `tracefinity-tool-editor-shortcuts.patch`, last in the chain.
+
+## M50 — the tool editor page's floating panels stack in columns (done)
+
+- `app/tools/[id]/page.tsx`: the cards move from fixed absolute offsets into two flex
+  columns — `editor-left-column` (breadcrumb + Projects), `editor-right-column` (Side
+  profile + a slot div passed down as `panelHost`).
+- `components/ToolEditor.tsx`: optional `rightPanelHost` — the selected cutout's parameter
+  panel is portaled into that slot (falling back to the anchored position without a host);
+  the toolbar band reserves the right column (`right-[268px]`).
+- Tests: frontend 44 files / 337 — `app/tools/[id]/page.test.tsx` +2 (columns; panel portaled after
+  Side profile). The page test joins the vitest list (the gate did not run it before).
+- New patch `tracefinity-panel-column.patch`, last in the chain.

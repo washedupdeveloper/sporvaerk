@@ -1,0 +1,198 @@
+diff --git a/frontend/src/app/tools/[id]/page.test.tsx b/frontend/src/app/tools/[id]/page.test.tsx
+index 0c13678..60f1fad 100644
+--- a/frontend/src/app/tools/[id]/page.test.tsx
++++ b/frontend/src/app/tools/[id]/page.test.tsx
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+ import ToolPage from './page'
+ 
+ const mocks = vi.hoisted(() => ({
+@@ -85,4 +85,43 @@ describe('tool page source photo', () => {
+ 
+     expect(screen.getByTitle('Show source photo')).toBeTruthy()
+   })
++
++  it('stacks the floating panels in two columns instead of overlapping at fixed offsets', async () => {
++    render(<ToolPage />)
++    await screen.findByTitle('Hide source photo')
++
++    const left = screen.getByTestId('editor-left-column')
++    const right = screen.getByTestId('editor-right-column')
++    // the breadcrumb and the Projects card share the left column, in flow
++    expect(within(left).getByText('Projects')).toBeTruthy()
++    expect(left.textContent).toContain('Spanner')
++    expect(left.className).toContain('flex-col')
++    // the Side profile card and the cutout panel slot share the right column
++    expect(within(right).getByText('Side profile')).toBeTruthy()
++    expect(within(right).getByTestId('editor-panel-slot')).toBeTruthy()
++    expect(right.className).toContain('flex-col')
++  })
++
++  it('ports the selected cutout parameter panel into the right column, under Side profile', async () => {
++    mocks.getTool.mockResolvedValue({
++      ...tool,
++      finger_holes: [{ id: 'fh-1', x: 0, y: 0, radius: 12, width: 40, height: 24, rotation: 0, shape: 'stadium' }],
++    })
++    render(<ToolPage />)
++    await screen.findByTitle('Hide source photo')
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 960, bottom: 560,
++      width: 960, height: 560, toJSON: () => ({}),
++    })
++    const shape = document.querySelector('svg[viewBox] [fill="rgb(51, 65, 85)"]')!
++    fireEvent.mouseDown(shape, { clientX: 480, clientY: 280 })
++    fireEvent.mouseUp(window)
++
++    const panel = screen.getByTestId('cutout-params')
++    const column = screen.getByTestId('editor-right-column')
++    expect(column.contains(panel)).toBe(true)
++    // it comes after the Side profile card, so it stacks under it rather than covering it
++    const profile = within(column).getByText('Side profile')
++    expect(profile.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
++  })
+ })
+diff --git a/frontend/src/app/tools/[id]/page.tsx b/frontend/src/app/tools/[id]/page.tsx
+index de6cea5..94e1ec4 100644
+--- a/frontend/src/app/tools/[id]/page.tsx
++++ b/frontend/src/app/tools/[id]/page.tsx
+@@ -28,6 +28,8 @@ export default function ToolPage() {
+   const [sourceImageHidden, setSourceImageHidden] = useState(false)
+   const [sourceImageOpacity, setSourceImageOpacity] = useState(0.45)
+   const [thicknessOpen, setThicknessOpen] = useState(false)
++  // the cutout parameter panel is portaled into the right panel column (see below)
++  const [panelHost, setPanelHost] = useState<HTMLDivElement | null>(null)
+ 
+   const imageContext = tool?.image_context
+   const sourceImageContext = useMemo(
+@@ -151,8 +153,12 @@ export default function ToolPage() {
+ 
+   return (
+     <div className={`h-[calc(100vh-44px)] relative overflow-hidden${showSourceImage ? ' editor-photo-active' : ''}`}>
++      {/* the top panels sit in two columns (left: breadcrumb + projects; right: side profile +
++          the cutout parameters the editor portals in) so panels stacked in a column push each
++          other down instead of covering one another or the centred toolbar */}
++      <div data-testid="editor-left-column" className="absolute top-3.5 left-3.5 z-20 flex flex-col items-stretch gap-2 w-[280px]">
+       {/* floating breadcrumb panel */}
+-      <div className="absolute top-3.5 left-3.5 z-20 glass-toolbar px-3 py-1.5 flex items-center gap-3">
++      <div className="glass-toolbar px-3 py-1.5 flex items-center gap-3">
+         <Breadcrumb segments={[
+           { label: projectSource.rootLabel, href: projectSource.rootHref },
+           { label: name || 'Untitled', editable: true, onEdit: (v) => setName(v) },
+@@ -172,7 +178,7 @@ export default function ToolPage() {
+         </a>
+       </div>
+ 
+-      <div className="absolute top-14 left-3.5 z-20 glass-toolbar px-3 py-2 min-w-[220px] max-w-[280px]">
++      <div className="glass-toolbar px-3 py-2">
+         <div className="flex items-center gap-1.5 text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">
+           <Folder className="w-3 h-3" />
+           Projects
+@@ -199,8 +205,10 @@ export default function ToolPage() {
+           )}
+         </div>
+       </div>
++      </div>
+ 
+-      <div className="absolute top-3.5 right-3.5 z-20 glass-toolbar px-3 py-2 min-w-[220px] max-w-[280px]">
++      <div data-testid="editor-right-column" className="absolute top-3.5 right-3.5 z-20 flex flex-col items-stretch gap-2 w-[240px]">
++      <div className="glass-toolbar px-3 py-2">
+         <div className="flex items-center gap-1.5 text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">
+           <Ruler className="w-3 h-3" />
+           Side profile
+@@ -216,6 +224,9 @@ export default function ToolPage() {
+           {tool.thickness_mm != null ? 'Re-measure thickness' : 'Measure from side photo'}
+         </button>
+       </div>
++      {/* the editor's cutout parameter panel ports into this slot, under the Side profile card */}
++      <div ref={setPanelHost} data-testid="editor-panel-slot" className="flex flex-col gap-2" />
++      </div>
+ 
+       {thicknessOpen && (
+         <ThicknessDialog
+@@ -228,6 +239,7 @@ export default function ToolPage() {
+       {/* editor fills the entire area */}
+       <ToolEditor
+         key={toolId}
++        rightPanelHost={panelHost}
+         points={tool.points}
+         fingerHoles={tool.finger_holes}
+         interiorRings={tool.interior_rings}
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index 10ac9bf..f90a0f8 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -1,6 +1,7 @@
+ 'use client'
+ 
+ import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from 'react'
++import { createPortal } from 'react-dom'
+ import { Plus, Circle, Square, RectangleHorizontal, ImageIcon, Eye, EyeOff } from 'lucide-react'
+ import type { Point, FingerHole, ToolImageContext, AffineMatrix } from '@/types'
+ import { simplifyPolygon, smoothEpsilon, simplifyEpsilon, snapToGrid as snapToGridUtil } from '@/lib/svg'
+@@ -44,6 +45,8 @@ interface Props {
+   onInteriorRingsChange?: (rings: Point[][]) => void
+   onAutoRotate?: () => Promise<number | null>
+   autoRotating?: boolean
++  /** where the selected cutout's parameter panel renders (the page's right panel column) */
++  rightPanelHost?: HTMLElement | null
+ }
+ 
+ const PADDING_MM = 20
+@@ -68,7 +71,7 @@ interface HistoryEntry {
+   detailLevel: number
+ }
+ 
+-export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoothLevel, sourceImageContext, showSourceImage = false, onShowSourceImageChange, sourceImageOpacity = 0.45, onSourceImageOpacityChange, onImageTransformChange, onPointsChange, onFingerHolesChange, onSmoothedChange, onSmoothLevelChange, onInteriorRingsChange, onAutoRotate, autoRotating }: Props) {
++export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoothLevel, sourceImageContext, showSourceImage = false, onShowSourceImageChange, sourceImageOpacity = 0.45, onSourceImageOpacityChange, onImageTransformChange, onPointsChange, onFingerHolesChange, onSmoothedChange, onSmoothLevelChange, onInteriorRingsChange, onAutoRotate, autoRotating, rightPanelHost }: Props) {
+   const svgRef = useRef<SVGSVGElement>(null)
+   const [selection, setSelection] = useState<Selection>(null)
+   const [editMode, setEditMode] = useState<EditMode>('select')
+@@ -1060,11 +1063,11 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         onAxisMouseDown={handleAxisMouseDown}
+       />
+ 
+-      {/* floating toolbar: centred in the free space to the right of the
+-          breadcrumb / projects panels (left-[330px]) so it never overlaps and
+-          intercepts their clicks. The band is click-through; only the panel
+-          itself catches pointer events. */}
+-      <div className="absolute top-3.5 left-[330px] right-3.5 z-20 flex justify-center pointer-events-none">
++      {/* floating toolbar: centred in the free space between the left panel column
++          (left-[330px]) and the right one (right-[268px]: 240 wide + margin + gap) so it
++          never overlaps and intercepts their clicks. The band is click-through; only the
++          panel itself catches pointer events. */}
++      <div className="absolute top-3.5 left-[330px] right-[268px] z-20 flex justify-center pointer-events-none">
+         <div className="glass-toolbar px-2 py-1 max-w-full pointer-events-auto">
+         <ToolEditorToolbar
+           editMode={editMode}
+@@ -1131,13 +1134,21 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+         </div>
+       )}
+ 
+-      {/* floating properties panel: right edge, the selected cutout's parameters */}
+-      {selectedHole && (
+-        <div className="absolute top-[70px] right-3.5 z-20 w-[196px] glass-toolbar px-3 py-2 text-[11px] text-text-secondary">
+-          <div className="mb-1.5"><CutoutParamTitle hole={selectedHole} /></div>
+-          <CutoutParamFields hole={selectedHole} onEdit={editHole} />
+-        </div>
+-      )}
++      {/* floating properties panel: the selected cutout's parameters. The page hands us a
++          slot in its right panel column, so the panel stacks under the Side profile card
++          instead of covering it; without a slot (standalone editor) it anchors at the edge. */}
++      {selectedHole && (() => {
++        const panel = (
++          <div
++            data-testid="cutout-params"
++            className={`${rightPanelHost ? '' : 'absolute top-[70px] right-3.5 z-20 w-[196px] '}glass-toolbar px-3 py-2 text-[11px] text-text-secondary`}
++          >
++            <div className="mb-1.5"><CutoutParamTitle hole={selectedHole} /></div>
++            <CutoutParamFields hole={selectedHole} onEdit={editHole} />
++          </div>
++        )
++        return rightPanelHost ? createPortal(panel, rightPanelHost) : panel
++      })()}
+ 
+       {/* floating info pill: bottom left */}
+       <div className="absolute bottom-3.5 left-3.5 z-20 glass-toolbar px-3 py-1.5 text-[11px] text-text-secondary">
