@@ -14,10 +14,10 @@
 
 | Claim | Command | Result |
 | --- | --- | --- |
-| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | PENDING_FE |
+| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | 39 files / 299 passed (`BinEditor.cutoutParams.test.tsx` 3 tests at log line 981) |
 | Typecheck | `npx tsc --noEmit` in the scratch tree | rc=0 (caught a `corner_radius` nullable error vitest missed) |
 | Red proof (unpatched) | `pnpm exec vitest run src/components/BinEditor.cutoutParams.test.tsx` on the unpatched `BinEditor.tsx` | 3 failed |
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 70 files / 612 tests passed |
 | Patch chain | 30 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff |
-| Gate | `nix flake check --keep-going -L` | PENDING_GATE |
+| Gate | `nix flake check --keep-going -L` | `all checks passed!`; 27 checks built; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
 | Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
