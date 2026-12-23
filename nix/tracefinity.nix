@@ -59,6 +59,7 @@ let
       ./../patches/tracefinity-cutout-click-selection.patch
       ./../patches/tracefinity-channel-regenerate.patch
       ./../patches/tracefinity-per-tool-card.patch
+      ./../patches/tracefinity-cutout-params-bin.patch
     ];
   };
 
@@ -407,6 +408,7 @@ in
           src/components/BinEditor.holeDrag.test.tsx \
           src/components/BinEditor.cutoutHandles.test.tsx \
           src/components/BinEditor.cutoutClick.test.tsx \
+          src/components/BinEditor.cutoutParams.test.tsx \
           src/components/BinEditor.channels.test.tsx \
           src/components/BinEditor.rotation.test.tsx \
           src/components/BinEditor.labels.test.tsx \

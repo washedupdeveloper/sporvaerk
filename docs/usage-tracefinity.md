@@ -132,7 +132,11 @@ one edge grip for a circle or sphere, plus a rotate handle on a square. A corner
 it with the opposite corner pinned; the rotate handle turns it with the same 7 degree
 quarter-turn magnet as the tool editor (hold Shift to turn freely). Both stop at the limits:
 a resize stops growing where the wall keep-out or another tool's padding is reached, and a
-turn that would cross a limit is not applied.
+turn that would cross a limit is not applied. The same parameters can be typed: a selected
+cutout (or channel) opens a small parameter panel at the right edge — Length and Thickness
+for a pill, Width and Height for the rounded square (plus Corner), Side for a square, Radius
+for a sphere, and Rotation for the rectangular shapes. Type a value and press Enter; it is
+floored and clamped like the grips, keeping the cutout's centre where it is.
 
 **Finger channels (several tools, one slot).** A channel is a finger slot that belongs to
 the bin rather than to a tool, so it can run across a row of pockets. In the bin editor press

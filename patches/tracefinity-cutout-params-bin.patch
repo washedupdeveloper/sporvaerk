@@ -1,0 +1,630 @@
+diff --git a/frontend/src/components/BinEditor.cutoutParams.test.tsx b/frontend/src/components/BinEditor.cutoutParams.test.tsx
+new file mode 100644
+index 0000000..e661bb6
+--- /dev/null
++++ b/frontend/src/components/BinEditor.cutoutParams.test.tsx
+@@ -0,0 +1,108 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import type { FingerHole, PlacedTool } from '@/types'
++
++const baseProps = {
++  placedTools: [] as PlacedTool[],
++  onPlacedToolsChange: () => {},
++  textLabels: [],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++
++const makeTools = (hole: FingerHole): PlacedTool[] => [
++  {
++    id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
++    points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 50 }, { x: 10, y: 50 }],
++    interior_rings: [], finger_holes: [hole],
++  },
++]
++
++const stadium = (x: number, y: number, extra: Partial<FingerHole> = {}): FingerHole =>
++  ({ id: 'h1', x, y, radius: 13, width: 44, height: 26, rotation: 0, shape: 'stadium', ...extra })
++
++const inputValue = (el: Element | null) => (el as HTMLInputElement).value
++
++describe('BinEditor cutout parameter panel', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup(tools: PlacedTool[], onPlacedToolsChange = vi.fn()) {
++    const { container } = render(
++      <BinEditor {...baseProps} placedTools={tools}
++        onPlacedToolsChange={onPlacedToolsChange} paddingFit={fit} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const holeShape = () => container.querySelector('svg rect[fill="rgb(51, 65, 85)"]')!
++    const selectHole = () => {
++      const shape = holeShape()
++      fireEvent.mouseDown(shape)
++      fireEvent.mouseUp(window)
++      fireEvent.click(shape)
++    }
++    const panel = () => container.querySelector('[data-testid="cutout-params"]')
++    const fields = () => Array.from(container.querySelectorAll('[data-testid="cutout-params"] input')) as HTMLInputElement[]
++    const holes = () => {
++      const calls = onPlacedToolsChange.mock.calls
++      return (calls[calls.length - 1]?.[0] as PlacedTool[])[0].finger_holes
++    }
++    return { container, holeShape, selectHole, panel, fields, holes, onPlacedToolsChange }
++  }
++
++  it('shows the selected cutout parameters only while a cutout is selected', () => {
++    const { panel, selectHole } = setup(makeTools(stadium(30, 30)))
++    expect(panel()).toBeNull()
++    selectHole()
++    expect(panel()).toBeTruthy()
++    // Length, Thickness, Rotation for a stadium
++    expect(panel()!.textContent).toContain('pill')
++  })
++
++  it('types a length and applies it to the selected cutout', () => {
++    // centred in the 126 x 84 mm bin, so a 52 mm length has room on both sides
++    const { selectHole, fields, holes } = setup(makeTools(stadium(63, 42)))
++    selectHole()
++    const [length, thickness] = fields()
++    expect(inputValue(length)).toBe('44')
++    expect(inputValue(thickness)).toBe('26')
++    fireEvent.change(length, { target: { value: '52' } })
++    fireEvent.keyDown(length, { key: 'Enter' })
++    const h = holes()[0]
++    expect(h.width).toBeCloseTo(52, 5)
++    // the centre and the other dimension are unchanged
++    expect(h.height).toBeCloseTo(26, 5)
++    expect(h.x).toBeCloseTo(63, 5)
++    expect(h.y).toBeCloseTo(42, 5)
++  })
++
++  it('stops a typed length at the wall keep-out', () => {
++    // a 44 mm cutout centred at x = 30 in a 126 mm bin with a 6.6 mm wall margin: the centre
++    // stays put, so the LEFT edge is the tight side: 30 - w/2 >= 6.6 -> w <= 46.8
++    const { selectHole, fields, holes } = setup(makeTools(stadium(30, 30)))
++    selectHole()
++    const [length] = fields()
++    fireEvent.change(length, { target: { value: '400' } })
++    fireEvent.keyDown(length, { key: 'Enter' })
++    const h = holes()[0]
++    expect(h.width!).toBeLessThanOrEqual(46.8 + 1e-3)
++    expect(h.width!).toBeGreaterThan(46)
++    // it stopped at the limit instead of jumping to 400, and the centre is unchanged
++    expect(h.x).toBeCloseTo(30, 1)
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 74edf76..6da049d 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -6,11 +6,12 @@ import { snapToGrid as snapToGridUtil } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE, SNAP_GRID } from '@/lib/constants'
+ import { dragRotation, dragTargetDegrees, normaliseDegrees, rotationReadoutAnchor } from '@/lib/rotation'
+ import { bodyPlacementIsValid, clampBodyTranslation, clampDeltaToWall, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
+-import { CHANNELS_ID, CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, cutoutFootprint, isRectangularCutout, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
++import { CHANNELS_ID, CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, cutoutFootprint, fitCutoutWithin, isRectangularCutout, resizeCutoutTyped, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
+ import { resolvePocketDepth } from '@/lib/pocketDepth'
+ import { labelHitBox } from '@/lib/labels'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
++import { CutoutParamFields, CutoutParamTitle } from '@/components/CutoutParamFields'
+ 
+ interface Props {
+   placedTools: PlacedTool[]
+@@ -436,31 +437,11 @@ export function BinEditor({
+           }
+           // the cutout stops growing where the wall keep-out or the padding of another tool is
+           // reached: the drag is scaled back towards the size it started at
+-          let fitted = next
+-          if (paddingFit) {
+-            const others = othersFor(dragging.toolId)
+-            const valid = (h: FingerHole) => bodyPlacementIsValid([cutoutFootprint(h)], others, paddingFit, binWidthMm, binHeightMm)
+-            // one that already sticks out does not grow at all
+-            if (!valid(next) && !valid(orig)) fitted = orig
+-            if (valid(orig) && !valid(next)) {
+-              const lerp = (t: number): FingerHole => ({
+-                ...orig,
+-                x: orig.x + (next.x - orig.x) * t,
+-                y: orig.y + (next.y - orig.y) * t,
+-                radius: orig.radius + (next.radius - orig.radius) * t,
+-                width: orig.width !== undefined && next.width !== undefined ? orig.width + (next.width! - orig.width) * t : next.width,
+-                height: orig.height !== undefined && next.height !== undefined ? orig.height + (next.height! - orig.height) * t : next.height,
+-              })
+-              let lo = 0
+-              let hi = 1
+-              for (let k = 0; k < 10; k++) {
+-                const mid = (lo + hi) / 2
+-                if (valid(lerp(mid))) lo = mid
+-                else hi = mid
+-              }
+-              fitted = lerp(lo)
+-            }
+-          }
++          // the growth limit lives in one place: the typed-size path below uses the same rule
++          const fitted = paddingFit
++            ? fitCutoutWithin(orig, next, h =>
++                bodyPlacementIsValid([cutoutFootprint(h)], othersFor(dragging.toolId), paddingFit, binWidthMm, binHeightMm))
++            : next
+           setHolesFor(dragging.toolId, holes => holes.map(fh => (fh.id === dragging.holeId ? fitted : fh)))
+         }
+       } else if (dragging.type === 'hole-rotate') {
+@@ -687,6 +668,26 @@ export function BinEditor({
+     setSelection(null)
+   }
+ 
++  // a typed cutout parameter from the floating panel: the same floor and the same growth
++  // limit a resize drag met, so the panel and the grips agree on where a cutout may grow to
++  const updateSelectedHole = (patch: Partial<FingerHole>) => {
++    if (selection?.type !== 'hole') return
++    const toolId = selection.toolId
++    const holeId = selection.holeId
++    const holder = toolId === CHANNELS_ID ? channels : placedTools.find(t => t.id === toolId)?.finger_holes ?? []
++    const orig = holder.find(fh => fh.id === holeId)
++    if (!orig) return
++    const next = resizeCutoutTyped(orig, patch)
++    const others = toolId === CHANNELS_ID ? [] : placedTools.filter(t => t.id !== toolId).map(t => t.points)
++    const fitted = paddingFit
++      ? fitCutoutWithin(orig, next, h =>
++          bodyPlacementIsValid([cutoutFootprint(h)], others, paddingFit, binWidthMm, binHeightMm))
++      : next
++    const put = (holes: FingerHole[]) => holes.map(fh => (fh.id === holeId ? fitted : fh))
++    if (toolId === CHANNELS_ID) onChannelsChange?.(put(channels))
++    else onPlacedToolsChange(placedTools.map(t => (t.id === toolId ? { ...t, finger_holes: put(t.finger_holes) } : t)))
++  }
++
+   const setHoleDepthOverride = (toolId: string, holeId: string, depth: number | null) => {
+     const patch = (holes: FingerHole[]) =>
+       holes.map(fh => (fh.id === holeId ? { ...fh, depth_override: depth } : fh))
+@@ -815,6 +816,17 @@ export function BinEditor({
+           onRotateTool={handleRotateToolBy}
+         />
+       </div>
++      {selectedHole && (
++        <div
++          data-testid="cutout-params"
++          className="absolute top-14 right-3.5 z-20 w-[172px] glass-toolbar px-3 py-2 text-[11px] text-text-secondary"
++        >
++          <div className="mb-1.5 flex items-center justify-between">
++            <CutoutParamTitle hole={selectedHole} />
++          </div>
++          <CutoutParamFields hole={selectedHole} onEdit={updateSelectedHole} />
++        </div>
++      )}
+       <BinEditorCanvas
+         svgRef={svgRef}
+         displayWidth={displayWidth}
+diff --git a/frontend/src/components/CutoutParamFields.tsx b/frontend/src/components/CutoutParamFields.tsx
+new file mode 100755
+index 0000000..0192bc1
+--- /dev/null
++++ b/frontend/src/components/CutoutParamFields.tsx
+@@ -0,0 +1,126 @@
++'use client'
++
++import type { FingerHole } from '@/types'
++import { cutoutShapeLabel, isRectangularCutout, roundedSquareRadius } from '@/lib/cutouts'
++import { NumericInput } from '@/components/NumericInput'
++
++const fieldInput = 'w-full px-1 py-1 bg-elevated border border-border-subtle rounded-[6px] text-text-primary text-[11px] text-center outline-none focus:border-accent'
++
++// one numeric parameter of a cutout; commits on Enter (NumericInput)
++function Field({ label, value, min, max, step, title, onCommit }: {
++  label: string
++  value: number
++  min: number
++  max: number
++  step: number
++  title: string
++  onCommit: (v: number) => void
++}) {
++  return (
++    <label className="flex flex-col gap-0.5 text-[9px] uppercase tracking-wide text-text-muted">
++      {label}
++      <NumericInput
++        value={Number(value.toFixed(1))}
++        min={min}
++        max={Math.max(max, min)}
++        step={step}
++        onChange={onCommit}
++        commitOnBlur={false}
++        title={title}
++        className={fieldInput}
++      />
++    </label>
++  )
++}
++
++/**
++ * The typed parameters of a selected cutout: Length/Thickness for the pill, Width/Height for
++ * the rounded square, Radius for the sphere, Side for a square, plus Rotation on the
++ * rectangular shapes and the rounded-square corner. Shared by the bin editor's floating
++ * side panel; every edit is passed up as a partial patch so the caller applies the same
++ * clamping and mirroring rules as a drag.
++ */
++export function CutoutParamFields({ hole, onEdit }: {
++  hole: FingerHole
++  onEdit: (patch: Partial<FingerHole>) => void
++}) {
++  const shape = hole.shape
++  const rect = isRectangularCutout(shape) && !!hole.width && !!hole.height
++  const h = hole.height || hole.radius * 2
++  const w = hole.width || hole.radius * 2
++  return (
++    <div className="grid grid-cols-2 gap-1.5">
++      {rect && (
++        <>
++          <Field
++            label={shape === 'stadium' ? 'Length' : 'Width'}
++            value={w}
++            min={1}
++            max={400}
++            step={0.5}
++            title="Cutout length (mm). Type a size and press Enter."
++            onCommit={v => onEdit({ width: v, radius: Math.max(v, h) / 2 })}
++          />
++          <Field
++            label={shape === 'stadium' ? 'Thickness' : 'Height'}
++            value={h}
++            min={1}
++            max={400}
++            step={0.5}
++            title="Cutout thickness (mm). Type a size and press Enter."
++            onCommit={v => onEdit({ height: v, radius: Math.max(v, w) / 2 })}
++          />
++        </>
++      )}
++      {shape === 'rounded_square' && (
++        <Field
++          label="Corner"
++          value={roundedSquareRadius(w, h, hole.corner_radius)}
++          min={0}
++          max={Math.min(w, h) / 2}
++          step={0.5}
++          title="Corner radius (mm). Defaults to 20 % of the short side; type a size and press Enter."
++          onCommit={v => onEdit({ corner_radius: v })}
++        />
++      )}
++      {!rect && shape === 'square' && (
++        <Field
++          label="Side"
++          value={hole.radius * 2}
++          min={1}
++          max={400}
++          step={0.5}
++          title="Cutout side (mm). Type a size and press Enter."
++          onCommit={v => onEdit({ radius: v / 2 })}
++        />
++      )}
++      {!rect && shape !== 'square' && (
++        <Field
++          label="Radius"
++          value={hole.radius}
++          min={0.5}
++          max={200}
++          step={0.5}
++          title="Cutout radius (mm). Type a size and press Enter."
++          onCommit={v => onEdit({ radius: v })}
++        />
++      )}
++      {(rect || shape === 'square') && (
++        <Field
++          label="Rotation"
++          value={hole.rotation || 0}
++          min={-360}
++          max={360}
++          step={1}
++          title="Cutout rotation (degrees). Type an angle and press Enter."
++          onCommit={v => onEdit({ rotation: v })}
++        />
++      )}
++    </div>
++  )
++}
++
++/** The cutout's shape name, for the header of the parameter panel. */
++export function CutoutParamTitle({ hole }: { hole: FingerHole }) {
++  return <span className="text-[12px] font-medium text-text-primary">{cutoutShapeLabel(hole.shape)}</span>
++}
+diff --git a/frontend/src/components/ToolEditor.tsx b/frontend/src/components/ToolEditor.tsx
+index 7f83a3d..d51e417 100644
+--- a/frontend/src/components/ToolEditor.tsx
++++ b/frontend/src/components/ToolEditor.tsx
+@@ -14,8 +14,8 @@ import {
+   type SymmetryAxis, type KeepSide,
+ } from '@/lib/symmetry'
+ import { DISPLAY_SCALE, SNAP_GRID, ZOOM_FACTOR, OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX } from '@/lib/constants'
+-import { cutoutShapeLabel, cutoutFromDrag, isRectangularCutout, resizeRectCutout, resizeRoundCutout, roundedSquareRadius, DRAG_DRAW_MIN_MM, FINGER_SLOT_LENGTH_MM, FINGER_SLOT_THICKNESS_MM, PINCH_NOTCH_LENGTH_MM, PINCH_NOTCH_THICKNESS_MM, type DrawCutoutMode } from '@/lib/cutouts'
+-import { NumericInput } from '@/components/NumericInput'
++import { cutoutFromDrag, isRectangularCutout, resizeRectCutout, resizeRoundCutout, DRAG_DRAW_MIN_MM, FINGER_SLOT_LENGTH_MM, FINGER_SLOT_THICKNESS_MM, PINCH_NOTCH_LENGTH_MM, PINCH_NOTCH_THICKNESS_MM, type DrawCutoutMode } from '@/lib/cutouts'
++import { CutoutParamFields, CutoutParamTitle } from '@/components/CutoutParamFields'
+ import { useHistory } from '@/hooks/useHistory'
+ import { ToolEditorToolbar } from '@/components/ToolEditorToolbar'
+ import { ToolEditorCanvas } from '@/components/ToolEditorCanvas'
+@@ -46,35 +46,6 @@ interface Props {
+ 
+ const PADDING_MM = 20
+ 
+-const holeInput = 'w-full px-1 py-1 bg-elevated border border-border-subtle rounded-[6px] text-text-primary text-[11px] text-center outline-none focus:border-accent'
+-
+-// one numeric parameter of the selected cutout; commits on Enter (NumericInput)
+-function HoleField({ label, value, min, max, step, title, onCommit }: {
+-  label: string
+-  value: number
+-  min: number
+-  max: number
+-  step: number
+-  title: string
+-  onCommit: (v: number) => void
+-}) {
+-  return (
+-    <label className="flex flex-col gap-0.5 text-[9px] uppercase tracking-wide text-text-muted">
+-      {label}
+-      <NumericInput
+-        value={Number(value.toFixed(1))}
+-        min={min}
+-        max={Math.max(max, min)}
+-        step={step}
+-        onChange={onCommit}
+-        commitOnBlur={false}
+-        title={title}
+-        className={holeInput}
+-      />
+-    </label>
+-  )
+-}
+-
+ type DragState =
+   | { type: 'vertex'; pointIdx: number }
+   | { type: 'hole'; holeId: string; startX: number; startY: number; origX: number; origY: number; mirrorId?: string; onAxis?: boolean }
+@@ -1081,85 +1052,12 @@ export function ToolEditor({ points, fingerHoles, interiorRings, smoothed, smoot
+       )}
+ 
+       {/* floating properties panel: right edge, the selected cutout's parameters */}
+-      {selectedHole && (() => {
+-        const shape = selectedHole.shape
+-        const rect = isRectangularCutout(shape) && !!selectedHole.width && !!selectedHole.height
+-        const h = selectedHole.height || selectedHole.radius * 2
+-        const w = selectedHole.width || selectedHole.radius * 2
+-        return (
+-          <div className="absolute top-[70px] right-3.5 z-20 w-[196px] glass-toolbar px-3 py-2 text-[11px] text-text-secondary">
+-            <div className="font-medium text-text-primary text-[12px] mb-1.5">{cutoutShapeLabel(shape)}</div>
+-            <div className="grid grid-cols-2 gap-1.5">
+-              {rect && (
+-                <>
+-                  <HoleField
+-                    label={shape === 'stadium' ? 'Length' : 'Width'}
+-                    value={w}
+-                    min={1}
+-                    max={400}
+-                    step={0.5}
+-                    title="Cutout length (mm). Type a size and press Enter."
+-                    onCommit={v => editHole({ width: v, radius: Math.max(v, h) / 2 })}
+-                  />
+-                  <HoleField
+-                    label={shape === 'stadium' ? 'Thickness' : 'Height'}
+-                    value={h}
+-                    min={1}
+-                    max={400}
+-                    step={0.5}
+-                    title="Cutout thickness (mm). Type a size and press Enter."
+-                    onCommit={v => editHole({ height: v, radius: Math.max(v, w) / 2 })}
+-                  />
+-                </>
+-              )}
+-              {shape === 'rounded_square' && (
+-                <HoleField
+-                  label="Corner"
+-                  value={roundedSquareRadius(w, h, selectedHole.corner_radius)}
+-                  min={0}
+-                  max={Math.min(w, h) / 2}
+-                  step={0.5}
+-                  title="Corner radius (mm). Defaults to 20 % of the short side; type a size and press Enter."
+-                  onCommit={v => editHole({ corner_radius: v })}
+-                />
+-              )}
+-              {!rect && shape === 'square' && (
+-                <HoleField
+-                  label="Side"
+-                  value={selectedHole.radius * 2}
+-                  min={1}
+-                  max={400}
+-                  step={0.5}
+-                  title="Cutout side (mm). Type a size and press Enter."
+-                  onCommit={v => editHole({ radius: v / 2 })}
+-                />
+-              )}
+-              {!rect && shape !== 'square' && (
+-                <HoleField
+-                  label="Radius"
+-                  value={selectedHole.radius}
+-                  min={0.5}
+-                  max={200}
+-                  step={0.5}
+-                  title="Cutout radius (mm). Type a size and press Enter."
+-                  onCommit={v => editHole({ radius: v })}
+-                />
+-              )}
+-              {(rect || shape === 'square') && (
+-                <HoleField
+-                  label="Rotation"
+-                  value={selectedHole.rotation || 0}
+-                  min={-360}
+-                  max={360}
+-                  step={1}
+-                  title="Cutout rotation (degrees). Type an angle and press Enter."
+-                  onCommit={v => editHole({ rotation: v })}
+-                />
+-              )}
+-            </div>
+-          </div>
+-        )
+-      })()}
++      {selectedHole && (
++        <div className="absolute top-[70px] right-3.5 z-20 w-[196px] glass-toolbar px-3 py-2 text-[11px] text-text-secondary">
++          <div className="mb-1.5"><CutoutParamTitle hole={selectedHole} /></div>
++          <CutoutParamFields hole={selectedHole} onEdit={editHole} />
++        </div>
++      )}
+ 
+       {/* floating info pill: bottom left */}
+       <div className="absolute bottom-3.5 left-3.5 z-20 glass-toolbar px-3 py-1.5 text-[11px] text-text-secondary">
+diff --git a/frontend/src/lib/cutouts.test.ts b/frontend/src/lib/cutouts.test.ts
+index 579644c..7063fb1 100644
+--- a/frontend/src/lib/cutouts.test.ts
++++ b/frontend/src/lib/cutouts.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, it, expect } from 'vitest'
+-import { MIN_CUTOUT_SIZE_MM, cutoutFromDrag, isRectangularCutout, layoutExtentMm, resizeRectCutout, resizeRoundCutout, roundedSquareRadius } from './cutouts'
++import { MIN_CUTOUT_SIZE_MM, cutoutFromDrag, fitCutoutWithin, isRectangularCutout, layoutExtentMm, resizeCutoutTyped, resizeRectCutout, resizeRoundCutout, roundedSquareRadius } from './cutouts'
+ 
+ // guards issue #114: rectangle cutouts must resize below 10mm
+ describe('resizeRectCutout', () => {
+@@ -153,3 +153,59 @@ describe('isRectangularCutout', () => {
+     expect(layoutExtentMm([], [channel])).toEqual({ maxX: 150, maxY: 73 })
+   })
+ })
++
++describe('resizeCutoutTyped', () => {
++  const stadium = (over: object = {}) => ({ id: 'h1', x: 30, y: 40, radius: 13, width: 40, height: 26, rotation: 0, shape: 'stadium' as const, ...over })
++
++  it('sets a typed width and keeps the centre', () => {
++    const next = resizeCutoutTyped(stadium(), { width: 60 })
++    expect(next.width).toBe(60)
++    expect(next.height).toBe(26)
++    expect(next.x).toBe(30)
++    expect(next.y).toBe(40)
++    expect(next.radius).toBe(30)
++  })
++
++  it('floors a typed size at 1 mm', () => {
++    const next = resizeCutoutTyped(stadium(), { width: 0.2, height: 0.2 })
++    expect(next.width).toBe(1)
++    expect(next.height).toBe(1)
++  })
++
++  it('floors a typed radius at half a millimetre', () => {
++    const circle = { id: 'c', x: 20, y: 20, radius: 10, rotation: 0, shape: 'circle' as const }
++    expect(resizeCutoutTyped(circle, { radius: 0.1 }).radius).toBe(0.5)
++    expect(resizeCutoutTyped(circle, { radius: 14 }).radius).toBe(14)
++  })
++
++  it('takes a typed rotation and corner radius', () => {
++    const rs = { id: 'r', x: 30, y: 30, radius: 20, width: 40, height: 40, rotation: 0, shape: 'rounded_square' as const }
++    const next = resizeCutoutTyped(rs, { rotation: 45, corner_radius: 6 })
++    expect(next.rotation).toBe(45)
++    expect(next.corner_radius).toBe(6)
++  })
++})
++
++describe('fitCutoutWithin', () => {
++  const stadium = (over: object = {}) => ({ id: 'h1', x: 30, y: 40, radius: 13, width: 40, height: 26, rotation: 0, shape: 'stadium' as const, ...over })
++
++  it('returns the next size when it is already valid', () => {
++    const orig = stadium()
++    const next = resizeCutoutTyped(orig, { width: 50 })
++    expect(fitCutoutWithin(orig, next, () => true)).toEqual(next)
++  })
++
++  it('stops the growth at the limit', () => {
++    const orig = stadium()
++    const next = resizeCutoutTyped(orig, { width: 200 })
++    const fitted = fitCutoutWithin(orig, next, h => (h.width ?? 0) <= 60)
++    expect(fitted.width!).toBeLessThanOrEqual(60.001)
++    expect(fitted.width!).toBeGreaterThan(59.5)
++  })
++
++  it('does not grow a cutout that is already past the limit', () => {
++    const orig = stadium({ width: 80 })
++    const next = resizeCutoutTyped(orig, { width: 90 })
++    expect(fitCutoutWithin(orig, next, () => false)).toEqual(orig)
++  })
++})
+diff --git a/frontend/src/lib/cutouts.ts b/frontend/src/lib/cutouts.ts
+index fd24e70..99a6e93 100644
+--- a/frontend/src/lib/cutouts.ts
++++ b/frontend/src/lib/cutouts.ts
+@@ -181,6 +181,65 @@ export function layoutExtentMm(
+   return maxX === -Infinity ? null : { maxX, maxY }
+ }
+ 
++/**
++ * The typed-parameter resize of a cutout: the size the user typed, floored at
++ * MIN_CUTOUT_SIZE_MM, with the centre unchanged (a typed size keeps the cutout where it is;
++ * the corner grips move the centre because they pin the opposite corner). The radius of a
++ * rectangular shape stays its bounding half-size so the round and rect branches agree.
++ */
++export function resizeCutoutTyped(hole: FingerHole, patch: Partial<FingerHole>): FingerHole {
++  const shape = hole.shape || 'circle'
++  const next: FingerHole = { ...hole }
++  if (patch.width !== undefined) next.width = Math.max(MIN_CUTOUT_SIZE_MM, patch.width)
++  if (patch.height !== undefined) next.height = Math.max(MIN_CUTOUT_SIZE_MM, patch.height)
++  if (patch.radius !== undefined) next.radius = Math.max(MIN_CUTOUT_SIZE_MM / 2, patch.radius)
++  if (patch.rotation !== undefined) next.rotation = patch.rotation
++  if (patch.corner_radius !== undefined) {
++    next.corner_radius = patch.corner_radius === null ? null : Math.max(0, patch.corner_radius)
++  }
++  if (isRectangularCutout(shape)) {
++    const w = next.width && next.width > 0 ? next.width : (hole.width || hole.radius * 2)
++    const h = next.height && next.height > 0 ? next.height : (hole.height || hole.radius * 2)
++    next.radius = Math.max(w, h) / 2
++  }
++  return next
++}
++
++/** a cutout between two sizes: the centre, dims and radius interpolated */
++export function lerpCutout(a: FingerHole, b: FingerHole, t: number): FingerHole {
++  return {
++    ...b,
++    x: a.x + (b.x - a.x) * t,
++    y: a.y + (b.y - a.y) * t,
++    radius: a.radius + (b.radius - a.radius) * t,
++    width: a.width !== undefined && b.width !== undefined ? a.width + (b.width - a.width) * t : b.width,
++    height: a.height !== undefined && b.height !== undefined ? a.height + (b.height - a.height) * t : b.height,
++  }
++}
++
++/**
++ * The furthest `next` can grow while `valid` accepts it, starting from `orig`: the size the
++ * resize handles and a typed size both stop at is where the footprint meets the wall
++ * keep-out or another tool's padding. A cutout that already broke a limit (orig invalid) does
++ * not grow at all.
++ */
++export function fitCutoutWithin(
++  orig: FingerHole,
++  next: FingerHole,
++  valid: (h: FingerHole) => boolean,
++): FingerHole {
++  if (valid(next)) return next
++  if (!valid(orig)) return orig
++  let lo = 0
++  let hi = 1
++  for (let k = 0; k < 10; k++) {
++    const mid = (lo + hi) / 2
++    if (valid(lerpCutout(orig, next, mid))) lo = mid
++    else hi = mid
++  }
++  return lerpCutout(orig, next, lo)
++}
++
+ export function cutoutFootprint(fh: FingerHole): { x: number; y: number }[] {
+   const shape = fh.shape || 'circle'
+   const r = fh.radius ?? 0

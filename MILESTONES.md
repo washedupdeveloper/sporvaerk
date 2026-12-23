@@ -793,3 +793,17 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 38 files / 289 — `lib/placedTools.test.ts` (5), `PlacedToolsCard.test.tsx`
   +3, `app/bins/[id]/page.test.tsx` +2.
 - New patch `tracefinity-per-tool-card.patch`, last in the chain.
+
+## M47 — the bin editor can type a cutout's parameters (done)
+
+- `components/CutoutParamFields.tsx` (new): the cutout parameter fields, lifted out of
+  `ToolEditor.tsx` so both editors render the one component (its local `HoleField` removed).
+- `lib/cutouts.ts`: `resizeCutoutTyped` (floors at 1 mm, keeps the centre and the rectangular
+  radius as the bounding half-size), `lerpCutout`, `fitCutoutWithin` — the growth-limit
+  bisection the resize drag did inline, now shared by the grips and the typed fields.
+- `BinEditor.tsx`: a `cutout-params` panel at the right edge when a cutout or channel is
+  selected; `updateSelectedHole` clamps a typed patch to the wall keep-out / padding exactly
+  as the drag does.
+- Tests: frontend 39 files / 299 — `lib/cutouts.test.ts` +7, `BinEditor.cutoutParams.test.tsx` (3).
+  `tsc --noEmit` rc=0 (it caught a nullable `corner_radius` vitest did not).
+- New patch `tracefinity-cutout-params-bin.patch`, last in the chain.
