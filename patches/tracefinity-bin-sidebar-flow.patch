@@ -1,0 +1,243 @@
+diff --git a/frontend/src/app/bins/[id]/page.test.tsx b/frontend/src/app/bins/[id]/page.test.tsx
+index 34ea162..74346b4 100644
+--- a/frontend/src/app/bins/[id]/page.test.tsx
++++ b/frontend/src/app/bins/[id]/page.test.tsx
+@@ -237,4 +237,44 @@ describe('bin page load', () => {
+     expect(saved, 'the delete was saved').toBeTruthy()
+     expect(saved.placed_tools.map((t: PlacedTool) => t.id)).toEqual(['placement-2'])
+   })
++  it('collapses the settings sidebar to a rail and remembers the choice', async () => {
++    window.localStorage.clear()
++    const { container } = render(<BinPage />)
++    await waitFor(() => expect(container.querySelector('path.cursor-move')).not.toBeNull())
++
++    const sidebar = screen.getByTestId('bin-sidebar')
++    expect(sidebar.getAttribute('data-state')).toBe('expanded')
++    expect(sidebar.className).toContain('w-[280px]')
++
++    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
++    expect(sidebar.getAttribute('data-state')).toBe('collapsed')
++    expect(sidebar.className).toContain('w-9')
++    expect(screen.queryByText('Dimensions')).toBeNull()
++    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeTruthy()
++    expect(window.localStorage.getItem('sporvaerk:bin-sidebar')).toBe('collapsed')
++
++    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
++    expect(sidebar.getAttribute('data-state')).toBe('expanded')
++    expect(screen.getByText('Dimensions')).toBeTruthy()
++    expect(window.localStorage.getItem('sporvaerk:bin-sidebar')).toBe('expanded')
++    window.localStorage.clear()
++  })
++
++  it('opens collapsed when the last session collapsed the sidebar', async () => {
++    window.localStorage.setItem('sporvaerk:bin-sidebar', 'collapsed')
++    render(<BinPage />)
++    await waitFor(() => expect(screen.getByTestId('bin-sidebar')).toBeTruthy())
++    expect(screen.getByTestId('bin-sidebar').getAttribute('data-state')).toBe('collapsed')
++    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeTruthy()
++    window.localStorage.clear()
++  })
++
++  it('stacks the 3D preview below the canvas on a narrow screen', async () => {
++    render(<BinPage />)
++    await waitFor(() => expect(screen.getByTestId('bin-editor')).toBeTruthy())
++    const editor = screen.getByTestId('bin-editor')
++    expect(editor.parentElement!.className).toContain('flex-col')
++    expect(editor.parentElement!.className).toContain('lg:flex-row')
++  })
++
+ })
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 6cd458d..62bbc38 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -13,7 +13,7 @@ import { layoutExtentMm } from '@/lib/cutouts'
+ import { duplicatePlacedTool } from '@/lib/placedTools'
+ import { downloadExport } from '@/lib/download'
+ import type { BinConfig, BinData, FingerHole, PlacedTool, TextLabel } from '@/types'
+-import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert, Undo2, Redo2 } from 'lucide-react'
++import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert, Undo2, Redo2, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+ import { Breadcrumb } from '@/components/Breadcrumb'
+ import { PlacedToolsCard } from '@/components/PlacedToolsCard'
+ import { FlowStrip } from '@/components/FlowStrip'
+@@ -47,6 +47,8 @@ function InfoBanner({ children }: { children: React.ReactNode }) {
+   )
+ }
+ 
++const BIN_SIDEBAR_KEY = 'sporvaerk:bin-sidebar'
++
+ export default function BinPage() {
+   const router = useRouter()
+   const params = useParams()
+@@ -54,6 +56,26 @@ export default function BinPage() {
+   const projectSource = useProjectSource('Bins')
+ 
+   const [binData, setBinData] = useState<BinData | null>(null)
++  // the settings sidebar: wider by default, collapsible to a rail, remembered per browser
++  const [sidebarOpen, setSidebarOpen] = useState(true)
++  useEffect(() => {
++    try {
++      if (window.localStorage.getItem(BIN_SIDEBAR_KEY) === 'collapsed') setSidebarOpen(false)
++    } catch {
++      // storage unavailable: keep the default (open)
++    }
++  }, [])
++  const toggleSidebar = () => {
++    setSidebarOpen(open => {
++      const next = !open
++      try {
++        window.localStorage.setItem(BIN_SIDEBAR_KEY, next ? 'expanded' : 'collapsed')
++      } catch {
++        // storage unavailable: the state still toggles for this view
++      }
++      return next
++    })
++  }
+   const [placedTools, setPlacedTools] = useState<PlacedTool[]>([])
+   const [textLabels, setTextLabels] = useState<TextLabel[]>([])
+   const [channels, setChannels] = useState<FingerHole[]>([])
+@@ -597,10 +619,32 @@ export default function BinPage() {
+   const exportLabels = binExportLabels({ splitCount, hasInsert: insertStlUrl !== null })
+ 
+   return (
+-    <div className="h-[calc(100vh-44px)] flex">
+-      {/* config sidebar - always open */}
+-      <div className="w-[200px] flex-shrink-0 bg-surface border-r border-border flex flex-col">
+-        <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin p-3 space-y-3">
++    <div className="h-[calc(100dvh-44px)] flex">
++      {/* config sidebar - wide enough for the parameter cards, collapsible to a rail */}
++      <div
++        data-testid="bin-sidebar"
++        data-state={sidebarOpen ? 'expanded' : 'collapsed'}
++        className={`flex-shrink-0 bg-surface border-r border-border flex flex-col transition-[width] duration-200 ${sidebarOpen ? 'w-[280px]' : 'w-9'}`}
++      >
++        <div className="flex items-center justify-between px-2 py-1.5 border-b border-border flex-shrink-0">
++          {sidebarOpen && (
++            <span className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">Bin settings</span>
++          )}
++          <button
++            type="button"
++            onClick={toggleSidebar}
++            aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
++            aria-expanded={sidebarOpen}
++            aria-controls="bin-sidebar-body"
++            title={sidebarOpen ? 'Collapse the settings sidebar' : 'Expand the settings sidebar'}
++            className="p-1 rounded-[6px] text-text-muted hover:text-text-primary hover:bg-[rgba(255,255,255,0.04)]"
++          >
++            {sidebarOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeftOpen className="w-3.5 h-3.5" />}
++          </button>
++        </div>
++        {sidebarOpen && (
++        <>
++        <div id="bin-sidebar-body" className="flex-1 min-h-0 overflow-y-auto scrollbar-thin p-3 space-y-3">
+           <div className="glass rounded-[10px] px-3 py-3">
+             <div className="flex items-center gap-2 mb-3">
+               <Breadcrumb segments={[
+@@ -735,6 +779,8 @@ export default function BinPage() {
+             </div>
+           )}
+         </div>
++        </>
++        )}
+       </div>
+ 
+       {/* right of sidebar: library on top, then canvas + 3D preview below */}
+@@ -777,8 +823,8 @@ export default function BinPage() {
+           />
+         </div>
+ 
+-        {/* canvas + 3D preview side by side, equal width */}
+-        <div className="flex-1 min-h-0 flex">
++        {/* canvas + 3D preview: side by side on a desktop width, stacked on a narrow one */}
++        <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+           {/* canvas */}
+           <div className="flex-1 min-w-0 relative bg-inset overflow-hidden" data-testid="bin-editor">
+             <div className="absolute inset-0">
+@@ -831,8 +877,8 @@ export default function BinPage() {
+             )}
+           </div>
+ 
+-          {/* 3D preview - same width as canvas */}
+-          <div className="flex-1 min-w-0 bg-surface border-l border-border flex flex-col">
++          {/* 3D preview - same width as canvas, below it on a narrow screen */}
++          <div className="flex-1 min-w-0 bg-surface border-t lg:border-t-0 lg:border-l border-border flex flex-col">
+             <div className="px-3 py-2 border-b border-border flex-shrink-0">
+               <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px]">3D Preview</h3>
+             </div>
+@@ -856,9 +902,9 @@ export default function BinPage() {
+                   ) : gridLimitError ? (
+                     <span className="max-w-xs px-4 text-center">Layout is too large to generate. Your edits are still saved.</span>
+                   ) : placedTools.length === 0 ? (
+-                    <span>Add tools to see preview</span>
++                    <span className="max-w-xs px-4 text-center">Add a tool from the library above — the 3D preview builds as soon as it is placed.</span>
+                   ) : (
+-                    <span>Preview will appear here</span>
++                    <span className="max-w-xs px-4 text-center">The preview builds as soon as the layout settles.</span>
+                   )}
+                 </div>
+               )}
+diff --git a/frontend/src/components/FlowStrip.test.tsx b/frontend/src/components/FlowStrip.test.tsx
+index 6974ebe..22b1021 100644
+--- a/frontend/src/components/FlowStrip.test.tsx
++++ b/frontend/src/components/FlowStrip.test.tsx
+@@ -40,4 +40,20 @@ describe('flow strip', () => {
+       ['Export', 'current', 'step'],
+     ])
+   })
++  it('names the next action for each state', () => {
++    render(<FlowStrip placedCount={0} generated={false} canExport={false} />)
++    expect(screen.getByTestId('flow-next').textContent).toBe('Next: Add a tool from the library')
++  })
++
++  it('points at the layout while the preview is still pending', () => {
++    render(<FlowStrip placedCount={2} generated={false} canExport={false} />)
++    expect(screen.getByTestId('flow-next').textContent)
++      .toBe('Next: Arrange the layout — the 3D preview follows')
++  })
++
++  it('names Export once the STL exists', () => {
++    render(<FlowStrip placedCount={2} generated canExport />)
++    expect(screen.getByTestId('flow-next').textContent).toBe('Next: Export the bin')
++  })
++
+ })
+diff --git a/frontend/src/components/FlowStrip.tsx b/frontend/src/components/FlowStrip.tsx
+index bdc7834..7afb621 100644
+--- a/frontend/src/components/FlowStrip.tsx
++++ b/frontend/src/components/FlowStrip.tsx
+@@ -10,8 +10,17 @@ interface Props {
+ 
+ type StepState = 'done' | 'current' | 'pending'
+ 
++/** The single next thing the user can do from here, in plain words. */
++export function nextAction(placedCount: number, generated: boolean, canExport: boolean): string {
++  if (placedCount === 0) return 'Add a tool from the library'
++  if (!generated) return 'Arrange the layout — the 3D preview follows'
++  if (!canExport) return 'Saving the layout…'
++  return 'Export the bin'
++}
++
+ // Tools -> Layout -> 3D -> Export, at a glance: what is done, what is next. The bin editor
+ // stays freely editable (unlike a wizard) — this is a reading of the state, not a gate.
++// Beside the steps the next action is spelled out, so the current step is never a guess.
+ export function FlowStrip({ placedCount, generated, canExport }: Props) {
+   const steps: { label: string; state: StepState }[] = [
+     { label: 'Tools', state: placedCount > 0 ? 'done' : 'current' },
+@@ -25,6 +34,7 @@ export function FlowStrip({ placedCount, generated, canExport }: Props) {
+     pending: 'text-text-muted/60',
+   }
+   return (
++    <div className="flex items-center gap-3 min-w-0">
+     <ol className="flex items-center gap-2 text-[11px]" aria-label="Bin steps" data-testid="flow-strip">
+       {steps.map((s, i) => (
+         <li key={s.label} className="flex items-center gap-2">
+@@ -45,5 +55,9 @@ export function FlowStrip({ placedCount, generated, canExport }: Props) {
+         </li>
+       ))}
+     </ol>
++    <span data-testid="flow-next" className="text-[11px] text-text-secondary truncate">
++      Next: {nextAction(placedCount, generated, canExport)}
++    </span>
++    </div>
+   )
+ }

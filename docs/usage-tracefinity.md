@@ -90,6 +90,17 @@ cutout drawn on the tool inherits the same default. Typing a depth still overrid
 generator's 5 mm minimum pocket and the maximum depth clamp always apply, so a 2 mm tool is
 cut 5 mm deep.
 
+## The bin page
+
+**Sidebar.** The settings sidebar (bin name, configurator, dimensions, placed tools,
+Export) is 280 px wide and collapses to a thin rail with the button at its top — the
+canvas and the 3D preview take the space. The choice is remembered per browser. On a narrow
+window the 3D preview moves under the canvas instead of beside it.
+
+**Next step.** The flow strip above the library names the current step (Tools → Layout →
+3D → Export) and, beside it, the single next action: add a tool, arrange the layout, wait
+for the save, or export.
+
 ## Cutouts (pill, rounded square, sphere)
 
 **Tool editor keys.** V Select, A Add point, X Remove point, P Pill, Q Rounded square,

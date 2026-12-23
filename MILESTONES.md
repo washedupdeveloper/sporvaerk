@@ -879,3 +879,12 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 46 files / 360 — `lib/shortcuts.test.ts` +2, `ToolEditor.shortcuts.test.tsx` +4,
   `ToolEditor.test.tsx` menu test, `BinEditor.cutoutParams.test.tsx` +1.
 - New patch `tracefinity-tool-editor-flip-keys.patch`, last in the chain.
+
+## M53 — the bin page: a wider collapsible sidebar, a next-step hint, screen-driven layout (done)
+
+- `bins/[id]/page.tsx`: sidebar 280 px expanded, 36 px rail collapsed (PanelLeft button,
+  `aria-expanded`, persisted in `sporvaerk:bin-sidebar`); `100dvh`; canvas and 3D preview
+  stack on a narrow screen (`flex-col lg:flex-row`); 3D empty states name the next action.
+- `FlowStrip.tsx`: `nextAction(...)` beside the steps as `Next: …` (testid `flow-next`).
+- Tests: frontend 46 files / 366 — `FlowStrip.test.tsx` +3, `bins/[id]/page.test.tsx` +3.
+- New patch `tracefinity-bin-sidebar-flow.patch`, last in the chain.
