@@ -283,6 +283,16 @@ labels, bin config): Ctrl+Z undoes, Ctrl+Shift+Z redoes (outside text fields), a
 buttons beside the flow strip do the same. One drag is one undo step, and Add tool, Nest and
 Optimise each make one; loading the bin starts a fresh history.
 
+**Keyboard shortcuts.** With the canvas focused: **V** Select tool, **T** Text tool,
+**C** add a finger channel, **G** snap to grid, **Delete** or **Backspace** removes the
+selected tool, cutout or label, **R** / **Shift+R** turn the selection 90° clockwise /
+counter-clockwise, **Ctrl+D** duplicates the selected tool, **Esc** clears the selection and
+**?** opens the full list (Ctrl+Z / Ctrl+Shift+Z undo and redo). Every shortcut is a
+keystroke for the same handler as its toolbar button and is shown on that button — a small
+kbd chip beside the label (Select `V`, Text `T`, Channel `C`, Snap `G`) and the key at the
+end of its tooltip — so nothing is key-only. Keys are ignored while you are typing in a
+field.
+
 **Flow strip.** Above the library a thin strip reads **Tools › Layout › 3D › Export** with
 each step ticked, highlighted or dimmed: Tools until the first tool is placed, Layout until
 the STL exists, then Export once it does. It is a reading of the state — the bin stays freely

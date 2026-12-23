@@ -1,0 +1,786 @@
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 2a18bb9..eab026e 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -797,6 +797,7 @@ export default function BinPage() {
+                 halfGridBase={config.half_grid_base}
+                 paddingFit={paddingFit}
+                 onEditTool={(toolId) => router.push(projectSource.scopedHref(`/tools/${toolId}`))}
++                onDuplicateTool={handleDuplicateTool}
+                 smoothedToolIds={smoothedToolIds}
+                 onToggleSmoothed={handleToggleSmoothed}
+                 smoothLevels={smoothLevels}
+diff --git a/frontend/src/components/BinEditor.shortcuts.test.tsx b/frontend/src/components/BinEditor.shortcuts.test.tsx
+new file mode 100644
+index 0000000..26b9a30
+--- /dev/null
++++ b/frontend/src/components/BinEditor.shortcuts.test.tsx
+@@ -0,0 +1,201 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { PlacedTool, TextLabel } from '@/types'
++
++const baseProps = {
++  placedTools: [] as PlacedTool[],
++  onPlacedToolsChange: () => {},
++  textLabels: [] as TextLabel[],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++// the tool outline covers x 10..50, y 10..50 mm of the 126 x 84 mm bin
++const tool: PlacedTool = {
++  id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
++  points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 50, y: 50 }, { x: 10, y: 50 }],
++  interior_rings: [],
++  finger_holes: [
++    { id: 'h1', x: 30, y: 30, radius: 13, width: 44, height: 26, rotation: 0, shape: 'stadium' },
++    { id: 'h2', x: 40, y: 40, radius: 5, rotation: 0, shape: 'circle' },
++  ],
++}
++
++const press = (key: string, mods: Partial<KeyboardEvent> = {}) =>
++  fireEvent.keyDown(window, { key, ...mods })
++
++describe('BinEditor keyboard shortcuts', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup(tools: PlacedTool[] = [tool]) {
++    const onPlacedToolsChange = vi.fn()
++    const onTextLabelsChange = vi.fn()
++    const onDuplicateTool = vi.fn()
++    const { container, rerender } = render(
++      <BinEditor {...baseProps} placedTools={tools} onPlacedToolsChange={onPlacedToolsChange}
++        onTextLabelsChange={onTextLabelsChange} onDuplicateTool={onDuplicateTool} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    // the tool outline (fill rgb(71, 85, 105) when unselected)
++    const outline = () => container.querySelector('svg path[fill="rgb(71, 85, 105)"]')!
++    const holes = () => container.querySelectorAll('svg rect[fill="rgb(51, 65, 85)"]')
++    const selectTool = () => {
++      fireEvent.mouseDown(outline(), at(20, 20))
++      fireEvent.mouseUp(window)
++    }
++    const selectHole = (i = 0) => {
++      fireEvent.mouseDown(holes()[i], at(30, 30))
++      fireEvent.mouseUp(window)
++    }
++    return { container, rerender, onPlacedToolsChange, onTextLabelsChange, onDuplicateTool, at, outline, holes, selectTool, selectHole }
++  }
++
++  it('T picks the text tool and V goes back to Select', () => {
++    const { container, at } = setup()
++    const selectBtn = screen.getByRole('button', { name: /Select/ })
++    const textBtn = screen.getByRole('button', { name: /Text/ })
++    expect(selectBtn.getAttribute('aria-pressed')).toBe('true')
++
++    press('t')
++    expect(textBtn.getAttribute('aria-pressed')).toBe('true')
++    expect(selectBtn.getAttribute('aria-pressed')).toBe('false')
++
++    press('v')
++    expect(selectBtn.getAttribute('aria-pressed')).toBe('true')
++  })
++
++  it('Backspace deletes the selected cutout alone, and the tool is kept', () => {
++    const { onPlacedToolsChange, selectHole } = setup()
++    selectHole(0)
++    press('Backspace')
++    const updated = onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[]
++    expect(updated).toHaveLength(1)
++    expect(updated[0].finger_holes.map(h => h.id)).toEqual(['h2'])
++    expect(updated[0].points).toEqual(tool.points)
++  })
++
++  it('Delete removes the selected tool', () => {
++    const { onPlacedToolsChange, selectTool } = setup()
++    selectTool()
++    press('Delete')
++    expect(onPlacedToolsChange.mock.calls.at(-1)![0]).toEqual([])
++  })
++
++  it('Escape clears the selection without deleting anything', () => {
++    const { onPlacedToolsChange, selectTool, container } = setup()
++    selectTool()
++    expect(container.querySelector('svg path[fill="rgb(51, 65, 85)"]')).toBeTruthy()
++    press('Escape')
++    expect(onPlacedToolsChange).not.toHaveBeenCalled()
++    expect(container.querySelector('svg path[fill="rgb(51, 65, 85)"]')).toBeNull()
++  })
++
++  it('R rotates the selected tool 90° clockwise and Shift+R counter-clockwise', () => {
++    // the parent owns placedTools: each press turns the tool as the editor was given it
++    const { onPlacedToolsChange, selectTool } = setup()
++    selectTool()
++    press('r')
++    const cw = (onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[])[0]
++    expect(cw.rotation).toBe(90)
++    press('R', { shiftKey: true })
++    const ccw = (onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[])[0]
++    expect(ccw.rotation).toBe(270)
++  })
++
++  it('Ctrl+D asks for a duplicate of the selected tool', () => {
++    const { onDuplicateTool, selectTool } = setup()
++    selectTool()
++    press('d', { ctrlKey: true })
++    expect(onDuplicateTool).toHaveBeenCalledWith('pa')
++  })
++
++  it('G toggles snapping', () => {
++    setup()
++    const snap = () => screen.getByRole('button', { name: /Snap/ })
++    expect(snap().getAttribute('aria-pressed')).toBe('false')
++    press('g')
++    expect(snap().getAttribute('aria-pressed')).toBe('true')
++    press('g')
++    expect(snap().getAttribute('aria-pressed')).toBe('false')
++  })
++
++  it('? opens the shortcut list and Escape closes it', () => {
++    setup()
++    expect(screen.queryByTestId('shortcuts-dialog')).toBeNull()
++    press('?')
++    const dialog = screen.getByTestId('shortcuts-dialog')
++    expect(dialog.textContent).toContain('Keyboard shortcuts')
++    expect(dialog.textContent).toContain('Delete selection')
++    expect(dialog.textContent).toContain('Backspace')
++    press('Escape')
++    expect(screen.queryByTestId('shortcuts-dialog')).toBeNull()
++  })
++
++  it('C adds a finger channel when the bin takes channels', () => {
++    const onChannelsChange = vi.fn()
++    render(
++      <BinEditor {...baseProps} placedTools={[tool]} onChannelsChange={onChannelsChange} />
++    )
++    press('c')
++    const next = onChannelsChange.mock.calls.at(-1)![0] as { id: string; shape: string }[]
++    expect(next).toHaveLength(1)
++    expect(next[0].shape).toBe('stadium')
++  })
++
++  it('shows each shortcut on its toolbar button and opens the list from the keyboard button', () => {
++    const { container } = setup()
++    const select = screen.getByRole('button', { name: /Select/ })
++    const text = screen.getByRole('button', { name: /Text/ })
++    const channel = screen.getByRole('button', { name: /Channel/ })
++    const snap = screen.getByRole('button', { name: /Snap/ })
++    expect(select.getAttribute('aria-keyshortcuts')).toBe('V')
++    expect(text.getAttribute('aria-keyshortcuts')).toBe('T')
++    expect(channel.getAttribute('aria-keyshortcuts')).toBe('C')
++    expect(snap.getAttribute('aria-keyshortcuts')).toBe('G')
++    // a kbd chip inside each button carries the same key
++    for (const [btn, key] of [[select, 'V'], [text, 'T'], [channel, 'C'], [snap, 'G']] as const) {
++      expect(btn.querySelector('kbd')?.textContent).toBe(key)
++    }
++    expect(container.querySelector('kbd')).toBeTruthy()
++    fireEvent.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }))
++    expect(screen.getByTestId('shortcuts-dialog')).toBeTruthy()
++  })
++
++  it('a key typed into a field is not a shortcut', () => {
++    const { container } = setup()
++    // the toolbar has a depth field when a tool is selected; use any text input
++    const input = document.createElement('input')
++    container.appendChild(input)
++    const textBtn = screen.getByRole('button', { name: /Text/ })
++    fireEvent.keyDown(input, { key: 't' })
++    expect(textBtn.getAttribute('aria-pressed')).toBe('false')
++    fireEvent.keyDown(input, { key: 'Backspace' })
++    // nothing deleted
++    expect(container.querySelector('svg path[fill="rgb(71, 85, 105)"]')).toBeTruthy()
++  })
++})
+diff --git a/frontend/src/components/BinEditor.test.tsx b/frontend/src/components/BinEditor.test.tsx
+index 973ec50..e63f26e 100644
+--- a/frontend/src/components/BinEditor.test.tsx
++++ b/frontend/src/components/BinEditor.test.tsx
+@@ -24,14 +24,14 @@ describe('BinEditor snap to grid', () => {
+   it('defaults to off', () => {
+     render(<BinEditor {...baseProps} />)
+ 
+-    expect(screen.getByTitle(`Snap to ${SNAP_GRID}mm grid (off)`)).toBeTruthy()
++    expect(screen.getByTitle(`Snap to ${SNAP_GRID}mm grid (off) · G`)).toBeTruthy()
+   })
+ 
+   it('can be toggled on', () => {
+     render(<BinEditor {...baseProps} />)
+ 
+-    fireEvent.click(screen.getByTitle(`Snap to ${SNAP_GRID}mm grid (off)`))
++    fireEvent.click(screen.getByTitle(`Snap to ${SNAP_GRID}mm grid (off) · G`))
+ 
+-    expect(screen.getByTitle(`Snap to ${SNAP_GRID}mm grid (on)`)).toBeTruthy()
++    expect(screen.getByTitle(`Snap to ${SNAP_GRID}mm grid (on) · G`)).toBeTruthy()
+   })
+ })
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 6da049d..4d29df6 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -8,6 +8,8 @@ import { dragRotation, dragTargetDegrees, normaliseDegrees, rotationReadoutAncho
+ import { bodyPlacementIsValid, clampBodyTranslation, clampDeltaToWall, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
+ import { CHANNELS_ID, CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, cutoutFootprint, fitCutoutWithin, isRectangularCutout, resizeCutoutTyped, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
++import { ShortcutsDialog } from '@/components/ShortcutsDialog'
++import { isTypingTarget, matchShortcut } from '@/lib/shortcuts'
+ import { resolvePocketDepth } from '@/lib/pocketDepth'
+ import { labelHitBox } from '@/lib/labels'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+@@ -30,6 +32,7 @@ interface Props {
+   halfGridBase?: boolean
+   paddingFit?: PaddingConfig
+   onEditTool?: (toolId: string) => void
++  onDuplicateTool?: (placedToolId: string) => void
+   smoothedToolIds?: Set<string>
+   onToggleSmoothed?: (toolId: string, smoothed: boolean) => void
+   smoothLevels?: Map<string, number>
+@@ -72,6 +75,7 @@ export function BinEditor({
+   halfGridBase,
+   paddingFit,
+   onEditTool,
++  onDuplicateTool,
+   smoothedToolIds,
+   onToggleSmoothed,
+   smoothLevels,
+@@ -89,6 +93,7 @@ export function BinEditor({
+   const [pendingText, setPendingText] = useState('')
+   const [editingLabelId, setEditingLabelId] = useState<string | null>(null)
+   const [editingText, setEditingText] = useState('')
++  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+   const pendingInputRef = useRef<HTMLInputElement>(null)
+   const editInputRef = useRef<HTMLInputElement>(null)
+   const rafRef = useRef<number | null>(null)
+@@ -782,8 +787,76 @@ export function BinEditor({
+     if (e.key === 'Escape') { setPendingLabel(null); setPendingText('') }
+   }
+ 
++  // keyboard shortcuts: the key table lives in lib/shortcuts, and every key runs the same
++  // handler its toolbar button runs, so undo, save and regenerate follow a key as a click.
++  // A key typed into a field is never a shortcut. Reassigned each render so the table sees
++  // the current selection; the listener itself is registered once.
++  const shortcutsRef = useRef<(e: KeyboardEvent) => boolean>(() => false)
++  shortcutsRef.current = (e: KeyboardEvent) => {
++    const id = matchShortcut(e)
++    if (!id) return false
++    if (id === 'shortcuts') {
++      setShortcutsOpen(open => !open)
++      return true
++    }
++    // while the list is up, only ? (and Escape, the dialog's own) does anything
++    if (shortcutsOpen) return true
++    switch (id) {
++      case 'select-tool':
++        setActiveTool('select')
++        return true
++      case 'text-tool':
++        setActiveTool('text')
++        return true
++      case 'channel':
++        if (!onChannelsChange) return false
++        handleAddChannel()
++        return true
++      case 'snap':
++        setSnapEnabled(v => !v)
++        return true
++      case 'delete-selection':
++        if (selection?.type === 'tool') handleDeleteTool()
++        else if (selection?.type === 'label') handleDeleteLabel()
++        else if (selection?.type === 'hole') handleDeleteHole()
++        else return false
++        return true
++      case 'rotate-cw':
++      case 'rotate-ccw': {
++        const delta = id === 'rotate-cw' ? 90 : -90
++        if (selection?.type === 'tool') handleRotateToolBy(selection.toolId, delta)
++        else if (selection?.type === 'label' && selectedLabel) updateSelectedLabel({ rotation: normaliseDegrees((selectedLabel.rotation || 0) + delta) })
++        else if (selection?.type === 'hole' && selectedHole) updateSelectedHole({ rotation: normaliseDegrees((selectedHole.rotation || 0) + delta) })
++        else return false
++        return true
++      }
++      case 'duplicate':
++        if (selection?.type !== 'tool' || !onDuplicateTool) return false
++        onDuplicateTool(selection.toolId)
++        return true
++      case 'deselect':
++        if (pendingLabel) { setPendingLabel(null); setPendingText(''); return true }
++        if (activeTool !== 'select') { setActiveTool('select'); return true }
++        if (selection) { setSelection(null); return true }
++        return false
++      default:
++        // undo and redo belong to the bin page's history listener
++        return false
++    }
++  }
++
++  useEffect(() => {
++    const onKey = (e: KeyboardEvent) => {
++      if (isTypingTarget(e.target)) return
++      if (shortcutsRef.current(e)) e.preventDefault()
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  }, [])
++
+   return (
+     <div className="h-full w-full relative">
++      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+       {/* floating toolbar */}
+       <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 glass-toolbar px-1.5 py-1 flex items-center gap-0.5">
+         <BinEditorToolbar
+@@ -794,6 +867,7 @@ export function BinEditor({
+           snapGrid={snapGrid}
+           setSnapGrid={setSnapGrid}
+           handleRecenter={handleRecenter}
++          onShowShortcuts={() => setShortcutsOpen(true)}
+           selectedTool={selectedTool ?? null}
+           selectedLabel={selectedLabel ?? null}
+           selectedHole={selectedHole ?? null}
+diff --git a/frontend/src/components/BinEditorToolbar.tsx b/frontend/src/components/BinEditorToolbar.tsx
+index eed6396..22dfb99 100644
+--- a/frontend/src/components/BinEditorToolbar.tsx
++++ b/frontend/src/components/BinEditorToolbar.tsx
+@@ -1,13 +1,14 @@
+ 'use client'
+ 
+ import { useEffect, useState } from 'react'
+-import { MousePointer2, Trash2, Magnet, Type, Pencil, Maximize2, RotateCcw, RotateCw, Minus } from 'lucide-react'
++import { MousePointer2, Trash2, Magnet, Type, Pencil, Maximize2, RotateCcw, RotateCw, Minus, Keyboard } from 'lucide-react'
+ import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { SNAP_GRID_MIN, SNAP_GRID_MAX } from '@/lib/constants'
+ import { cutoutShapeLabel, isRectangularCutout } from '@/lib/cutouts'
+ import { NumericInput } from '@/components/NumericInput'
+ import { formatRotationDegrees, normaliseDegrees } from '@/lib/rotation'
+ import { clampPocketDepth, resolvePocketDepth } from '@/lib/pocketDepth'
++import { shortcutLabel } from '@/lib/shortcuts'
+ 
+ interface DepthInputProps {
+   value: number | null | undefined
+@@ -117,9 +118,14 @@ interface Props {
+   onRemoveHole?: () => void
+   onAddChannel?: () => void
+   onRotateTool?: (toolId: string, deltaDeg: number) => void
++  onShowShortcuts?: () => void
+ }
+ 
+ const tbBtn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-[7px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap'
++// the shortcut shown on a tool button: the same label the ? dialog prints
++function Kbd({ id }: { id: Parameters<typeof shortcutLabel>[0] }) {
++  return <kbd className="text-[9px] text-text-muted/70 bg-[rgba(255,255,255,0.04)] px-1 py-px rounded-[4px] leading-none">{shortcutLabel(id)}</kbd>
++}
+ const tbActive = 'bg-accent-muted text-accent'
+ const tbInactive = 'text-text-muted hover:text-text-secondary hover:bg-[rgba(255,255,255,0.03)]'
+ 
+@@ -136,6 +142,8 @@ function RotationControl({ rotation, onRotate, testId }: { rotation: number; onR
+         onClick={() => onRotate(-90)}
+         className="px-1 py-1 rounded-[6px] hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
+         aria-label="Rotate 90° counter-clockwise"
++        aria-keyshortcuts="Shift+R"
++        title="Rotate 90° counter-clockwise · Shift+R"
+       >
+         <RotateCcw className="w-3 h-3" />
+       </button>
+@@ -147,6 +155,8 @@ function RotationControl({ rotation, onRotate, testId }: { rotation: number; onR
+         onClick={() => onRotate(90)}
+         className="px-1 py-1 rounded-[6px] hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
+         aria-label="Rotate 90° clockwise"
++        aria-keyshortcuts="R"
++        title="Rotate 90° clockwise · R"
+       >
+         <RotateCw className="w-3 h-3" />
+       </button>
+@@ -182,6 +192,7 @@ export function BinEditorToolbar({
+   onRemoveHole,
+   onAddChannel,
+   onRotateTool,
++  onShowShortcuts,
+ }: Props) {
+   const toolDefault = selectedTool ? resolvePocketDepth(selectedTool, defaultCutoutDepth, maxCutoutDepth) : null
+   const measuredLabel = toolDefault?.measured ? `Measured ${toolDefault.depth.toFixed(1)} mm` : undefined
+@@ -191,27 +202,32 @@ export function BinEditorToolbar({
+       <button
+         onClick={() => setActiveTool('select')}
+         className={`${tbBtn} ${activeTool === 'select' ? tbActive : tbInactive}`}
+-        title="Select & move tools"
++        title="Select & move tools · V"
++        aria-keyshortcuts="V"
++        aria-pressed={activeTool === 'select'}
+       >
+         <MousePointer2 className="w-3.5 h-3.5" />
+-        Select
++        Select <Kbd id="select-tool" />
+       </button>
+       <button
+         onClick={() => setActiveTool('text')}
+         className={`${tbBtn} ${activeTool === 'text' ? tbActive : tbInactive}`}
+-        title="Place text label"
++        title="Place text label · T"
++        aria-keyshortcuts="T"
++        aria-pressed={activeTool === 'text'}
+       >
+         <Type className="w-3.5 h-3.5" />
+-        Text
++        Text <Kbd id="text-tool" />
+       </button>
+       {onAddChannel && (
+         <button
+           onClick={onAddChannel}
+           className={`${tbBtn} ${tbInactive}`}
+-          title="Add a finger channel: one pill slot across the bin, through several tools. Drag it over the pockets it should serve."
++          title="Add a finger channel (C): one pill slot across the bin, through several tools. Drag it over the pockets it should serve."
++          aria-keyshortcuts="C"
+         >
+           <Minus className="w-3.5 h-3.5 rotate-90" />
+-          Channel
++          Channel <Kbd id="channel" />
+         </button>
+       )}
+ 
+@@ -220,10 +236,12 @@ export function BinEditorToolbar({
+       <button
+         onClick={() => setSnapEnabled(!snapEnabled)}
+         className={`${tbBtn} ${snapEnabled ? 'text-accent' : tbInactive}`}
+-        title={`Snap to ${snapGrid}mm grid${snapEnabled ? ' (on)' : ' (off)'}`}
++        title={`Snap to ${snapGrid}mm grid${snapEnabled ? ' (on)' : ' (off)'} · G`}
++        aria-keyshortcuts="G"
++        aria-pressed={snapEnabled}
+       >
+         <Magnet className="w-3.5 h-3.5" />
+-        Snap
++        Snap <Kbd id="snap" />
+       </button>
+       {snapEnabled && (
+         <NumericInput
+@@ -244,6 +262,18 @@ export function BinEditorToolbar({
+         <Maximize2 className="w-3.5 h-3.5" />
+         Recenter
+       </button>
++      {onShowShortcuts && (
++        <button
++          type="button"
++          onClick={onShowShortcuts}
++          className={`${tbBtn} ${tbInactive}`}
++          title="Keyboard shortcuts · ?"
++          aria-label="Keyboard shortcuts"
++          aria-keyshortcuts="?"
++        >
++          <Keyboard className="w-3.5 h-3.5" />
++        </button>
++      )}
+ 
+       {selectedTool && (
+         <>
+@@ -306,6 +336,8 @@ export function BinEditorToolbar({
+             onClick={onRemoveTool}
+             className={`${tbBtn} text-red-400 hover:bg-red-900/20`}
+             aria-label="Remove"
++            aria-keyshortcuts="Delete"
++            title="Remove this tool · Del"
+           >
+             <Trash2 className="w-3 h-3" />
+           </button>
+@@ -363,7 +395,13 @@ export function BinEditorToolbar({
+             onRotate={delta => onUpdateLabel({ rotation: normaliseDegrees((selectedLabel.rotation || 0) + delta) })}
+             testId="label-rotation"
+           />
+-          <button onClick={onRemoveLabel} className={`${tbBtn} text-red-400 hover:bg-red-900/20`}>
++          <button
++            onClick={onRemoveLabel}
++            className={`${tbBtn} text-red-400 hover:bg-red-900/20`}
++            aria-label="Remove label"
++            aria-keyshortcuts="Delete"
++            title="Remove this label · Del"
++          >
+             <Trash2 className="w-3 h-3" />
+           </button>
+         </>
+@@ -400,7 +438,8 @@ export function BinEditorToolbar({
+               onClick={onRemoveHole}
+               className="p-1 rounded-[6px] text-red-400 hover:bg-red-900/20"
+               aria-label="Remove cutout"
+-              title="Remove this cutout only — the tool outline stays"
++              aria-keyshortcuts="Delete"
++              title="Remove this cutout only — the tool outline stays · Del"
+             >
+               <Trash2 className="w-3 h-3" />
+             </button>
+diff --git a/frontend/src/components/ShortcutsDialog.tsx b/frontend/src/components/ShortcutsDialog.tsx
+new file mode 100644
+index 0000000..ff65f42
+--- /dev/null
++++ b/frontend/src/components/ShortcutsDialog.tsx
+@@ -0,0 +1,86 @@
++'use client'
++
++import { useEffect, useRef } from 'react'
++import { X } from 'lucide-react'
++import { BIN_SHORTCUTS, type ShortcutGroup } from '@/lib/shortcuts'
++
++const GROUPS: ShortcutGroup[] = ['Tools', 'Edit', 'View']
++
++/** The bin editor's keyboard shortcuts, grouped, shown by `?` or the toolbar's keyboard button. */
++export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
++  const panelRef = useRef<HTMLDivElement>(null)
++
++  useEffect(() => {
++    if (!open) return
++    function onKey(e: KeyboardEvent) {
++      if (e.key === 'Escape') {
++        e.stopPropagation()
++        onClose()
++      }
++    }
++    window.addEventListener('keydown', onKey, true)
++    return () => window.removeEventListener('keydown', onKey, true)
++  }, [open, onClose])
++
++  useEffect(() => { if (open) panelRef.current?.focus() }, [open])
++
++  if (!open) return null
++
++  return (
++    <div
++      data-testid="shortcuts-dialog"
++      role="dialog"
++      aria-label="Keyboard shortcuts"
++      className="absolute inset-0 z-40 flex items-center justify-center"
++    >
++      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
++      <div
++        ref={panelRef}
++        tabIndex={-1}
++        className="relative glass rounded-[12px] shadow-xl w-[420px] max-w-[92vw] max-h-[80vh] overflow-auto p-5 outline-none"
++      >
++        <div className="flex items-center justify-between mb-3">
++          <h3 className="text-sm font-medium text-text-primary">Keyboard shortcuts</h3>
++          <button
++            type="button"
++            onClick={onClose}
++            aria-label="Close keyboard shortcuts"
++            className="p-1 rounded-[6px] text-text-muted hover:text-text-primary hover:bg-[rgba(255,255,255,0.04)]"
++          >
++            <X className="w-3.5 h-3.5" />
++          </button>
++        </div>
++        <div className="space-y-4">
++          {GROUPS.map(group => {
++            const rows = BIN_SHORTCUTS.filter(s => s.group === group)
++            if (rows.length === 0) return null
++            return (
++              <div key={group}>
++                <div className="text-[10px] uppercase tracking-wide text-text-muted mb-1.5">{group}</div>
++                <div className="space-y-1">
++                  {rows.map(s => (
++                    <div key={s.id} className="flex items-center justify-between gap-3 text-[11px]">
++                      <span className="text-text-secondary" title={s.description}>{s.label}</span>
++                      <span className="flex items-center gap-1 shrink-0">
++                        {s.chords.map((chord, i) => (
++                          <span key={i} className="flex items-center gap-0.5">
++                            {chord.map(k => (
++                              <kbd key={k} className="text-[10px] text-text-muted bg-elevated border border-border-subtle px-1.5 py-0.5 rounded-[5px]">
++                                {k}
++                              </kbd>
++                            ))}
++                            {i < s.chords.length - 1 && <span className="text-text-muted text-[9px]">or</span>}
++                          </span>
++                        ))}
++                      </span>
++                    </div>
++                  ))}
++                </div>
++              </div>
++            )
++          })}
++        </div>
++      </div>
++    </div>
++  )
++}
+diff --git a/frontend/src/lib/shortcuts.test.ts b/frontend/src/lib/shortcuts.test.ts
+new file mode 100644
+index 0000000..b7618fb
+--- /dev/null
++++ b/frontend/src/lib/shortcuts.test.ts
+@@ -0,0 +1,62 @@
++// @vitest-environment jsdom
++import { describe, expect, it } from 'vitest'
++import { BIN_SHORTCUTS, isTypingTarget, matchShortcut, shortcutLabel } from './shortcuts'
++
++const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) =>
++  ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods })
++
++describe('matchShortcut', () => {
++  it('maps the tool keys', () => {
++    expect(matchShortcut(key('v'))).toBe('select-tool')
++    expect(matchShortcut(key('t'))).toBe('text-tool')
++    expect(matchShortcut(key('c'))).toBe('channel')
++    expect(matchShortcut(key('g'))).toBe('snap')
++  })
++
++  it('maps delete keys and Escape', () => {
++    expect(matchShortcut(key('Delete'))).toBe('delete-selection')
++    expect(matchShortcut(key('Backspace'))).toBe('delete-selection')
++    expect(matchShortcut(key('Escape'))).toBe('deselect')
++    expect(matchShortcut(key('?'))).toBe('shortcuts')
++  })
++
++  it('maps R and Shift+R to the two quarter turns', () => {
++    expect(matchShortcut(key('r'))).toBe('rotate-cw')
++    expect(matchShortcut(key('R', { shiftKey: true }))).toBe('rotate-ccw')
++  })
++
++  it('maps Ctrl/Cmd+D to duplicate, and leaves Ctrl+Z to the page history', () => {
++    expect(matchShortcut(key('d', { ctrlKey: true }))).toBe('duplicate')
++    expect(matchShortcut(key('d', { metaKey: true }))).toBe('duplicate')
++    expect(matchShortcut(key('z', { ctrlKey: true }))).toBeNull()
++  })
++
++  it('ignores Alt combos and unknown keys', () => {
++    expect(matchShortcut(key('t', { altKey: true }))).toBeNull()
++    expect(matchShortcut(key('x'))).toBeNull()
++    expect(matchShortcut(key('1'))).toBeNull()
++  })
++
++  it('labels every entry in the table and gives each a label', () => {
++    for (const s of BIN_SHORTCUTS) {
++      expect(shortcutLabel(s.id), s.id).not.toBe('')
++    }
++    expect(shortcutLabel('select-tool')).toBe('V')
++    expect(shortcutLabel('rotate-ccw')).toBe('Shift+R')
++    expect(shortcutLabel('delete-selection')).toBe('Del')
++  })
++
++  it('treats text fields but not buttons as typing targets', () => {
++    const input = document.createElement('input')
++    const ta = document.createElement('textarea')
++    const sel = document.createElement('select')
++    const btn = document.createElement('button')
++    const div = document.createElement('div')
++    expect(isTypingTarget(input)).toBe(true)
++    expect(isTypingTarget(ta)).toBe(true)
++    expect(isTypingTarget(sel)).toBe(true)
++    expect(isTypingTarget(btn)).toBe(false)
++    expect(isTypingTarget(div)).toBe(false)
++    expect(isTypingTarget(null)).toBe(false)
++  })
++})
+diff --git a/frontend/src/lib/shortcuts.ts b/frontend/src/lib/shortcuts.ts
+new file mode 100644
+index 0000000..6dcaaa8
+--- /dev/null
++++ b/frontend/src/lib/shortcuts.ts
+@@ -0,0 +1,89 @@
++// The bin editor's keyboard shortcuts: one table drives the key handler, the kbd hints on
++// the toolbar and the ? help dialog, so a hint cannot advertise a key that does nothing
++// and a key cannot act without its hint.
++
++export type ShortcutGroup = 'Tools' | 'Edit' | 'View'
++
++export type BinShortcutId =
++  | 'select-tool'
++  | 'text-tool'
++  | 'channel'
++  | 'snap'
++  | 'delete-selection'
++  | 'rotate-cw'
++  | 'rotate-ccw'
++  | 'duplicate'
++  | 'deselect'
++  | 'undo'
++  | 'redo'
++  | 'shortcuts'
++
++export interface BinShortcut {
++  id: BinShortcutId
++  /** alternative chords, each a list of display tokens: ['Shift', 'R'] */
++  chords: string[][]
++  label: string
++  description: string
++  group: ShortcutGroup
++  /** 'page': the bin page's history listener owns the key, not the editor */
++  owner?: 'editor' | 'page'
++}
++
++export const BIN_SHORTCUTS: BinShortcut[] = [
++  { id: 'select-tool', chords: [['V']], label: 'Select tool', description: 'Select and move tools, cutouts and labels', group: 'Tools' },
++  { id: 'text-tool', chords: [['T']], label: 'Text tool', description: 'Place a text label on the bin', group: 'Tools' },
++  { id: 'channel', chords: [['C']], label: 'Channel', description: 'Add a 60 × 26 mm finger channel at the bin centre', group: 'Tools' },
++  { id: 'snap', chords: [['G']], label: 'Snap to grid', description: 'Toggle snapping to the grid', group: 'View' },
++  { id: 'delete-selection', chords: [['Del'], ['Backspace']], label: 'Delete selection', description: 'Remove the selected tool, cutout or label', group: 'Edit' },
++  { id: 'rotate-cw', chords: [['R']], label: 'Rotate clockwise', description: 'Turn the selected tool, cutout or label 90° clockwise', group: 'Edit' },
++  { id: 'rotate-ccw', chords: [['Shift', 'R']], label: 'Rotate counter-clockwise', description: 'Turn it 90° counter-clockwise', group: 'Edit' },
++  { id: 'duplicate', chords: [['Ctrl', 'D']], label: 'Duplicate tool', description: 'Copy the selected tool beside itself at the padding gap', group: 'Edit' },
++  { id: 'deselect', chords: [['Esc']], label: 'Deselect', description: 'Clear the selection and return to the Select tool', group: 'Edit' },
++  { id: 'undo', chords: [['Ctrl', 'Z']], label: 'Undo', description: 'Undo the last change', group: 'Edit', owner: 'page' },
++  { id: 'redo', chords: [['Ctrl', 'Shift', 'Z']], label: 'Redo', description: 'Redo the last undone change', group: 'Edit', owner: 'page' },
++  { id: 'shortcuts', chords: [['?']], label: 'Keyboard shortcuts', description: 'Show or hide this list', group: 'View' },
++]
++
++export interface ShortcutEvent {
++  key: string
++  ctrlKey?: boolean
++  metaKey?: boolean
++  shiftKey?: boolean
++  altKey?: boolean
++}
++
++/** The bin editor shortcut a key event fires, or null. Ctrl and Cmd are the same modifier. */
++export function matchShortcut(e: ShortcutEvent): BinShortcutId | null {
++  if (e.altKey) return null
++  const mod = !!(e.ctrlKey || e.metaKey)
++  const k = e.key
++  if (mod) {
++    if (!e.shiftKey && k.toLowerCase() === 'd') return 'duplicate'
++    return null
++  }
++  if (k === '?') return 'shortcuts'
++  if (k === 'Escape') return 'deselect'
++  if (k === 'Delete' || k === 'Backspace') return 'delete-selection'
++  if (e.shiftKey) return k.toLowerCase() === 'r' ? 'rotate-ccw' : null
++  switch (k.toLowerCase()) {
++    case 'v': return 'select-tool'
++    case 't': return 'text-tool'
++    case 'c': return 'channel'
++    case 'g': return 'snap'
++    case 'r': return 'rotate-cw'
++    default: return null
++  }
++}
++
++/** The chord as shown on a hint: the first of a shortcut's alternatives joined with + */
++export function shortcutLabel(id: BinShortcutId): string {
++  const s = BIN_SHORTCUTS.find(s => s.id === id)
++  return s ? s.chords[0].join('+') : ''
++}
++
++/** true while focus is in a text field: shortcuts must not swallow what is being typed */
++export function isTypingTarget(target: EventTarget | null): boolean {
++  const el = target as HTMLElement | null
++  if (!el || typeof el.tagName !== 'string') return false
++  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable === true
++}

@@ -807,3 +807,17 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 39 files / 299 — `lib/cutouts.test.ts` +7, `BinEditor.cutoutParams.test.tsx` (3).
   `tsc --noEmit` rc=0 (it caught a nullable `corner_radius` vitest did not).
 - New patch `tracefinity-cutout-params-bin.patch`, last in the chain.
+
+## M48 — keyboard shortcuts, indicated on the buttons (done)
+
+- `lib/shortcuts.ts` (new): `BIN_SHORTCUTS` (the one table: V select, T text, C channel,
+  G snap, Del/Backspace delete selection, R / Shift+R rotate ±90°, Ctrl+Cmd+D duplicate,
+  Esc deselect, `?` list, Ctrl+Z / Ctrl+Shift+Z listed for the page), `matchShortcut`,
+  `shortcutLabel`, `isTypingTarget`.
+- `components/ShortcutsDialog.tsx` (new): the `?` list, grouped Tools / Edit / View.
+- `BinEditor.tsx`: one window listener; each key runs the same handler as its button
+  (`handleDelete*`, `handleRotateToolBy`, `handleAddChannel`, page `onDuplicateTool`).
+- `BinEditorToolbar.tsx`: kbd chip on Select/Text/Channel/Snap, `aria-keyshortcuts`, title
+  `· <key>`, a Keyboard button; `page.tsx` passes `onDuplicateTool={handleDuplicateTool}`.
+- Tests: frontend 41 files / 317 — `lib/shortcuts.test.ts` (7), `BinEditor.shortcuts.test.tsx` (11).
+- New patch `tracefinity-keyboard-shortcuts.patch`, last in the chain.

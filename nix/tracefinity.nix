@@ -60,6 +60,7 @@ let
       ./../patches/tracefinity-channel-regenerate.patch
       ./../patches/tracefinity-per-tool-card.patch
       ./../patches/tracefinity-cutout-params-bin.patch
+      ./../patches/tracefinity-keyboard-shortcuts.patch
     ];
   };
 
@@ -392,6 +393,7 @@ in
           src/components/ThicknessDialog.test.tsx \
           src/lib/cutouts.test.ts \
           src/lib/placedTools.test.ts \
+          src/lib/shortcuts.test.ts \
           src/lib/units.test.ts \
           src/components/UnitToggle.test.tsx \
           src/lib/binPadding.test.ts \
@@ -409,6 +411,7 @@ in
           src/components/BinEditor.cutoutHandles.test.tsx \
           src/components/BinEditor.cutoutClick.test.tsx \
           src/components/BinEditor.cutoutParams.test.tsx \
+          src/components/BinEditor.shortcuts.test.tsx \
           src/components/BinEditor.channels.test.tsx \
           src/components/BinEditor.rotation.test.tsx \
           src/components/BinEditor.labels.test.tsx \
