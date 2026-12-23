@@ -12,10 +12,10 @@
 
 | Claim | Command | Result |
 | --- | --- | --- |
-| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | PENDING_FE |
+| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | 44 files / 337 passed (`app/tools/[id]/page.test.tsx` 4 tests, +2 new) |
 | Typecheck | `npx tsc --noEmit` in the scratch tree | rc=0 |
 | Red proof (unpatched) | `pnpm exec vitest run 'src/app/tools/[id]/page.test.tsx'` on the unpatched page | 2 failed, 2 passed |
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 73 files / 647 tests passed |
 | Patch chain | 33 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff |
-| Gate | `nix flake check --keep-going -L` | PENDING_GATE |
+| Gate | `nix flake check --keep-going -L` | `all checks passed!`; 28 checks built; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
 | Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
