@@ -1006,3 +1006,25 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   `/health` answers, no child survives.
 - docs: "Reach the UI from another device" (firewall rule scoped to `LocalSubnet`, the guards,
   the plain-HTTP camera caveat).
+
+## M61 - the phone's own camera app takes the photo (done)
+
+- `frontend/src/lib/camera.ts` (new): `canOpenLiveCamera()` (secure context **and**
+  `getUserMedia`; a phone on `http://<lan>:3000` has neither), `isTouchPointer()`
+  (`(pointer: coarse)`), `prefersCameraApp()` = a finger pointer with no live camera.
+- `frontend/src/components/CameraInput.tsx` (new): the hidden file input carrying
+  `accept="image/*"` and `capture="environment"` behind a button; the shot is handed over and
+  the field cleared, so the same photo can be taken again. `hooks/useCameraApp.ts` (new) is
+  the effect-settled boolean the pages render from (matchMedia/getUserMedia are browser facts).
+- `ImageUploader`: on such a device **Take photo** (camera app) sits beside **Upload photo**
+  (library); a desktop, or a browser with a live camera, keeps the old actions.
+- `app/trace/page.tsx`: skips `startCamera()` when the browser has no `getUserMedia`, hides
+  **Start camera**, and puts **Take photo** in the sidebar and the bottom bar (also for the
+  loop flow's **Skip to Save**); the note says a camera-app photo keeps its EXIF, so the
+  camera distance check runs.
+- tests: `src/lib/camera.test.ts` (6), `src/components/CameraInput.test.tsx` (4),
+  `ImageUploader.test.tsx` +2 (5), `app/trace/page.test.tsx` +3 (35); all four files in the
+  `unit-tracefinity-frontend` list - 51 files / 401 -> 55 files / 451. Red before the change:
+  5 failed across the three files that existed.
+- `tracefinity-surface` greps `capture:"environment"` and `No live preview` in the bundle.
+- New patch `tracefinity-phone-camera.patch`, last in the chain.

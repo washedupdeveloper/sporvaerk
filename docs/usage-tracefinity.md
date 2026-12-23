@@ -479,9 +479,14 @@ New-NetFirewallRule -DisplayName "sporvaerk Tracefinity" -Direction Inbound `
 documents: `netsh interface portproxy add v4tov4 listenport=3000 listenaddress=0.0.0.0
 connectport=3000 connectaddress=(wsl hostname -I)`.
 
-**What does not work over plain HTTP on a phone:** live camera capture (`getUserMedia` needs
-HTTPS or localhost), so the trace page's camera button says so; picking a photo from the
-phone's library works.
+**On a phone the camera is the phone's own camera app.** Over plain HTTP the browser
+withholds `getUserMedia` (it needs HTTPS or localhost), so the live preview cannot open.
+Instead the uploader and the capture page offer **Take photo** -- a file input carrying
+`capture="environment"` -- which opens the phone's camera app and uploads the shot as a
+normal photo: it keeps its EXIF (so the camera distance check runs) and a photo station
+still applies server-side. What still needs HTTPS or localhost is everything drawn on the
+live frame: the preview itself, the capture-area overlay and **Skip to Save** from a frame
+(on a phone the loop flow's Skip to Save takes the camera-app photo instead).
 
 ## Back up and restore
 

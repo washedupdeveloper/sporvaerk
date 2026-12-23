@@ -1,0 +1,584 @@
+diff --git a/frontend/src/app/trace/page.test.tsx b/frontend/src/app/trace/page.test.tsx
+index 4300551..88ee24b 100644
+--- a/frontend/src/app/trace/page.test.tsx
++++ b/frontend/src/app/trace/page.test.tsx
+@@ -682,3 +682,72 @@ describe('a capture nobody can get back to', () => {
+     expect(mocks.deleteSession).not.toHaveBeenCalled()
+   })
+ })
++
++
++describe('camera app on the phone', () => {
++  beforeEach(() => {
++    // a phone on the LAN over plain http: the browser withholds getUserMedia
++    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined })
++    Object.defineProperty(window, 'matchMedia', {
++      configurable: true,
++      value: vi.fn().mockImplementation((query: string) => ({
++        matches: query === '(pointer: coarse)',
++        addEventListener: vi.fn(),
++        removeEventListener: vi.fn(),
++      })),
++    })
++    mocks.uploadImage.mockResolvedValue({ session_id: 'session-1', corner_source: 'detected', station_id: null })
++  })
++
++  it('offers the phone camera app instead of a live camera', async () => {
++    render(<CapturePage />)
++
++    expect(await screen.findByRole('button', { name: 'Take photo' })).toBeTruthy()
++    expect(mocks.getUserMedia).not.toHaveBeenCalled()
++    expect(screen.queryByRole('button', { name: /^(Start|Restart) camera$/ })).toBeNull()
++    expect(screen.queryByRole('button', { name: /^Capture$/ })).toBeNull()
++    expect(screen.getByText('No live preview')).toBeTruthy()
++    expect(screen.getByText(/keeps its EXIF, so the camera distance check runs/)).toBeTruthy()
++  })
++
++  it('uploads the photo the camera app handed back, with the selected station', async () => {
++    mocks.searchParams = new URLSearchParams('station=station-1')
++    mocks.listPhotoStations.mockResolvedValue([deskStation])
++
++    render(<CapturePage />)
++    const take = await screen.findByRole('button', { name: 'Take photo' })
++    const input = take.nextElementSibling as HTMLInputElement
++    expect(input.getAttribute('capture')).toBe('environment')
++
++    const file = new File(['shot'], 'shot.jpg', { type: 'image/jpeg' })
++    fireEvent.change(input, { target: { files: [file] } })
++
++    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledTimes(1))
++    expect(mocks.uploadImage.mock.calls[0][0]).toBe(file)
++    expect(mocks.uploadImage.mock.calls[0][1]).toBe('station-1')
++    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/trace/session-1?capture=1'))
++  })
++
++  it('keeps Skip to Save on the camera app for the loop flow', async () => {
++    mocks.searchParams = new URLSearchParams('station=station-1&loop=1')
++    mocks.getPreferredTracerId.mockReturnValue('gemini')
++    mocks.listPhotoStations.mockResolvedValue([deskStation])
++    mocks.uploadImage.mockResolvedValue(stationUpload())
++    mocks.getSession.mockResolvedValue({
++      id: 'session-1',
++      corrected_image_path: null,
++      corners: stationCorners,
++      paper_size: 'a4',
++      polygons: null,
++    })
++    mocks.setCorners.mockResolvedValue({ corrected_image_url: '/storage/x.jpg', scale_factor: 1, warnings: [], station: null })
++    mocks.traceTools.mockResolvedValue({ polygons: [{ id: 'polygon-1' }], mask_url: null })
++
++    render(<CapturePage />)
++    const skip = await screen.findByRole('button', { name: /^Skip to Save$/ })
++    const input = skip.nextElementSibling as HTMLInputElement
++    fireEvent.change(input, { target: { files: [new File(['shot'], 'shot.jpg', { type: 'image/jpeg' })] } })
++
++    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/trace/session-1?capture=1&loop=1&skipToSave=1'))
++  })
++})
+diff --git a/frontend/src/app/trace/page.tsx b/frontend/src/app/trace/page.tsx
+index a379309..9d05351 100644
+--- a/frontend/src/app/trace/page.tsx
++++ b/frontend/src/app/trace/page.tsx
+@@ -4,11 +4,14 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+ import { useRouter, useSearchParams } from 'next/navigation'
+ import { Camera, Crop, Loader2, SkipForward, Upload } from 'lucide-react'
+ import { Alert } from '@/components/Alert'
++import { CameraInput } from '@/components/CameraInput'
+ import { CaptureAreaOverlay } from '@/components/CaptureAreaOverlay'
+ import { PHOTO_GUIDE_URL } from '@/components/PhotoWarningsBanner'
+ import { StepBar } from '@/components/StepBar'
+ import { deleteSession, getAvailableKeys, getSession, listPhotoStations, setCorners, traceTools, uploadImage } from '@/lib/api'
++import { canOpenLiveCamera, prefersCameraApp } from '@/lib/camera'
+ import { getPreferredTracerId } from '@/lib/tracerPreference'
++import { useCameraApp } from '@/hooks/useCameraApp'
+ import type { CaptureCrop, PhotoStation } from '@/types'
+ 
+ const STEPS = ['Capture', 'Corners', 'Trace', 'Save']
+@@ -61,6 +64,8 @@ function CapturePageContent() {
+   const [quickStatus, setQuickStatus] = useState<string | null>(null)
+   const [preferredTracer, setPreferredTracer] = useState<string | null>(null)
+   const [error, setError] = useState<string | null>(null)
++  // a phone on plain http has no getUserMedia: its own camera app takes the photo
++  const cameraApp = useCameraApp()
+ 
+   useEffect(() => {
+     mountedRef.current = true
+@@ -84,7 +89,7 @@ function CapturePageContent() {
+ 
+   const startCamera = useCallback(async () => {
+     setError(null)
+-    if (!navigator.mediaDevices?.getUserMedia) {
++    if (!canOpenLiveCamera()) {
+       setError('Camera capture requires localhost or HTTPS in Chrome and Edge.')
+       return
+     }
+@@ -165,7 +170,8 @@ function CapturePageContent() {
+         setPreferredTracer(needsKey ? null : remembered)
+         setAvailability('on')
+         void loadStations()
+-        void startCamera()
++        // where the browser withholds getUserMedia the phone's own camera app takes the shot
++        if (!prefersCameraApp()) void startCamera()
+       })
+       .catch(() => {
+         if (mountedRef.current && request === availabilityRequestRef.current) setAvailability('failed')
+@@ -385,15 +391,17 @@ function CapturePageContent() {
+                 Capture
+               </h3>
+               <div className="space-y-2">
+-                <button
+-                  type="button"
+-                  onClick={startCamera}
+-                  disabled={starting || uploading}
+-                  className="btn-secondary w-full py-1.5 text-sm inline-flex items-center justify-center gap-1.5"
+-                >
+-                  {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+-                  {stream ? 'Restart camera' : 'Start camera'}
+-                </button>
++                {!cameraApp && (
++                  <button
++                    type="button"
++                    onClick={startCamera}
++                    disabled={starting || uploading}
++                    className="btn-secondary w-full py-1.5 text-sm inline-flex items-center justify-center gap-1.5"
++                  >
++                    {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
++                    {stream ? 'Restart camera' : 'Start camera'}
++                  </button>
++                )}
+                 <button
+                   type="button"
+                   onClick={() => fileInputRef.current?.click()}
+@@ -416,8 +424,10 @@ function CapturePageContent() {
+                 />
+               </div>
+               <p className="mt-2 text-[11px] leading-snug text-text-muted">
+-                A camera frame carries no EXIF, so the camera distance check is skipped. Keep the camera
+-                60 cm or more above the sheet, or thick tools trace oversized.{' '}
++                {cameraApp
++                  ? "A photo from the camera app keeps its EXIF, so the camera distance check runs. "
++                  : 'A camera frame carries no EXIF, so the camera distance check is skipped. '}
++                Keep the camera 60 cm or more above the sheet, or thick tools trace oversized.{' '}
+                 <a href={PHOTO_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="underline">
+                   See the photo guide
+                 </a>
+@@ -523,7 +533,16 @@ function CapturePageContent() {
+           </div>
+ 
+           <div className="p-3 md:mt-auto space-y-2">
+-            {canSkipToSave && (
++            {canSkipToSave && (cameraApp ? (
++              <CameraInput
++                onFile={(file) => uploadFile(file, true)}
++                disabled={uploading}
++                className="btn-primary w-full py-2 text-sm inline-flex items-center justify-center gap-1.5"
++              >
++                {quickProcessing || uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <SkipForward className="w-4 h-4" />}
++                {quickProcessing ? quickStatus || 'Processing...' : uploading ? 'Preparing...' : 'Skip to Save'}
++              </CameraInput>
++            ) : (
+               <button
+                 type="button"
+                 onClick={() => captureFrame(true)}
+@@ -533,16 +552,27 @@ function CapturePageContent() {
+                 {quickProcessing || uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <SkipForward className="w-4 h-4" />}
+                 {quickProcessing ? quickStatus || 'Processing...' : uploading ? 'Preparing...' : 'Skip to Save'}
+               </button>
++            ))}
++            {cameraApp ? (
++              <CameraInput
++                onFile={(file) => uploadFile(file)}
++                disabled={uploading}
++                className={`${canSkipToSave ? 'btn-secondary' : 'btn-primary'} w-full py-2 text-sm inline-flex items-center justify-center gap-1.5`}
++              >
++                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
++                {uploading ? 'Uploading...' : 'Take photo'}
++              </CameraInput>
++            ) : (
++              <button
++                type="button"
++                onClick={() => captureFrame()}
++                disabled={!stream || uploading}
++                className={`${canSkipToSave ? 'btn-secondary' : 'btn-primary'} w-full py-2 text-sm inline-flex items-center justify-center gap-1.5`}
++              >
++                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
++                {uploading ? 'Uploading...' : 'Capture'}
++              </button>
+             )}
+-            <button
+-              type="button"
+-              onClick={() => captureFrame()}
+-              disabled={!stream || uploading}
+-              className={`${canSkipToSave ? 'btn-secondary' : 'btn-primary'} w-full py-2 text-sm inline-flex items-center justify-center gap-1.5`}
+-            >
+-              {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+-              {uploading ? 'Uploading...' : 'Capture'}
+-            </button>
+           </div>
+         </div>
+ 
+@@ -576,8 +606,14 @@ function CapturePageContent() {
+                   <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-elevated flex items-center justify-center">
+                     <Camera className="w-6 h-6 text-text-secondary" />
+                   </div>
+-                  <p className="text-sm font-semibold text-text-primary">No camera preview</p>
+-                  <p className="mt-1 text-xs text-text-muted">Start the camera or upload a photo to continue.</p>
++                  <p className="text-sm font-semibold text-text-primary">
++                    {cameraApp ? 'No live preview' : 'No camera preview'}
++                  </p>
++                  <p className="mt-1 text-xs text-text-muted">
++                    {cameraApp
++                      ? "Take photo opens the phone's camera app; the shot uploads straight away."
++                      : 'Start the camera or upload a photo to continue.'}
++                  </p>
+                 </div>
+               )}
+               {shownArea && stream && (
+diff --git a/frontend/src/components/CameraInput.test.tsx b/frontend/src/components/CameraInput.test.tsx
+new file mode 100644
+index 0000000..409852f
+--- /dev/null
++++ b/frontend/src/components/CameraInput.test.tsx
+@@ -0,0 +1,55 @@
++// @vitest-environment jsdom
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import { CameraInput } from './CameraInput'
++
++afterEach(() => {
++  cleanup()
++  vi.restoreAllMocks()
++})
++
++describe('CameraInput', () => {
++  it('asks the phone for its rear camera', () => {
++    render(<CameraInput onFile={() => {}}>Take photo</CameraInput>)
++
++    const input = document.querySelector('input[type="file"]') as HTMLInputElement
++    expect(input.getAttribute('capture')).toBe('environment')
++    expect(input.getAttribute('accept')).toBe('image/*')
++  })
++
++  it('opens the hidden input from its button', () => {
++    const openPicker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
++    render(<CameraInput onFile={() => {}}>Take photo</CameraInput>)
++
++    fireEvent.click(screen.getByRole('button', { name: 'Take photo' }))
++
++    expect(openPicker).toHaveBeenCalledTimes(1)
++    expect((openPicker.mock.instances[0] as unknown as HTMLInputElement).getAttribute('capture')).toBe('environment')
++  })
++
++  it('hands the shot over and clears the field so the same file can be shot again', () => {
++    const onFile = vi.fn()
++    render(<CameraInput onFile={onFile}>Take photo</CameraInput>)
++
++    const input = document.querySelector('input[type="file"]') as HTMLInputElement
++    const file = new File(['shot'], 'shot.jpg', { type: 'image/jpeg' })
++    fireEvent.change(input, { target: { files: [file] } })
++
++    expect(onFile).toHaveBeenCalledTimes(1)
++    expect(onFile.mock.calls[0][0]).toBe(file)
++    expect(input.value).toBe('')
++  })
++
++  it('does nothing while disabled', () => {
++    const openPicker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
++    const onFile = vi.fn()
++    render(<CameraInput onFile={onFile} disabled>Take photo</CameraInput>)
++
++    fireEvent.click(screen.getByRole('button', { name: 'Take photo' }))
++    const input = document.querySelector('input[type="file"]') as HTMLInputElement
++    fireEvent.change(input, { target: { files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] } })
++
++    expect(openPicker).not.toHaveBeenCalled()
++    expect(onFile).not.toHaveBeenCalled()
++  })
++})
+diff --git a/frontend/src/components/CameraInput.tsx b/frontend/src/components/CameraInput.tsx
+new file mode 100644
+index 0000000..2bb8714
+--- /dev/null
++++ b/frontend/src/components/CameraInput.tsx
+@@ -0,0 +1,48 @@
++'use client'
++
++import { useRef } from 'react'
++import type { ChangeEvent, ReactNode } from 'react'
++
++interface Props {
++  onFile: (file: File) => void
++  disabled?: boolean
++  className?: string
++  children: ReactNode
++}
++
++// The phone's own camera app, one tap away: a file input carrying capture="environment"
++// opens the rear camera, which needs no secure context (getUserMedia is withheld on a plain
++// http page). Desktop browsers ignore capture and open their file dialog, so the caller
++// offers this only where the pointer is a finger.
++export function CameraInput({ onFile, disabled, className, children }: Props) {
++  const inputRef = useRef<HTMLInputElement>(null)
++
++  function handleChange(e: ChangeEvent<HTMLInputElement>) {
++    const file = e.target.files?.[0]
++    if (file && !disabled) onFile(file)
++    e.target.value = ''
++  }
++
++  return (
++    <>
++      <button
++        type="button"
++        onClick={() => {
++          if (!disabled) inputRef.current?.click()
++        }}
++        disabled={disabled}
++        className={className}
++      >
++        {children}
++      </button>
++      <input
++        ref={inputRef}
++        type="file"
++        accept="image/*"
++        capture="environment"
++        onChange={handleChange}
++        className="hidden"
++      />
++    </>
++  )
++}
+diff --git a/frontend/src/components/ImageUploader.test.tsx b/frontend/src/components/ImageUploader.test.tsx
+index 8b8687b..072172f 100644
+--- a/frontend/src/components/ImageUploader.test.tsx
++++ b/frontend/src/components/ImageUploader.test.tsx
+@@ -50,3 +50,54 @@ describe('ImageUploader actions', () => {
+     expect(openPicker).not.toHaveBeenCalled()
+   })
+ })
++
++
++describe('ImageUploader on a phone without a live camera', () => {
++  let openPicker: ReturnType<typeof vi.spyOn>
++
++  beforeEach(() => {
++    openPicker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
++    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined })
++    Object.defineProperty(window, 'matchMedia', {
++      configurable: true,
++      value: vi.fn().mockImplementation((query: string) => ({
++        matches: query === '(pointer: coarse)',
++        addEventListener: vi.fn(),
++        removeEventListener: vi.fn(),
++      })),
++    })
++  })
++
++  afterEach(() => {
++    cleanup()
++    vi.restoreAllMocks()
++  })
++
++  it('offers the phone camera app beside the file upload', async () => {
++    const onUpload = vi.fn()
++    render(<ImageUploader onUpload={onUpload} />)
++
++    const take = await screen.findByRole('button', { name: 'Take photo' })
++    fireEvent.click(take)
++
++    expect(openPicker).toHaveBeenCalledTimes(1)
++    expect((openPicker.mock.instances[0] as unknown as HTMLInputElement).getAttribute('capture')).toBe('environment')
++
++    const input = document.querySelector('input[capture="environment"]') as HTMLInputElement
++    const file = new File(['shot'], 'shot.jpg', { type: 'image/jpeg' })
++    fireEvent.change(input, { target: { files: [file] } })
++
++    expect(onUpload).toHaveBeenCalledTimes(1)
++    expect(onUpload.mock.calls[0][0]).toBe(file)
++  })
++
++  it('still offers the library upload on the phone', async () => {
++    render(<ImageUploader onUpload={() => {}} />)
++
++    await screen.findByRole('button', { name: 'Take photo' })
++    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
++
++    expect(openPicker).toHaveBeenCalledTimes(1)
++    expect((openPicker.mock.instances[0] as unknown as HTMLInputElement).getAttribute('capture')).toBeNull()
++  })
++})
+diff --git a/frontend/src/components/ImageUploader.tsx b/frontend/src/components/ImageUploader.tsx
+index c90bbe0..118ea5b 100644
+--- a/frontend/src/components/ImageUploader.tsx
++++ b/frontend/src/components/ImageUploader.tsx
+@@ -2,7 +2,9 @@
+ 
+ import { useRef, useState } from 'react'
+ import { Camera, Upload } from 'lucide-react'
++import { CameraInput } from '@/components/CameraInput'
+ import { useReducedMotion } from '@/hooks/useReducedMotion'
++import { useCameraApp } from '@/hooks/useCameraApp'
+ 
+ function UploadIllustration({ reduceMotion }: { reduceMotion: boolean }) {
+   const anim = reduceMotion ? '' : 'upload-anim'
+@@ -163,6 +165,7 @@ export function ImageUploader({ onUpload, onCaptureRequest, disabled }: Props) {
+   const fileInputRef = useRef<HTMLInputElement>(null)
+   const [isDragging, setIsDragging] = useState(false)
+   const reduceMotion = useReducedMotion()
++  const cameraApp = useCameraApp()
+ 
+   function openFilePicker() {
+     if (!disabled) fileInputRef.current?.click()
+@@ -273,6 +276,25 @@ export function ImageUploader({ onUpload, onCaptureRequest, disabled }: Props) {
+                   Upload file
+                 </button>
+               </div>
++            ) : cameraApp ? (
++              <div className="flex flex-col sm:flex-row gap-2 justify-center sm:justify-start">
++                <CameraInput
++                  onFile={onUpload}
++                  disabled={disabled}
++                  className={`${PRIMARY_ACTION} disabled:opacity-50 disabled:cursor-not-allowed`}
++                >
++                  <Camera className="w-4 h-4" />
++                  Take photo
++                </CameraInput>
++                <button
++                  type="button"
++                  onClick={openFilePicker}
++                  className="min-h-11 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-elevated border border-border-subtle text-text-primary text-sm font-semibold hover:bg-glass-hover transition-colors cursor-pointer"
++                >
++                  <Upload className="w-4 h-4" />
++                  Upload photo
++                </button>
++              </div>
+             ) : (
+               <button type="button" onClick={openFilePicker} className={PRIMARY_ACTION}>
+                 <Upload className="w-4 h-4" />
+diff --git a/frontend/src/hooks/useCameraApp.ts b/frontend/src/hooks/useCameraApp.ts
+new file mode 100644
+index 0000000..16eb8a3
+--- /dev/null
++++ b/frontend/src/hooks/useCameraApp.ts
+@@ -0,0 +1,14 @@
++import { useEffect, useState } from 'react'
++import { prefersCameraApp } from '@/lib/camera'
++
++// matchMedia and getUserMedia are browser facts: the first render (server and hydration)
++// says no, and the effect settles it.
++export function useCameraApp(): boolean {
++  const [offered, setOffered] = useState(false)
++
++  useEffect(() => {
++    setOffered(prefersCameraApp())
++  }, [])
++
++  return offered
++}
+diff --git a/frontend/src/lib/camera.test.ts b/frontend/src/lib/camera.test.ts
+new file mode 100644
+index 0000000..3ad108e
+--- /dev/null
++++ b/frontend/src/lib/camera.test.ts
+@@ -0,0 +1,72 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import { canOpenLiveCamera, isTouchPointer, prefersCameraApp } from './camera'
++
++function setLiveCamera(live: boolean) {
++  Object.defineProperty(navigator, 'mediaDevices', {
++    configurable: true,
++    value: live ? { getUserMedia: vi.fn() } : undefined,
++  })
++  Object.defineProperty(window, 'isSecureContext', { configurable: true, value: live })
++}
++
++function setPointer(coarse: boolean) {
++  Object.defineProperty(window, 'matchMedia', {
++    configurable: true,
++    value: vi.fn().mockImplementation((query: string) => ({
++      matches: coarse && query === '(pointer: coarse)',
++      addEventListener: vi.fn(),
++      removeEventListener: vi.fn(),
++    })),
++  })
++}
++
++afterEach(() => {
++  vi.restoreAllMocks()
++})
++
++describe('canOpenLiveCamera', () => {
++  it('is true when getUserMedia is there in a secure context', () => {
++    setLiveCamera(true)
++
++    expect(canOpenLiveCamera()).toBe(true)
++  })
++
++  it('is false over plain HTTP on the LAN, where the browser withholds mediaDevices', () => {
++    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined })
++    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false })
++
++    expect(canOpenLiveCamera()).toBe(false)
++  })
++
++  it('is false when the browser marks the page insecure even with getUserMedia present', () => {
++    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn() } })
++    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false })
++
++    expect(canOpenLiveCamera()).toBe(false)
++  })
++})
++
++describe('prefersCameraApp', () => {
++  it('is offered on a finger pointer that has no live camera', () => {
++    setLiveCamera(false)
++    setPointer(true)
++
++    expect(isTouchPointer()).toBe(true)
++    expect(prefersCameraApp()).toBe(true)
++  })
++
++  it('is not offered when the live camera can run', () => {
++    setLiveCamera(true)
++    setPointer(true)
++
++    expect(prefersCameraApp()).toBe(false)
++  })
++
++  it('is not offered on a mouse pointer without a live camera', () => {
++    setLiveCamera(false)
++    setPointer(false)
++
++    expect(prefersCameraApp()).toBe(false)
++  })
++})
+diff --git a/frontend/src/lib/camera.ts b/frontend/src/lib/camera.ts
+new file mode 100644
+index 0000000..2c79af8
+--- /dev/null
++++ b/frontend/src/lib/camera.ts
+@@ -0,0 +1,22 @@
++// What the browser hands the page for taking a photo.
++//
++// getUserMedia (a live preview inside the page) exists only in a secure context: https, or
++// localhost. A phone that opened http://<lan address>:3000 has none. Its own camera app is
++// still one tap away through a file input carrying capture="environment", which needs no
++// secure context. Desktop browsers ignore capture and would just show their file dialog, so
++// the camera app is offered only where the pointer is a finger.
++
++export function canOpenLiveCamera(): boolean {
++  if (typeof navigator === 'undefined') return false
++  if (typeof window !== 'undefined' && window.isSecureContext === false) return false
++  return typeof navigator.mediaDevices?.getUserMedia === 'function'
++}
++
++export function isTouchPointer(): boolean {
++  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
++  return window.matchMedia('(pointer: coarse)').matches
++}
++
++export function prefersCameraApp(): boolean {
++  return isTouchPointer() && !canOpenLiveCamera()
++}

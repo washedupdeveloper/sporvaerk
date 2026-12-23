@@ -72,6 +72,7 @@ let
       ./../patches/tracefinity-photo-fidelity.patch
       ./../patches/tracefinity-cutout-depth-panel.patch
       ./../patches/tracefinity-cutouts-in-the-packer.patch
+      ./../patches/tracefinity-phone-camera.patch
     ];
   };
 
@@ -327,6 +328,10 @@ in
           fi
           # the sporvaerk logo set: header mark, tab icon and touch icon in the static dir
           grep -rq 'icon-96.png' ${frontend}
+          # the phone camera app: the capture attribute in the compiled bundle and the
+          # capture page's own copy for a phone without a live camera
+          grep -rq 'capture:"environment"' ${frontend}
+          grep -rq 'No live preview' ${frontend}
           test -f ${frontend}/public/favicon.ico
           test -f ${frontend}/public/favicon-32.png
           test -f ${frontend}/public/apple-touch-icon.png
@@ -467,6 +472,10 @@ in
           'src/app/bins/[id]/page.channels.test.tsx' \
           'src/app/trace/[id]/page.test.tsx' \
           'src/app/tools/[id]/page.test.tsx' \
+          src/lib/camera.test.ts \
+          src/components/CameraInput.test.tsx \
+          src/components/ImageUploader.test.tsx \
+          src/app/trace/page.test.tsx \
           src/lib/gridSize.test.ts | tee vitest.log
         test ''${PIPESTATUS[0]} -eq 0
         runHook postBuild
