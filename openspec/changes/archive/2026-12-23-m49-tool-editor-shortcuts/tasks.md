@@ -15,10 +15,10 @@
 
 | Claim | Command | Result |
 | --- | --- | --- |
-| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | PENDING_FE |
+| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | 43 files / 333 passed (`ToolEditor.shortcuts.test.tsx` 9, `lib/shortcuts.test.ts` +4, `useHistory.test.ts` +2) |
 | Typecheck | `npx tsc --noEmit` in the scratch tree | rc=0 |
 | Red proof (unpatched) | the 3 new/changed test files on the reverted sources | 15 failed (9 + 4 + 2), pre-existing pass |
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 73 files / 645 tests passed |
 | Patch chain | 32 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff |
-| Gate | `nix flake check --keep-going -L` | PENDING_GATE |
+| Gate | `nix flake check --keep-going -L` | `all checks passed!`; 28 checks built; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
 | Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
