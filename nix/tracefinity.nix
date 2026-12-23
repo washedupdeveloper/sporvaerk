@@ -63,6 +63,7 @@ let
       ./../patches/tracefinity-keyboard-shortcuts.patch
       ./../patches/tracefinity-tool-editor-shortcuts.patch
       ./../patches/tracefinity-panel-column.patch
+      ./../patches/tracefinity-arrow-nudge.patch
     ];
   };
 
@@ -396,6 +397,7 @@ in
           src/lib/cutouts.test.ts \
           src/lib/placedTools.test.ts \
           src/lib/shortcuts.test.ts \
+          src/lib/nudge.test.ts \
           src/lib/units.test.ts \
           src/components/UnitToggle.test.tsx \
           src/lib/binPadding.test.ts \
@@ -414,6 +416,7 @@ in
           src/components/BinEditor.cutoutClick.test.tsx \
           src/components/BinEditor.cutoutParams.test.tsx \
           src/components/BinEditor.shortcuts.test.tsx \
+          src/components/BinEditor.nudge.test.tsx \
           src/components/ToolEditor.shortcuts.test.tsx \
           src/hooks/__tests__/useHistory.test.ts \
           src/components/BinEditor.channels.test.tsx \

@@ -1,0 +1,483 @@
+diff --git a/frontend/src/components/BinEditor.nudge.test.tsx b/frontend/src/components/BinEditor.nudge.test.tsx
+new file mode 100644
+index 0000000..811b2c2
+--- /dev/null
++++ b/frontend/src/components/BinEditor.nudge.test.tsx
+@@ -0,0 +1,157 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { BinEditor } from './BinEditor'
++import { DISPLAY_SCALE } from '@/lib/constants'
++import type { FingerHole, PlacedTool, TextLabel } from '@/types'
++
++const baseProps = {
++  placedTools: [] as PlacedTool[],
++  onPlacedToolsChange: () => {},
++  textLabels: [] as TextLabel[],
++  onTextLabelsChange: () => {},
++  gridX: 3,
++  gridY: 2,
++  partialBins: false,
++  partialBinsValues: [false, false, false, false, false, false],
++  wallThickness: 1.6,
++  defaultCutoutDepth: 10,
++  maxCutoutDepth: 20,
++}
++
++// 126 x 84 mm bin, clearance 1, padding 3, lip: outline gap 5 mm, wall margin 6.6 mm
++const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++
++const square = (x0: number, y0: number, x1: number, y1: number) => [
++  { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 },
++]
++
++const tool = (over: Partial<PlacedTool> = {}): PlacedTool => ({
++  id: 'pa', tool_id: 'ta', name: 'A', rotation: 0,
++  points: square(10, 10, 50, 50),
++  interior_rings: [],
++  finger_holes: [{ id: 'h1', x: 30, y: 30, radius: 13, width: 44, height: 26, rotation: 0, shape: 'stadium' }],
++  ...over,
++})
++
++const label: TextLabel = { id: 'l1', text: 'Wrench', x: 84, y: 42, font_size: 10, rotation: 0, emboss: true, depth: 0.5 }
++
++const press = (key: string, mods: Partial<KeyboardEvent> = {}) => fireEvent.keyDown(window, { key, ...mods })
++
++const bboxX = (pts: { x: number }[]) => ({ min: Math.min(...pts.map(p => p.x)), max: Math.max(...pts.map(p => p.x)) })
++
++describe('BinEditor arrow-key nudge', () => {
++  beforeEach(() => {
++    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1 })
++    vi.stubGlobal('cancelAnimationFrame', () => {})
++  })
++  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
++
++  function setup(tools: PlacedTool[] = [tool()], labels: TextLabel[] = []) {
++    const onPlacedToolsChange = vi.fn()
++    const onTextLabelsChange = vi.fn()
++    const { container } = render(
++      <BinEditor {...baseProps} placedTools={tools} textLabels={labels} paddingFit={fit}
++        onPlacedToolsChange={onPlacedToolsChange} onTextLabelsChange={onTextLabelsChange} />
++    )
++    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
++      x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600,
++      width: 900, height: 600, toJSON: () => ({}),
++    })
++    const svg = container.querySelector('svg[data-testid="bin-canvas"]')!
++    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
++    const scale = Math.max(vb[2] / 900, vb[3] / 600)
++    const offX = (900 * scale - vb[2]) / 2
++    const offY = (600 * scale - vb[3]) / 2
++    const at = (mmX: number, mmY: number) => ({
++      clientX: (mmX * DISPLAY_SCALE + offX + 10) / scale,
++      clientY: (mmY * DISPLAY_SCALE + offY + 10) / scale,
++    })
++    const outline = () => container.querySelector('svg path[fill="rgb(71, 85, 105)"]')!
++    const holeShapes = () => container.querySelectorAll('svg rect[fill="rgb(51, 65, 85)"]')
++    const labelHit = () => Array.from(container.querySelectorAll('svg rect')).find(
++      r => r.getAttribute('fill') === 'transparent' && (r.getAttribute('class') || '').includes('cursor-move')
++    )!
++    const selectTool = (mmX = 20, mmY = 20) => {
++      fireEvent.mouseDown(outline(), at(mmX, mmY))
++      fireEvent.mouseUp(window)
++    }
++    const selectHole = (i = 0) => {
++      fireEvent.mouseDown(holeShapes()[i], at(30, 30))
++      fireEvent.mouseUp(window)
++    }
++    const selectLabel = () => {
++      fireEvent.mouseDown(labelHit(), at(84, 42))
++      fireEvent.mouseUp(window)
++    }
++    return { container, onPlacedToolsChange, onTextLabelsChange, at, selectTool, selectHole, selectLabel }
++  }
++
++  it('ArrowRight nudges the selected tool 1 mm and its cutout moves with it', () => {
++    const { onPlacedToolsChange, selectTool } = setup()
++    selectTool()
++    press('ArrowRight')
++    const updated = onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[]
++    expect(updated[0].points[0]).toEqual({ x: 11, y: 10 })
++    expect(updated[0].points[2]).toEqual({ x: 51, y: 50 })
++    expect(updated[0].finger_holes[0]).toMatchObject({ x: 31, y: 30 })
++  })
++
++  it('Shift+ArrowLeft nudges 10 mm', () => {
++    // centred, so a 10 mm step left has the room the wall keep-out allows
++    const { onPlacedToolsChange, selectTool } = setup([
++      tool({ points: square(40, 20, 80, 60), finger_holes: [] }),
++    ])
++    selectTool(50, 30)
++    press('ArrowLeft', { shiftKey: true })
++    const updated = onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[]
++    expect(bboxX(updated[0].points)).toEqual({ min: 30, max: 70 })
++  })
++
++  it('a nudge into the wall stops at the keep-out', () => {
++    // the outline spans x 70..118: its right edge may reach 126 - 6.6 = 119.4
++    const { onPlacedToolsChange, selectTool } = setup([
++      tool({ points: square(70, 20, 118, 60), finger_holes: [] }),
++    ])
++    selectTool(80, 30)
++    press('ArrowRight', { shiftKey: true })
++    const updated = onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[]
++    // the clamp bisects ten times: it stops just short of the 119.4 limit
++    expect(bboxX(updated[0].points).max).toBeLessThanOrEqual(119.4)
++    expect(bboxX(updated[0].points).max).toBeCloseTo(119.4, 2)
++  })
++
++  it('nudging a selected cutout moves only the cutout', () => {
++    const { onPlacedToolsChange, selectHole } = setup()
++    selectHole()
++    press('ArrowDown')
++    const updated = onPlacedToolsChange.mock.calls.at(-1)![0] as PlacedTool[]
++    expect(updated[0].finger_holes[0]).toMatchObject({ x: 30, y: 31 })
++    expect(updated[0].points).toEqual(tool().points)
++  })
++
++  it('nudging a selected label moves it', () => {
++    const { onTextLabelsChange, selectLabel } = setup([tool()], [label])
++    selectLabel()
++    press('ArrowRight')
++    const labels = onTextLabelsChange.mock.calls.at(-1)![0] as TextLabel[]
++    expect(labels[0]).toMatchObject({ x: 85, y: 42 })
++  })
++
++  it('with nothing selected the arrows do nothing', () => {
++    const { onPlacedToolsChange, onTextLabelsChange } = setup()
++    press('ArrowRight')
++    press('ArrowUp', { shiftKey: true })
++    expect(onPlacedToolsChange).not.toHaveBeenCalled()
++    expect(onTextLabelsChange).not.toHaveBeenCalled()
++  })
++
++  it('the shortcut list names the nudge keys', () => {
++    setup()
++    press('?')
++    const dialog = screen.getByTestId('shortcuts-dialog')
++    expect(dialog.textContent).toContain('Nudge right')
++    expect(dialog.textContent).toContain('Nudge down')
++    expect(dialog.textContent).toContain('Shift')
++  })
++})
+diff --git a/frontend/src/components/BinEditor.tsx b/frontend/src/components/BinEditor.tsx
+index 4d29df6..571cc4f 100644
+--- a/frontend/src/components/BinEditor.tsx
++++ b/frontend/src/components/BinEditor.tsx
+@@ -5,11 +5,12 @@ import type { FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { snapToGrid as snapToGridUtil } from '@/lib/svg'
+ import { GRID_UNIT, DISPLAY_SCALE, SNAP_GRID } from '@/lib/constants'
+ import { dragRotation, dragTargetDegrees, normaliseDegrees, rotationReadoutAnchor } from '@/lib/rotation'
+-import { bodyPlacementIsValid, clampBodyTranslation, clampDeltaToWall, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
++import { bodyPlacementIsValid, clampTranslation, placementIsValid, type PaddingConfig } from '@/lib/padding'
++import { clampNudge } from '@/lib/nudge'
+ import { CHANNELS_ID, CHANNEL_LENGTH_MM, CHANNEL_THICKNESS_MM, cutoutFootprint, fitCutoutWithin, isRectangularCutout, resizeCutoutTyped, resizeRectCutout, resizeRoundCutout } from '@/lib/cutouts'
+ import { BinEditorToolbar } from '@/components/BinEditorToolbar'
+ import { ShortcutsDialog } from '@/components/ShortcutsDialog'
+-import { isTypingTarget, matchShortcut } from '@/lib/shortcuts'
++import { isTypingTarget, matchShortcut, nudgeStep } from '@/lib/shortcuts'
+ import { resolvePocketDepth } from '@/lib/pocketDepth'
+ import { labelHitBox } from '@/lib/labels'
+ import { BinEditorCanvas } from '@/components/BinEditorCanvas'
+@@ -332,14 +333,10 @@ export function BinEditor({
+             return cutoutFootprint(orig ? { ...fh, x: orig.x, y: orig.y } : fh)
+           })
+           const polys = [dragging.origPoints, ...holePolys]
+-          if (bodyPlacementIsValid(polys, others, paddingFit, binWidthMm, binHeightMm)) {
+-            const clamped = clampBodyTranslation(
+-              polys, others, paddingFit, binWidthMm, binHeightMm,
+-              { dx: 0, dy: 0 }, { dx, dy },
+-            )
+-            dx = clamped.dx
+-            dy = clamped.dy
+-          }
++          // the one translation limit: the arrow-key nudge calls the same clamp
++          const to = clampNudge({ polys, others, fit: paddingFit, binWidthMm, binHeightMm }, { dx, dy })
++          dx = to.dx
++          dy = to.dy
+         }
+         const updated = currentTools.map(tool => {
+           if (tool.id !== dragging.toolId) return tool
+@@ -413,13 +410,10 @@ export function BinEditor({
+           const others = othersFor(dragging.toolId)
+           // the wall keep-out is a hard limit in every state: a cutout that already sticks out
+           // (the grid shrank, the padding was raised) is dragged back inside, never further out
+-          let to = clampDeltaToWall(
+-            [footprint], paddingFit, binWidthMm, binHeightMm,
++          const to = clampNudge(
++            { polys: [footprint], others, fit: paddingFit, binWidthMm, binHeightMm, wallIsHardLimit: true },
+             { dx: newX - dragging.origX, dy: newY - dragging.origY },
+           )
+-          if (bodyPlacementIsValid([footprint], others, paddingFit, binWidthMm, binHeightMm)) {
+-            to = clampBodyTranslation([footprint], others, paddingFit, binWidthMm, binHeightMm, { dx: 0, dy: 0 }, to)
+-          }
+           newX = dragging.origX + to.dx
+           newY = dragging.origY + to.dy
+         }
+@@ -787,6 +781,55 @@ export function BinEditor({
+     if (e.key === 'Escape') { setPendingLabel(null); setPendingText('') }
+   }
+ 
++  // arrow keys: nudge the selection by the step (1 mm, Shift: 10 mm) through the same wall
++  // keep-out and padding gap the drag meets (clampNudge); one nudge is one history entry
++  const nudgeSelection = (stepX: number, stepY: number): boolean => {
++    if (selection?.type === 'tool') {
++      const tool = placedTools.find(t => t.id === selection.toolId)
++      if (!tool) return false
++      const polys = [tool.points, ...tool.finger_holes.map(fh => cutoutFootprint(fh))]
++      const others = placedTools.filter(t => t.id !== tool.id).map(t => t.points)
++      const to = paddingFit
++        ? clampNudge({ polys, others, fit: paddingFit, binWidthMm, binHeightMm }, { dx: stepX, dy: stepY })
++        : { dx: stepX, dy: stepY }
++      if (to.dx === 0 && to.dy === 0) return true
++      onPlacedToolsChange(placedTools.map(t => t.id !== tool.id ? t : {
++        ...t,
++        points: t.points.map(p => ({ x: p.x + to.dx, y: p.y + to.dy })),
++        finger_holes: t.finger_holes.map(fh => ({ ...fh, x: fh.x + to.dx, y: fh.y + to.dy })),
++        interior_rings: (t.interior_rings ?? []).map(ring => ring.map(p => ({ x: p.x + to.dx, y: p.y + to.dy }))),
++      }))
++      return true
++    }
++    if (selection?.type === 'hole') {
++      const toolId = selection.toolId
++      const holes = toolId === CHANNELS_ID ? channels : placedTools.find(t => t.id === toolId)?.finger_holes ?? []
++      const hole = holes.find(fh => fh.id === selection.holeId)
++      if (!hole) return false
++      const others = toolId === CHANNELS_ID ? [] : placedTools.filter(t => t.id !== toolId).map(t => t.points)
++      const to = paddingFit
++        ? clampNudge(
++            { polys: [cutoutFootprint(hole)], others, fit: paddingFit, binWidthMm, binHeightMm, wallIsHardLimit: true },
++            { dx: stepX, dy: stepY },
++          )
++        : { dx: stepX, dy: stepY }
++      if (to.dx === 0 && to.dy === 0) return true
++      const move = (list: FingerHole[]) =>
++        list.map(fh => (fh.id === hole.id ? { ...fh, x: fh.x + to.dx, y: fh.y + to.dy } : fh))
++      if (toolId === CHANNELS_ID) onChannelsChange?.(move(channels))
++      else onPlacedToolsChange(placedTools.map(t => (t.id === toolId ? { ...t, finger_holes: move(t.finger_holes) } : t)))
++      return true
++    }
++    if (selection?.type === 'label') {
++      const label = textLabels.find(l => l.id === selection.labelId)
++      if (!label) return false
++      // a label drags freely across the bin, so a nudge is free too
++      onTextLabelsChange(textLabels.map(l => (l.id === label.id ? { ...l, x: l.x + stepX, y: l.y + stepY } : l)))
++      return true
++    }
++    return false
++  }
++
+   // keyboard shortcuts: the key table lives in lib/shortcuts, and every key runs the same
+   // handler its toolbar button runs, so undo, save and regenerate follow a key as a click.
+   // A key typed into a field is never a shortcut. Reassigned each render so the table sees
+@@ -830,6 +873,14 @@ export function BinEditor({
+         else return false
+         return true
+       }
++      case 'nudge-left':
++        return nudgeSelection(-nudgeStep(e), 0)
++      case 'nudge-right':
++        return nudgeSelection(nudgeStep(e), 0)
++      case 'nudge-up':
++        return nudgeSelection(0, -nudgeStep(e))
++      case 'nudge-down':
++        return nudgeSelection(0, nudgeStep(e))
+       case 'duplicate':
+         if (selection?.type !== 'tool' || !onDuplicateTool) return false
+         onDuplicateTool(selection.toolId)
+diff --git a/frontend/src/lib/nudge.test.ts b/frontend/src/lib/nudge.test.ts
+new file mode 100644
+index 0000000..d3f490f
+--- /dev/null
++++ b/frontend/src/lib/nudge.test.ts
+@@ -0,0 +1,49 @@
++import { describe, expect, it } from 'vitest'
++import { clampNudge, type NudgeBody } from './nudge'
++import type { PaddingConfig } from './padding'
++
++// 126 x 84 mm bin (3 x 2 grid), clearance 1, padding 3, lip: outline gap 5, wall margin 6.6
++const fit: PaddingConfig = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++const box = (x0: number, y0: number, x1: number, y1: number) => [
++  { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 },
++]
++const body = (polys: { x: number; y: number }[][], over: Partial<NudgeBody> = {}): NudgeBody =>
++  ({ polys, others: [], fit, binWidthMm: 126, binHeightMm: 84, ...over })
++
++describe('clampNudge', () => {
++  it('moves a valid body by the full step', () => {
++    const b = body([box(20, 20, 60, 60)])
++    expect(clampNudge(b, { dx: 1, dy: 0 })).toEqual({ dx: 1, dy: 0 })
++    expect(clampNudge(b, { dx: 0, dy: -10 })).toEqual({ dx: 0, dy: -10 })
++  })
++
++  it('stops at the wall keep-out', () => {
++    // x 70..118: the right edge may reach 126 - 6.6 = 119.4, so a 10 mm step right is 1.4
++    // the clamp bisects ten times, so it stops just short of the limit (1.4 * 1023/1024)
++    const to = clampNudge(body([box(70, 20, 118, 60)]), { dx: 10, dy: 0 })
++    expect(to.dx).toBeLessThanOrEqual(1.4)
++    expect(to.dx).toBeCloseTo(1.4, 2)
++    expect(to.dy).toBe(0)
++  })
++
++  it('stops at the padding gap of the other tool', () => {
++    const others = [box(10, 10, 50, 50)]
++    // gap is exactly 5 mm (2 * clearance + padding): no step towards the other tool
++    const atGap = body([box(55, 10, 95, 50)], { others })
++    expect(clampNudge(atGap, { dx: -1, dy: 0 }).dx).toBeCloseTo(0, 6)
++    expect(clampNudge(atGap, { dx: 1, dy: 0 }).dx).toBe(1)
++  })
++
++  it('a tool that already breaks the padding still moves freely', () => {
++    const others = [box(10, 10, 50, 50)]
++    const broken = body([box(52, 10, 92, 50)], { others })
++    expect(clampNudge(broken, { dx: 1, dy: 0 })).toEqual({ dx: 1, dy: 0 })
++  })
++
++  it('pulls a cutout that already sticks out back to the wall keep-out, never further out', () => {
++    // a cutout spanning x 100..140 sticks 14 mm past the wall: nudging right pulls it back
++    // so its edge lands on 119.4 (126 - 6.6)
++    const over = body([box(100, 30, 140, 50)], { wallIsHardLimit: true })
++    expect(clampNudge(over, { dx: 1, dy: 0 }).dx).toBeCloseTo(-20.6, 6)
++  })
++})
+diff --git a/frontend/src/lib/nudge.ts b/frontend/src/lib/nudge.ts
+new file mode 100644
+index 0000000..0d9e865
+--- /dev/null
++++ b/frontend/src/lib/nudge.ts
+@@ -0,0 +1,41 @@
++// Nudging (the arrow keys) is the drag's rule with a fixed step: the same wall keep-out
++// and padding gap, the same "a body that already breaks the padding moves freely", and the
++// same hard wall limit for a cutout that already sticks out. Pure functions over polygons
++// so the drag handler and the key handler call the one implementation.
++
++import type { PadPoint, PaddingConfig } from '@/lib/padding'
++import { bodyPlacementIsValid, clampBodyTranslation, clampDeltaToWall } from '@/lib/padding'
++
++export interface NudgeDelta {
++  dx: number
++  dy: number
++}
++
++export interface NudgeBody {
++  /** the moving body: a tool outline and its cutout footprints, or one cutout */
++  polys: PadPoint[][]
++  /** the outlines it must keep clear of (never its own tool's outline) */
++  others: PadPoint[][]
++  fit: PaddingConfig
++  binWidthMm: number
++  binHeightMm: number
++  /** a cutout: the wall keep-out is a hard limit even when the body starts out of bounds */
++  wallIsHardLimit?: boolean
++}
++
++/**
++ * The furthest offset `delta` can move a body while it stays valid. A body that is valid
++ * where it stands stops at the wall keep-out or the padding gap of whichever polygon reaches
++ * it first. A body that is already invalid is treated as the drag treats it: a cutout is
++ * pulled back to the wall keep-out (hard limit), a tool moves freely so it can be nudged out
++ * of the conflict.
++ */
++export function clampNudge(body: NudgeBody, delta: NudgeDelta): NudgeDelta {
++  const { polys, others, fit, binWidthMm, binHeightMm } = body
++  if (bodyPlacementIsValid(polys, others, fit, binWidthMm, binHeightMm)) {
++    return clampBodyTranslation(polys, others, fit, binWidthMm, binHeightMm, { dx: 0, dy: 0 }, delta)
++  }
++  return body.wallIsHardLimit
++    ? clampDeltaToWall(polys, fit, binWidthMm, binHeightMm, delta)
++    : delta
++}
+diff --git a/frontend/src/lib/shortcuts.test.ts b/frontend/src/lib/shortcuts.test.ts
+index 8359373..37ab9a7 100644
+--- a/frontend/src/lib/shortcuts.test.ts
++++ b/frontend/src/lib/shortcuts.test.ts
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ import { describe, expect, it } from 'vitest'
+-import { BIN_SHORTCUTS, TOOL_SHORTCUTS, isTypingTarget, matchShortcut, matchToolShortcut, shortcutLabel } from './shortcuts'
++import { BIN_SHORTCUTS, TOOL_SHORTCUTS, isTypingTarget, matchShortcut, matchToolShortcut, nudgeStep, shortcutLabel } from './shortcuts'
+ 
+ const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) =>
+   ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods })
+@@ -95,3 +95,30 @@ describe('matchToolShortcut', () => {
+     expect(matchToolShortcut(key('1'))).toBeNull()
+   })
+ })
++
++describe('nudge shortcuts', () => {
++  it('maps the four arrow keys, with or without Shift', () => {
++    expect(matchShortcut(key('ArrowLeft'))).toBe('nudge-left')
++    expect(matchShortcut(key('ArrowRight'))).toBe('nudge-right')
++    expect(matchShortcut(key('ArrowUp'))).toBe('nudge-up')
++    expect(matchShortcut(key('ArrowDown'))).toBe('nudge-down')
++    expect(matchShortcut(key('ArrowRight', { shiftKey: true }))).toBe('nudge-right')
++  })
++
++  it('steps 1 mm, or 10 mm with Shift', () => {
++    expect(nudgeStep(key('ArrowLeft'))).toBe(1)
++    expect(nudgeStep(key('ArrowLeft', { shiftKey: true }))).toBe(10)
++  })
++
++  it('leaves modified arrows to the browser', () => {
++    expect(matchShortcut(key('ArrowRight', { ctrlKey: true }))).toBeNull()
++    expect(matchShortcut(key('ArrowUp', { altKey: true }))).toBeNull()
++  })
++
++  it('lists the nudge keys in the table with a label', () => {
++    for (const id of ['nudge-left', 'nudge-right', 'nudge-up', 'nudge-down'] as const) {
++      expect(shortcutLabel(id)).not.toBe('')
++      expect(BIN_SHORTCUTS.some(s => s.id === id)).toBe(true)
++    }
++  })
++})
+diff --git a/frontend/src/lib/shortcuts.ts b/frontend/src/lib/shortcuts.ts
+index 2e7f5cb..06975b8 100644
+--- a/frontend/src/lib/shortcuts.ts
++++ b/frontend/src/lib/shortcuts.ts
+@@ -12,6 +12,10 @@ export type BinShortcutId =
+   | 'delete-selection'
+   | 'rotate-cw'
+   | 'rotate-ccw'
++  | 'nudge-left'
++  | 'nudge-right'
++  | 'nudge-up'
++  | 'nudge-down'
+   | 'duplicate'
+   | 'deselect'
+   | 'undo'
+@@ -58,6 +62,10 @@ export const BIN_SHORTCUTS: BinShortcut[] = [
+   { id: 'delete-selection', chords: [['Del'], ['Backspace']], label: 'Delete selection', description: 'Remove the selected tool, cutout or label', group: 'Edit' },
+   { id: 'rotate-cw', chords: [['R']], label: 'Rotate clockwise', description: 'Turn the selected tool, cutout or label 90° clockwise', group: 'Edit' },
+   { id: 'rotate-ccw', chords: [['Shift', 'R']], label: 'Rotate counter-clockwise', description: 'Turn it 90° counter-clockwise', group: 'Edit' },
++  { id: 'nudge-left', chords: [['←'], ['Shift', '←']], label: 'Nudge left', description: 'Move the selected tool, cutout or label 1 mm (Shift: 10 mm)', group: 'Edit' },
++  { id: 'nudge-right', chords: [['→'], ['Shift', '→']], label: 'Nudge right', description: 'Move the selected tool, cutout or label 1 mm (Shift: 10 mm)', group: 'Edit' },
++  { id: 'nudge-up', chords: [['↑'], ['Shift', '↑']], label: 'Nudge up', description: 'Move the selected tool, cutout or label 1 mm (Shift: 10 mm)', group: 'Edit' },
++  { id: 'nudge-down', chords: [['↓'], ['Shift', '↓']], label: 'Nudge down', description: 'Move the selected tool, cutout or label 1 mm (Shift: 10 mm)', group: 'Edit' },
+   { id: 'duplicate', chords: [['Ctrl', 'D']], label: 'Duplicate tool', description: 'Copy the selected tool beside itself at the padding gap', group: 'Edit' },
+   { id: 'deselect', chords: [['Esc']], label: 'Deselect', description: 'Clear the selection and return to the Select tool', group: 'Edit' },
+   { id: 'undo', chords: [['Ctrl', 'Z']], label: 'Undo', description: 'Undo the last change', group: 'Edit', owner: 'page' },
+@@ -104,6 +112,11 @@ export function matchShortcut(e: ShortcutEvent): BinShortcutId | null {
+   if (k === '?') return 'shortcuts'
+   if (k === 'Escape') return 'deselect'
+   if (k === 'Delete' || k === 'Backspace') return 'delete-selection'
++  // the arrow keys nudge (Shift: a 10 mm step), so they answer before the Shift check
++  if (k === 'ArrowLeft') return 'nudge-left'
++  if (k === 'ArrowRight') return 'nudge-right'
++  if (k === 'ArrowUp') return 'nudge-up'
++  if (k === 'ArrowDown') return 'nudge-down'
+   if (e.shiftKey) return k.toLowerCase() === 'r' ? 'rotate-ccw' : null
+   switch (k.toLowerCase()) {
+     case 'v': return 'select-tool'
+@@ -139,6 +152,11 @@ export function matchToolShortcut(e: ShortcutEvent): ToolShortcutId | null {
+   }
+ }
+ 
++/** The nudge step: one millimetre, or ten while Shift is held */
++export function nudgeStep(e: ShortcutEvent): number {
++  return e.shiftKey ? 10 : 1
++}
++
+ /** The chord as shown on a hint: the first of a shortcut's alternatives joined with + */
+ export function shortcutLabel(id: BinShortcutId | ToolShortcutId): string {
+   const s = BIN_SHORTCUTS.find(s => s.id === id) ?? TOOL_SHORTCUTS.find(s => s.id === id)

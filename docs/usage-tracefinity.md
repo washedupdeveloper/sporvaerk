@@ -298,8 +298,10 @@ Optimise each make one; loading the bin starts a fresh history.
 **Keyboard shortcuts.** With the canvas focused: **V** Select tool, **T** Text tool,
 **C** add a finger channel, **G** snap to grid, **Delete** or **Backspace** removes the
 selected tool, cutout or label, **R** / **Shift+R** turn the selection 90° clockwise /
-counter-clockwise, **Ctrl+D** duplicates the selected tool, **Esc** clears the selection and
-**?** opens the full list (Ctrl+Z / Ctrl+Shift+Z undo and redo). Every shortcut is a
+counter-clockwise, the **arrow keys** nudge the selected tool, cutout or label 1 mm (Shift:
+10 mm) stopping at the same wall keep-out and padding gap a drag meets, **Ctrl+D** duplicates
+the selected tool, **Esc** clears the selection and **?** opens the full list (Ctrl+Z /
+Ctrl+Shift+Z / Ctrl+Y undo and redo). Every shortcut is a
 keystroke for the same handler as its toolbar button and is shown on that button — a small
 kbd chip beside the label (Select `V`, Text `T`, Channel `C`, Snap `G`) and the key at the
 end of its tooltip — so nothing is key-only. Keys are ignored while you are typing in a

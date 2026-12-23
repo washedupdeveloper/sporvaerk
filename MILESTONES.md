@@ -850,3 +850,18 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 44 files / 337 — `app/tools/[id]/page.test.tsx` +2 (columns; panel portaled after
   Side profile). The page test joins the vitest list (the gate did not run it before).
 - New patch `tracefinity-panel-column.patch`, last in the chain.
+
+## M51 — the arrow keys nudge the selection (done)
+
+- `lib/nudge.ts` (new): `clampNudge` — the drag's translation rule as a pure function (valid
+  starts bisect to the wall keep-out / padding gap; a cutout that already sticks out is
+  pulled back to the wall, a tool that breaks the padding moves freely). The tool-drag and
+  cutout-drag clamps in `BinEditor` now call it: one implementation for drag and nudge.
+- `BinEditor.nudgeSelection`: arrows move the selected tool (cutouts and rings with it),
+  the selected cutout (channels too) or the selected label 1 mm, Shift 10 mm; each nudge is
+  one history entry; nothing selected → nothing.
+- `lib/shortcuts.ts`: nudge-left/right/up/down rows, arrow matching before the Shift check,
+  `nudgeStep(e)`; the `?` list shows both steps.
+- Tests: frontend 46 files / 353 — `lib/nudge.test.ts` (5), `BinEditor.nudge.test.tsx` (7),
+  `lib/shortcuts.test.ts` +4.
+- New patch `tracefinity-arrow-nudge.patch`, last in the chain.
