@@ -14,10 +14,10 @@
 
 | Claim | Command | Result |
 | --- | --- | --- |
-| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | PENDING_FE |
+| Frontend unit proof | `nix build .#checks.x86_64-linux.unit-tracefinity-frontend -L --no-link` | 46 files / 353 passed (`nudge.test.ts` 5, `BinEditor.nudge.test.tsx` 7, `shortcuts.test.ts` +4) |
 | Typecheck | `npx tsc --noEmit` in the scratch tree | rc=0 |
 | Red proof (unpatched) | the 3 test files on the reverted `BinEditor.tsx` + `shortcuts.ts` | 9 failed, 18 passed |
 | Full frontend suite | `pnpm exec vitest run` on the patched tree | 75 files / 663 tests passed |
 | Patch chain | 34 patches applied in order to upstream 0.12.0, then `diff -rq` vs `/tmp/tf-work` | all patches ok; no diff |
-| Gate | `nix flake check --keep-going -L` | PENDING_GATE |
+| Gate | `nix flake check --keep-going -L` | `all checks passed!`; 28 checks built; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
 | Live (phoenix) | PENDING_LIVE | PENDING_LIVE |
