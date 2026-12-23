@@ -74,6 +74,7 @@ let
       ./../patches/tracefinity-cutouts-in-the-packer.patch
       ./../patches/tracefinity-phone-camera.patch
       ./../patches/tracefinity-paper-not-found-notice.patch
+      ./../patches/tracefinity-depth-profile.patch
     ];
   };
 
@@ -337,6 +338,10 @@ in
           # to leave a gap of table around the sheet
           grep -rq 'find the paper in this photo' ${frontend}
           grep -rq 'small gap of table around the sheet' ${frontend}
+          # the pocket floor follows the tool's thickness along an axis: the profile card
+          # names the axis and the number of levels the profile asks for
+          grep -rq 'depth-profile' ${frontend}
+          grep -rq 'Profile axis' ${frontend}
           test -f ${frontend}/public/favicon.ico
           test -f ${frontend}/public/favicon-32.png
           test -f ${frontend}/public/apple-touch-icon.png
@@ -371,7 +376,7 @@ in
           chmod -R u+w backend
           export HOME=$TMPDIR
           export PYTHONPATH=$TMPDIR/backend
-          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} ${./../tests/test_tracefinity_channels.py} ${./../tests/test_tracefinity_reference.py} ${./../tests/test_tracefinity_thickness.py} ${./../tests/test_tracefinity_core.py} | tee $out
+          pytest -q -p no:cacheprovider ${./../tests/test_tracefinity_cutouts.py} ${./../tests/test_tracefinity_channels.py} ${./../tests/test_tracefinity_reference.py} ${./../tests/test_tracefinity_thickness.py} ${./../tests/test_tracefinity_depth_profile.py} ${./../tests/test_tracefinity_core.py} | tee $out
           test ''${PIPESTATUS[0]} -eq 0
         '';
 
@@ -431,6 +436,7 @@ in
           src/lib/reference.test.ts \
           src/lib/thickness.test.ts \
           src/lib/pocketDepth.test.ts \
+          src/lib/depthProfile.test.ts \
           src/lib/imageEditor.test.ts \
           src/lib/toolOutline.test.ts \
           src/components/ReferenceScaleEditor.test.tsx \

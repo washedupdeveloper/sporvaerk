@@ -107,6 +107,21 @@ cutout drawn on the tool inherits the same default. Typing a depth still overrid
 generator's 5 mm minimum pocket and the maximum depth clamp always apply, so a 2 mm tool is
 cut 5 mm deep.
 
+The measurement also stores a **thickness profile**: the tool's thickness at 16 stations along
+an axis, so a handle-shaped tool (33 mm grip, 13 mm bit holder) gets a stepped pocket floor
+instead of one flat depth. The dialog's **Profile axis** selects **Along the tool's length**
+(the outline's long axis) or **Across the tool** — the axis is a stored parameter, not an
+assumption. **Depth step (mm)** is how coarse the levels are: 0.1 mm for a printer, 1–2 mm for
+a foam knife's passes; every level rounds up to it. **Reverse the side photo** flips which end
+of the tool the profile is read from. The Side profile card then reads out the result, e.g.
+`2 depths 23.0–33.0 mm along the tool's length`.
+
+The pocket floor follows `depth(u) = (t_max + t(u)) / 2`: the thickest station sits flush with
+the top face and the floor rises under the thinner ones — for the Wera that is 33 mm under the
+handle and 23 mm under the bit holder, 10 mm higher, so the thin end no longer sits in air. No
+band is ever deeper than the tool's thickness, an explicit depth override caps every band, and
+a tool with no profile is cut as one flat pocket exactly as before.
+
 ## The bin page
 
 **Sidebar.** The settings sidebar (bin name, configurator, dimensions, placed tools,

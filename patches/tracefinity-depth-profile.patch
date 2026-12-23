@@ -1,0 +1,1140 @@
+diff --git a/backend/app/api/routes.py b/backend/app/api/routes.py
+index 5c3a921..405a4f3 100644
+--- a/backend/app/api/routes.py
++++ b/backend/app/api/routes.py
+@@ -50,6 +50,7 @@ from app.models.schemas import (
+     CornersRequest,
+     CornersResponse,
+     CreateBinRequest,
++    DepthBand,
+     FingerHole,
+     GenerateRequest,
+     GenerateResponse,
+@@ -92,6 +93,8 @@ from app.models.schemas import (
+     TraceRequest,
+     TraceResponse,
+     UploadResponse,
++    ThicknessProfile,
++    ThicknessProfileRequest,
+ )
+ from app.services.ai_tracer import AITracer
+ from app.services.bin_service import sync_placed_tools
+@@ -100,7 +103,11 @@ from app.services.generation_lock import generation_lock
+ from app.services.geometry import optimal_rotation_angle as _optimal_rotation_angle
+ from app.services.image_ingest import ImageTooLargeError, ingest_image
+ from app.services.image_processor import ImageProcessor, reference_scale_factor
++from app.services.thickness import depth_bands as _depth_bands
+ from app.services.thickness import effective_depth_override as _effective_depth_override
++from app.services.thickness import generation_profile as _generation_profile
++from app.services.thickness import profile_stations as _profile_stations
++from app.services.thickness import tool_axis as _tool_axis
+ from app.services.thickness import profile_extremes as _profile_extremes
+ from app.services.thickness import thickness_mm as _thickness_mm
+ from app.services.image_service import generate_tool_thumbnail
+@@ -654,6 +661,7 @@ def _build_bin_from_tools(
+             finger_holes=list(tool.finger_holes),
+             interior_rings=list(tool.interior_rings),
+             thickness_mm=tool.thickness_mm,
++            thickness_profile=tool.thickness_profile,
+         ))
+ 
+     bc = BinConfig(**default_config.model_dump(exclude={"text_labels"}), text_labels=[]) if default_config else BinConfig()
+@@ -1753,6 +1761,57 @@ async def set_tool_thickness(request: Request, tool_id: str, req: ThicknessReque
+     return tool
+ 
+ 
++@router.post("/tools/{tool_id}/thickness-profile", response_model=Tool)
++async def set_tool_thickness_profile(
++    request: Request, tool_id: str, req: ThicknessProfileRequest, user_id: str = Depends(get_user_id)
++):
++    """Store the tool's thickness as a function of position along an axis.
++
++    The side silhouette is cut into equal bands along the axis (the tool outline's long axis
++    unless one is given); each band's thickness becomes a station in the tool's own mm frame.
++    The axis, the station count and the depth step are all stored, so a different axis or a
++    foam knife's coarser step is a parameter of the same profile, not another feature.
++    """
++    user_sessions, user_tools, _ = get_stores(user_id)
++    tool = user_tools.get(tool_id)
++    if not tool:
++        raise HTTPException(status_code=404, detail="tool not found")
++    if len(tool.points) < 3:
++        raise HTTPException(status_code=400, detail="the tool outline needs at least 3 points")
++    session = user_sessions.get(req.session_id)
++    if not session:
++        raise HTTPException(status_code=404, detail="side session not found")
++    if not session.scale_factor:
++        raise HTTPException(status_code=400, detail="scale the side photo first")
++    poly = max(session.polygons or [], key=lambda p: len(p.points), default=None)
++    if not poly or len(poly.points) < 3:
++        raise HTTPException(status_code=400, detail="trace the side photo first")
++    tool_pts = [(p.x, p.y) for p in tool.points]
++    axis = req.axis_deg if req.axis_deg is not None else _tool_axis(tool_pts)
++    try:
++        stations = _profile_stations(
++            [(p.x, p.y) for p in poly.points],
++            session.scale_factor,
++            tool_pts,
++            stations=req.stations,
++            axis_deg=axis,
++            flip=req.flip,
++            t_max=tool.thickness_mm,
++        )
++    except ValueError as err:
++        raise HTTPException(status_code=400, detail=str(err))
++    t_max = tool.thickness_mm or max((s["thickness_mm"] for s in stations), default=0.0)
++    bands = [
++        DepthBand(u0=round(u0, 4), u1=round(u1, 4), depth_mm=round(depth, 4))
++        for u0, u1, depth in _depth_bands(stations, t_max, req.step_mm)
++    ]
++    tool.thickness_profile = ThicknessProfile(
++        axis_deg=axis, stations=stations, step_mm=req.step_mm, bands=bands
++    )
++    user_tools.set(tool_id, tool)
++    return tool
++
++
+ @router.get("/tools/{tool_id}", response_model=ToolDetailResponse)
+ async def get_tool(request: Request, tool_id: str, user_id: str = Depends(get_user_id)):
+     user_sessions, user_tools, _ = get_stores(user_id)
+@@ -2595,6 +2654,10 @@ def _generate_bin_stl(bin_id: str, user_id: str, user_tools: ToolStore, user_bin
+         "text_labels": [tl.model_dump() for tl in bin_data.text_labels],
+         "channels": [c.model_dump() for c in (bin_data.channels or [])],
+         "smoothed_flags": smoothed_flags,
++        "thickness_profiles": {
++            pt.tool_id: (pt.thickness_profile.model_dump() if pt.thickness_profile else None)
++            for pt in bin_data.placed_tools
++        },
+     }
+     input_hash = hashlib.md5(json.dumps(input_data, sort_keys=True, default=str).encode()).hexdigest()
+ 
+@@ -2606,11 +2669,28 @@ def _generate_bin_stl(bin_id: str, user_id: str, user_tools: ToolStore, user_bin
+             [(p.x, p.y) for p in ring]
+             for ring in pt.interior_rings
+         ]
++        source_tool = user_tools.get(pt.tool_id)
++        depth_profile = None
++        profile = pt.thickness_profile or (source_tool.thickness_profile if source_tool else None)
++        if profile is not None and profile.stations:
++            # the placement is the library outline rotated: the axis turns with it, and the
++            # stations are re-expressed as fractions of the outline's extent so smoothing,
++            # clearance and the bin offset cannot move them
++            base_pts = (
++                [(p.x, p.y) for p in source_tool.points]
++                if source_tool is not None and source_tool.points
++                else points_mm
++            )
++            depth_profile = _generation_profile(
++                profile,
++                base_pts,
++                rotation_deg=(pt.rotation or 0.0) if source_tool is not None and source_tool.points else 0.0,
++            )
+         sp = ScaledPolygon(
+             pt.id, points_mm, pt.name, fholes, interior_rings_mm,
+             depth_override=_effective_depth_override(pt.depth_override, pt.thickness_mm),
++            depth_profile=depth_profile,
+         )
+-        source_tool = user_tools.get(pt.tool_id)
+         sp = polygon_scaler.prepare_for_generation(
+             sp,
+             bc.cutout_clearance,
+diff --git a/backend/app/models/schemas.py b/backend/app/models/schemas.py
+index a1e14f5..5e7a272 100644
+--- a/backend/app/models/schemas.py
++++ b/backend/app/models/schemas.py
+@@ -150,6 +150,42 @@ class ThicknessRequest(BaseModel):
+     p2: Point
+ 
+ 
++class ThicknessStation(BaseModel):
++    u: float  # mm along the profile axis, in the tool's own frame
++    thickness_mm: float
++
++
++class DepthBand(BaseModel):
++    """One cuttable level of the pocket floor: the outline between u0 and u1 cut to depth_mm."""
++
++    u0: float
++    u1: float
++    depth_mm: float
++
++
++class ThicknessProfile(BaseModel):
++    """The tool's thickness as a function of position along an axis, not one flat number.
++
++    axis_deg is the direction the stations run along, degrees CCW from +x in the tool's mm
++    frame; it is stored so the axis is a parameter and not an assumption (the long axis is
++    only the default). step_mm is the depth quantisation the pocket bands snap to: 0.1 mm for
++    printing, 1-2 mm for a foam knife's passes.
++    """
++
++    axis_deg: float
++    stations: list[ThicknessStation]
++    step_mm: float = 0.1
++    bands: list[DepthBand] = []  # depth(u) per station, quantised and merged: the cut list
++
++
++class ThicknessProfileRequest(BaseModel):
++    session_id: str  # the side-profile session the stations are measured from
++    axis_deg: float | None = None  # None = the tool outline's long axis
++    flip: bool = False  # the side photo does not say which end of the tool is which
++    stations: int = 16
++    step_mm: float = 0.1
++
++
+ class ThicknessExtremesResponse(BaseModel):
+     p1: Point
+     p2: Point
+@@ -482,6 +518,7 @@ class Tool(BaseModel):
+     thumbnail_path: str | None = None
+     thickness_mm: float | None = None  # measured from a side-profile photo
+     thickness_measurement: ThicknessMeasurement | None = None
++    thickness_profile: ThicknessProfile | None = None  # thickness along an axis: the depth field
+     created_at: str | None = None
+ 
+ 
+@@ -786,6 +823,7 @@ class PlacedTool(BaseModel):
+     rotation: float = 0.0  # degrees, applied on top of library points
+     depth_override: float | None = None  # mm; None = the tool's thickness, else bin_config.cutout_depth
+     thickness_mm: float | None = None  # synced from the library tool's measured side profile
++    thickness_profile: ThicknessProfile | None = None  # synced from the library tool
+ 
+ 
+ class BinConfig(BinDefaults):
+diff --git a/backend/app/services/bin_service.py b/backend/app/services/bin_service.py
+index da19a07..02ceb5d 100644
+--- a/backend/app/services/bin_service.py
++++ b/backend/app/services/bin_service.py
+@@ -58,12 +58,14 @@ def sync_placed_tools(bin_data, user_tools) -> bool:
+             or new_fh != pt.finger_holes
+             or new_rings != pt.interior_rings
+             or pt.thickness_mm != tool.thickness_mm
++            or pt.thickness_profile != tool.thickness_profile
+         ):
+             pt.points = new_points
+             pt.finger_holes = new_fh
+             pt.interior_rings = new_rings
+             pt.name = tool.name
+             pt.thickness_mm = tool.thickness_mm
++            pt.thickness_profile = tool.thickness_profile
+             changed = True
+ 
+     return changed
+diff --git a/backend/app/services/polygon_scaler.py b/backend/app/services/polygon_scaler.py
+index 69c4a7e..87eb56f 100644
+--- a/backend/app/services/polygon_scaler.py
++++ b/backend/app/services/polygon_scaler.py
+@@ -101,13 +101,15 @@ class ScaledFingerHole:
+ 
+ 
+ class ScaledPolygon:
+-    def __init__(self, id: str, points_mm: list[tuple[float, float]], label: str, finger_holes: list[ScaledFingerHole] = None, interior_rings_mm: list[list[tuple[float, float]]] = None, depth_override: float | None = None):
++    def __init__(self, id: str, points_mm: list[tuple[float, float]], label: str, finger_holes: list[ScaledFingerHole] = None, interior_rings_mm: list[list[tuple[float, float]]] = None, depth_override: float | None = None, depth_profile: dict | None = None):
+         self.id = id
+         self.points_mm = points_mm
+         self.label = label
+         self.finger_holes = finger_holes or []
+         self.interior_rings_mm = interior_rings_mm or []
+         self.depth_override = depth_override
++        # the tool's thickness along an axis (thickness.generation_profile): the depth field
++        self.depth_profile = depth_profile
+ 
+ 
+ class PolygonScaler:
+@@ -191,7 +193,7 @@ class PolygonScaler:
+ 
+             coords = list(result.exterior.coords)[:-1]
+             holes = [list(interior.coords)[:-1] for interior in result.interiors]
+-            return ScaledPolygon(polygon.id, coords, polygon.label, polygon.finger_holes, holes, depth_override=polygon.depth_override)
++            return ScaledPolygon(polygon.id, coords, polygon.label, polygon.finger_holes, holes, depth_override=polygon.depth_override, depth_profile=polygon.depth_profile)
+ 
+         except Exception:
+             logger.exception("clearance failed for %s; keeping original outline", polygon.id)
+@@ -212,7 +214,7 @@ class PolygonScaler:
+             if simplified.geom_type == "Polygon" and len(simplified.exterior.coords) >= 4:
+                 coords = list(simplified.exterior.coords)[:-1]
+                 holes = [list(interior.coords)[:-1] for interior in simplified.interiors]
+-                return ScaledPolygon(polygon.id, coords, polygon.label, polygon.finger_holes, holes, depth_override=polygon.depth_override)
++                return ScaledPolygon(polygon.id, coords, polygon.label, polygon.finger_holes, holes, depth_override=polygon.depth_override, depth_profile=polygon.depth_profile)
+         except Exception:
+             pass
+ 
+@@ -234,7 +236,7 @@ class PolygonScaler:
+         ]
+         # clean up dense chaikin output — remove near-collinear points that
+         # cause clipper2 chord artifacts, while keeping the smooth shape
+-        result = ScaledPolygon(polygon.id, smoothed_pts, polygon.label, polygon.finger_holes, smoothed_rings, depth_override=polygon.depth_override)
++        result = ScaledPolygon(polygon.id, smoothed_pts, polygon.label, polygon.finger_holes, smoothed_rings, depth_override=polygon.depth_override, depth_profile=polygon.depth_profile)
+         return self.simplify(result, tolerance_mm=0.05)
+ 
+     def prepare_for_generation(
+diff --git a/backend/app/services/stl_generator_manifold.py b/backend/app/services/stl_generator_manifold.py
+index e03697a..c4ba7f0 100644
+--- a/backend/app/services/stl_generator_manifold.py
++++ b/backend/app/services/stl_generator_manifold.py
+@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
+ from app.constants import GF_GRID
+ 
+ # Bump when geometry changes so saved previews and exports regenerate.
+-STL_GEOMETRY_VERSION = 2
++STL_GEOMETRY_VERSION = 3
+ 
+ GF_HALF_GRID = GF_GRID / 2  # 21mm
+ GF_HEIGHT_UNIT = 7.0
+@@ -881,6 +881,112 @@ def _clip_cutter_to_interior(cutter, config, wall_top_z: float, max_depth: float
+     return mf.Manifold.batch_boolean([cutter, prism], mf.OpType.Intersect)
+ 
+ 
++def _profile_bands(poly: ScaledPolygon, raw_shifted, config, wall_top_z: float, max_depth: float):
++    """The pocket depth bands for a tool whose thickness varies along an axis.
++
++    The stored profile (thickness.generation_profile) gives stations as fractions of the
++    outline's extent along the axis, with the axis already turned by the placement rotation.
++    The generator's frame mirrors y, so the axis angle is negated here; the band edges are
++    placed by fraction of the outline's own extent before clipping, so smoothing, clearance
++    and clipping do not move them. Returns [(u0, u1, depth_mm)] with depths in the bin frame,
++    or None when the tool has no profile (one flat pocket) or every station asks for the flat
++    depth.
++    """
++    from app.services.thickness import depth_bands, merge_bands, quantise_depth_up
++
++    profile = getattr(poly, "depth_profile", None)
++    if not profile or not profile.get("stations"):
++        return None
++    axis_deg = float(profile.get("axis_deg", 0.0))
++    t_max = float(profile.get("t_max") or 0.0)
++    if t_max <= 0:
++        return None
++    step = float(profile.get("step_mm") or 0.1)
++    ceiling = _resolve_pocket_depth(poly.depth_override, config, max_depth)
++    a = math.radians(-axis_deg)
++    c, s = math.cos(a), math.sin(a)
++    us = [p[0] * c + p[1] * s for p in raw_shifted]
++    u_min, u_max = min(us), max(us)
++    span = u_max - u_min
++    if span <= 1e-9:
++        return None
++    stations = [
++        {"u": u_min + max(0.0, min(1.0, float(st["f"]))) * span, "thickness_mm": float(st["thickness_mm"])}
++        for st in profile["stations"]
++    ]
++    stations.sort(key=lambda st: st["u"])
++    bands = depth_bands(stations, t_max, step)
++    # an override (or a shallow bin) caps every band; the 5 mm floor is the flat pocket's own
++    floored = [
++        (u0, u1, min(ceiling, max(5.0, quantise_depth_up(depth, step))))
++        for u0, u1, depth in bands
++    ]
++    merged = merge_bands(floored)
++    if len(merged) <= 1 and abs(merged[0][2] - ceiling) < 1e-9:
++        return None  # every station asks for the flat depth: nothing to vary
++    return merged
++
++
++def _banded_polygon_cutters(poly: ScaledPolygon, shifted, shifted_holes, raw_shifted, config, wall_top_z: float, max_depth: float):
++    """One extruded prism per depth band, each clipped to the outline and the bin interior.
++
++    Band k covers the outline between two positions along the profile axis and is cut to that
++    station's depth: the thickest station sits flush with the top face, the floor rises under
++    the thin ones. The union of the bands is the pocket; adjacent bands of the same depth were
++    merged already, so the ridge between levels is one step, not a staircase of noise.
++    """
++    import manifold3d as mf
++
++    bands = _profile_bands(poly, raw_shifted, config, wall_top_z, max_depth)
++    if not bands:
++        return None
++    axis_deg = float(poly.depth_profile.get("axis_deg", 0.0))
++    a = math.radians(-axis_deg)
++    c, s = math.cos(a), math.sin(a)
++    reach = 1000.0
++    try:
++        rings = _shapely_to_cross_sections(shifted, shifted_holes)
++        if not rings:
++            return None
++        has_holes = len(rings) > 1
++        cs = mf.CrossSection(rings, mf.FillRule.EvenOdd) if has_holes else mf.CrossSection(rings)
++        if cs.area() <= 0:
++            cs = mf.CrossSection(
++                [r[::-1] for r in rings],
++                mf.FillRule.EvenOdd if has_holes else mf.FillRule.Positive,
++            )
++        if cs.area() <= 0:
++            return None
++    except Exception as e:
++        logger.warning("banded cutout outline failed for %s: %s", poly.id, e)
++        return None
++    cutters = []
++    for u0, u1, depth in bands:
++        if depth <= 0 or u1 - u0 <= 1e-9:
++            continue
++        # the slab in the generator frame: a big rectangle spanning the band along the axis
++        slab_pts = [
++            (u0 * c + reach * s, u0 * s - reach * c),
++            (u1 * c + reach * s, u1 * s - reach * c),
++            (u1 * c - reach * s, u1 * s + reach * c),
++            (u0 * c - reach * s, u0 * s + reach * c),
++        ]
++        try:
++            slab = mf.CrossSection([np.array(slab_pts, dtype=np.float64)])
++            piece = mf.CrossSection.batch_boolean([cs, slab], mf.OpType.Intersect)
++            if piece.is_empty() or piece.area() <= 0:
++                continue
++            cutters.append(
++                mf.Manifold.extrude(piece, depth + 0.01).translate((0.0, 0.0, wall_top_z - depth))
++            )
++        except Exception as e:  # a band that will not build must not take the pocket with it
++            logger.warning("depth band failed for %s: %s", poly.id, e)
++            return None
++    if not cutters:
++        return None
++    return mf.Manifold.batch_boolean(cutters, mf.OpType.Add)
++
++
+ def _make_polygon_cutouts(
+     polygons: list[ScaledPolygon],
+     config: GenerateRequest,
+@@ -913,6 +1019,7 @@ def _make_polygon_cutouts(
+                 shifted_holes.append(shifted_hole)
+ 
+         # clip to bin interior so oversized tools don't breach walls
++        raw_shifted = shifted
+         shifted, shifted_holes = _clip_to_interior(shifted, shifted_holes, interior_rect)
+         if len(shifted) < 3:
+             continue
+@@ -930,6 +1037,12 @@ def _make_polygon_cutouts(
+             if cs.area() <= 0:
+                 cs = mf.CrossSection([r[::-1] for r in rings], mf.FillRule.EvenOdd if has_holes else mf.FillRule.Positive)
+             if cs.area() > 0:
++                banded = _banded_polygon_cutters(
++                    poly, shifted, shifted_holes, raw_shifted, config, wall_top_z, max_depth
++                )
++                if banded is not None:
++                    cutters.append(banded)
++                    continue
+                 pocket_depth = _resolve_pocket_depth(poly.depth_override, config, max_depth)
+                 cutter = mf.Manifold.extrude(cs, pocket_depth + 0.01).translate(
+                     (0.0, 0.0, wall_top_z - pocket_depth)
+@@ -985,6 +1098,10 @@ def _make_chamfer_cutouts(
+             continue
+ 
+         pocket_depth = _resolve_pocket_depth(poly.depth_override, config, max_depth)
++        bands = _profile_bands(poly, shifted, config, wall_top_z, max_depth)
++        if bands:
++            # the bevel runs down from the top face; the shallowest band is its floor
++            pocket_depth = min(pocket_depth, min(depth for _, _, depth in bands))
+         eff_chamfer = min(chamfer_size, max(0.0, pocket_depth - 1))
+         if eff_chamfer <= 0:
+             continue
+diff --git a/backend/app/services/thickness.py b/backend/app/services/thickness.py
+index f18b1f3..e1c7a03 100644
+--- a/backend/app/services/thickness.py
++++ b/backend/app/services/thickness.py
+@@ -154,3 +154,212 @@ def profile_extremes(points: list[tuple[float, float]]):
+     p1 = hull[top]
+     p2 = (u0 * ux + best_v * vx, u0 * uy + best_v * vy)
+     return p1, p2
++
++
++# --- the thickness profile along an axis ------------------------------------------------
++#
++# A side photo is not only one number: a screwdriver is thin at the bit holder and thick at
++# the handle. The profile is that thickness as a function of position along an axis, so a
++# pocket can follow it -- the thickest station sits flush with the top face and the floor
++# rises under the thin ones. The axis is stored, not assumed: a tool's long axis is only the
++# usual one.
++
++DEFAULT_PROFILE_STATIONS = 16
++# The step pocket depths snap up to: 0.1 mm is the thickness resolution; raise it to the
++# foam knife's pass (1-2 mm) and every band becomes a cuttable level.
++DEPTH_BAND_STEP_MM = 0.1
++# Stations thinner than this measured nothing (a gap in the silhouette): they carry no band.
++MIN_STATION_THICKNESS_MM = 0.1
++
++
++def _frame(axis_deg: float):
++    a = math.radians(axis_deg)
++    return math.cos(a), math.sin(a)
++
++
++def silhouette_axis(points: list[tuple[float, float]]) -> float:
++    """The direction a silhouette's stations run along, degrees CCW from +x.
++
++    The long side of its minimum-area rectangle: the side photo is taken square-on, so that
++    is the tool's length across the picture. A caller wanting another axis passes its own.
++    """
++    hull = _convex_hull(points)
++    if len(hull) < 3:
++        raise ValueError("the silhouette has no area")
++    (ux, uy), _, _ = _axes(hull)
++    return math.degrees(math.atan2(uy, ux))
++
++
++def tool_axis(points: list[tuple[float, float]]) -> float:
++    """The default profile axis of a tool: the long side of its outline, degrees CCW from +x."""
++    return silhouette_axis(points)
++
++
++def extent_along(points: list[tuple[float, float]], axis_deg: float) -> tuple[float, float]:
++    """(min, max) of the points' projection on the axis: the span a profile is laid across."""
++    c, s = _frame(axis_deg)
++    us = [x * c + y * s for x, y in points]
++    return min(us), max(us)
++
++
++def silhouette_stations(
++    points: list[tuple[float, float]],
++    scale_factor: float,
++    stations: int = DEFAULT_PROFILE_STATIONS,
++    axis_deg: float | None = None,
++) -> list[tuple[float, float]]:
++    """[(u_mm, thickness_mm)]: the silhouette's thickness at each station along the axis.
++
++    The silhouette is rotated so the axis is +x and cut into equal bands; a band's thickness
++    is the silhouette's span perpendicular to the axis inside it. u is measured from the
++    silhouette's own start along the axis, in mm. Bands the silhouette misses are dropped.
++    """
++    from shapely.geometry import Polygon, box
++
++    if not scale_factor > 0:
++        raise ValueError("scale factor must be positive")
++    if stations < 1:
++        raise ValueError("a profile needs at least one station")
++    if len(points) < 3:
++        raise ValueError("the silhouette needs at least 3 points")
++    axis = silhouette_axis(points) if axis_deg is None else axis_deg
++    c, s = _frame(axis)
++    rotated = [(x * c + y * s, -x * s + y * c) for x, y in points]
++    shape = Polygon(rotated)
++    if not shape.is_valid:
++        shape = shape.buffer(0)
++    if shape.is_empty or shape.area <= 0:
++        raise ValueError("the silhouette has no area")
++    u_min, v_min, u_max, v_max = shape.bounds
++    span = u_max - u_min
++    if span <= 1e-9:
++        raise ValueError("the silhouette has no length")
++    width = span / stations
++    out: list[tuple[float, float]] = []
++    # inset the slab: a band's own walls must not be measured as its thickness
++    inset = width * 0.02
++    for i in range(stations):
++        u0 = u_min + i * width
++        u1 = u0 + width
++        strip = shape.intersection(box(u0 + inset, v_min - 1.0, u1 - inset, v_max + 1.0))
++        if strip.is_empty or strip.area <= 0:
++            continue
++        thickness = (strip.bounds[3] - strip.bounds[1]) * scale_factor
++        if thickness < MIN_STATION_THICKNESS_MM:
++            continue
++        out.append(((u0 + width / 2.0 - u_min) * scale_factor, round_up_tenth(thickness)))
++    if not out:
++        raise ValueError("the silhouette measured no thickness")
++    return out
++
++
++def profile_stations(
++    side_points: list[tuple[float, float]],
++    scale_factor: float,
++    tool_points: list[tuple[float, float]],
++    stations: int = DEFAULT_PROFILE_STATIONS,
++    axis_deg: float | None = None,
++    flip: bool = False,
++    t_max: float | None = None,
++) -> list[dict]:
++    """The thickness profile in the tool's own frame: [{"u": mm, "thickness_mm": mm}].
++
++    The side silhouette's stations are laid onto the tool's extent along the profile axis by
++    fraction of that extent -- both views are the same physical length, so they agree without
++    a transform. axis_deg is the profile axis in the tool's mm frame (None takes the long
++    axis of the tool outline); flip reverses the order, because a side photo does not say
++    which end is which. Thicknesses are clamped to t_max: the profile describes the shape
++    under that number, it never claims the tool is thicker.
++    """
++    if len(tool_points) < 3:
++        raise ValueError("the tool outline needs at least 3 points")
++    axis = tool_axis(tool_points) if axis_deg is None else axis_deg
++    measured = silhouette_stations(side_points, scale_factor, stations)
++    if flip:
++        measured = list(reversed(measured))
++    tool_min, tool_max = extent_along(tool_points, axis)
++    tool_span = tool_max - tool_min
++    side_first, side_last = measured[0][0], measured[-1][0]
++    side_span = side_last - side_first
++    out: list[dict] = []
++    for u, thickness in measured:
++        frac = (u - side_first) / side_span if abs(side_span) > 1e-9 else 0.5
++        if t_max is not None:
++            thickness = min(thickness, t_max)
++        out.append({"u": round(tool_min + frac * tool_span, 4), "thickness_mm": thickness})
++    return out
++
++
++def quantise_depth_up(value: float, step: float = DEPTH_BAND_STEP_MM) -> float:
++    """Round a pocket depth up to the next multiple of step (0.1 mm by default)."""
++    if step <= 0:
++        return value
++    return math.ceil(round(value / step, 6)) * step
++
++
++def depth_bands(
++    stations: list[dict],
++    t_max: float,
++    step: float = DEPTH_BAND_STEP_MM,
++) -> list[tuple[float, float, float]]:
++    """[(u0, u1, depth_mm)]: the pocket depth each station asks for, as cuttable bands.
++
++    depth(u) = (t_max + t(u)) / 2: the thickest station sits flush with the top face, so the
++    floor sits at the tool's radius there, and under a thinner station it rises to that
++    station's radius. No depth exceeds t_max. Each depth is rounded up to step, and adjacent
++    bands of the same depth merge into one level; the first and last band are left open at
++    their outer ends so the outline is covered whole.
++    """
++    if not stations:
++        return []
++    values = [min(float(s["thickness_mm"]), t_max) for s in stations]
++    us = [float(s["u"]) for s in stations]
++    if len(us) > 1:
++        first_gap = us[1] - us[0]
++        last_gap = us[-1] - us[-2]
++    else:
++        first_gap = last_gap = 1.0
++    edges = [us[0] - first_gap / 2.0]
++    for i in range(len(us) - 1):
++        edges.append((us[i] + us[i + 1]) / 2.0)
++    edges.append(us[-1] + last_gap / 2.0)
++    depths = [quantise_depth_up((t_max + v) / 2.0, step) for v in values]
++    bands: list[tuple[float, float, float]] = []
++    for i, depth in enumerate(depths):
++        u0, u1 = edges[i], edges[i + 1]
++        if bands and abs(bands[-1][2] - depth) < 1e-9:
++            bands[-1] = (bands[-1][0], u1, depth)
++        else:
++            bands.append((u0, u1, depth))
++    return bands
++
++
++def merge_bands(bands: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
++    """Merge adjacent bands that ended up at the same depth (after clamping)."""
++    merged: list[tuple[float, float, float]] = []
++    for u0, u1, depth in bands:
++        if merged and abs(merged[-1][2] - depth) < 1e-9:
++            merged[-1] = (merged[-1][0], u1, depth)
++        else:
++            merged.append((u0, u1, depth))
++    return merged
++
++
++def generation_profile(profile, tool_points: list[tuple[float, float]], rotation_deg: float = 0.0) -> dict:
++    """A stored ThicknessProfile in the frame the generator cuts: stations as fractions.
++
++    The placement is the library outline rotated by rotation_deg, so the axis turns with it
++    and the stations are re-expressed as a fraction of the outline's own extent along the
++    axis. A fraction survives smoothing, clearance and the bin's offset, so the band edges
++    stay where the photo put them on the tool.
++    """
++    axis = float(profile.axis_deg) + float(rotation_deg or 0.0)
++    tool_min, tool_max = extent_along(tool_points, float(profile.axis_deg))
++    span = tool_max - tool_min
++    out = []
++    for s in profile.stations:
++        frac = (float(s.u) - tool_min) / span if span > 1e-9 else 0.5
++        out.append({"f": max(0.0, min(1.0, frac)), "thickness_mm": float(s.thickness_mm)})
++    out.sort(key=lambda s: s["f"])
++    t_max = max([float(s.thickness_mm) for s in profile.stations] or [0.0])
++    return {"axis_deg": axis, "t_max": t_max, "step_mm": float(profile.step_mm), "stations": out}
+diff --git a/frontend/src/app/tools/[id]/page.test.tsx b/frontend/src/app/tools/[id]/page.test.tsx
+index 298bfbb..a2b07a2 100644
+--- a/frontend/src/app/tools/[id]/page.test.tsx
++++ b/frontend/src/app/tools/[id]/page.test.tsx
+@@ -133,4 +133,45 @@ describe('tool page source photo', () => {
+     expect(container.firstElementChild!.className).toContain('100dvh')
+   })
+ 
++
++  it('reads out the depth profile: how many depths, and along which axis', async () => {
++    mocks.getTool.mockResolvedValue({
++      ...tool,
++      thickness_mm: 33,
++      thickness_profile: {
++        axis_deg: 0,
++        step_mm: 0.1,
++        bands: [],
++        stations: [
++          { u: -60, thickness_mm: 33 },
++          { u: 60, thickness_mm: 13 },
++        ],
++      },
++    })
++    render(<ToolPage />)
++    await screen.findByTitle('Hide source photo')
++
++    const readout = screen.getByTestId('tool-depth-profile')
++    expect(readout.textContent).toBe("2 depths 23.0–33.0 mm along the tool's length")
++  })
++
++  it('says a flat profile is one depth, and reads the axis from the outline', async () => {
++    mocks.getTool.mockResolvedValue({
++      ...tool,
++      points: [{ x: -15, y: -40 }, { x: 15, y: -40 }, { x: 15, y: 40 }, { x: -15, y: 40 }],
++      thickness_mm: 20,
++      thickness_profile: {
++        // measured across the tall outline: 90 + 90 = 180 deg
++        axis_deg: 180,
++        step_mm: 0.1,
++        bands: [],
++        stations: [{ u: -15, thickness_mm: 20 }, { u: 15, thickness_mm: 20 }],
++      },
++    })
++    render(<ToolPage />)
++    await screen.findByTitle('Hide source photo')
++
++    expect(screen.getByTestId('tool-depth-profile').textContent)
++      .toBe('One flat depth (20.0 mm) across the tool')
++  })
+ })
+diff --git a/frontend/src/app/tools/[id]/page.tsx b/frontend/src/app/tools/[id]/page.tsx
+index 3088a63..d460df1 100644
+--- a/frontend/src/app/tools/[id]/page.tsx
++++ b/frontend/src/app/tools/[id]/page.tsx
+@@ -9,11 +9,24 @@ import { useDebouncedSave } from '@/hooks/useDebouncedSave'
+ import { useProjectSource } from '@/hooks/useProjectSource'
+ import { projectNameMap } from '@/lib/projectSelectors'
+ import { ToolEditor } from '@/components/ToolEditor'
++import { outlineAxisDeg, profileAxisLabel, profileLevels } from '@/lib/depthProfile'
+ import { ThicknessDialog } from '@/components/ThicknessDialog'
+ import { Alert } from '@/components/Alert'
+ import { Breadcrumb } from '@/components/Breadcrumb'
+ import type { Tool, Point, FingerHole, AffineMatrix, BinProjectSummary } from '@/types'
+ 
++function profileReadout(tool: Tool): string {
++  const profile = tool.thickness_profile
++  if (!profile) return ''
++  const tMax = tool.thickness_mm ?? Math.max(...profile.stations.map((s) => s.thickness_mm))
++  const levels = profileLevels(profile, tMax, profile.step_mm)
++  const where = profileAxisLabel(profile.axis_deg, outlineAxisDeg(tool.points))
++  if (levels.depths.length <= 1) {
++    return `One flat depth (${levels.max.toFixed(1)} mm) ${where}`
++  }
++  return `${levels.depths.length} depths ${levels.min.toFixed(1)}–${levels.max.toFixed(1)} mm ${where}`
++}
++
+ export default function ToolPage() {
+   const params = useParams()
+   const toolId = params.id as string
+@@ -216,6 +229,11 @@ export default function ToolPage() {
+         <p className="mt-1.5 text-[12px] text-text-primary" data-testid="tool-thickness">
+           {tool.thickness_mm != null ? `${tool.thickness_mm.toFixed(1)} mm thick` : 'Not measured'}
+         </p>
++        {tool.thickness_profile && tool.thickness_profile.stations.length > 0 && (
++          <p className="mt-1 text-[11px] text-text-muted" data-testid="tool-depth-profile">
++            {profileReadout(tool)}
++          </p>
++        )}
+         <button
+           type="button"
+           onClick={() => setThicknessOpen(true)}
+diff --git a/frontend/src/components/ThicknessDialog.test.tsx b/frontend/src/components/ThicknessDialog.test.tsx
+index 3b172ee..d54dba5 100644
+--- a/frontend/src/components/ThicknessDialog.test.tsx
++++ b/frontend/src/components/ThicknessDialog.test.tsx
+@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
+   traceTools: vi.fn(),
+   getThicknessExtremes: vi.fn(),
+   setToolThickness: vi.fn(),
++  setToolThicknessProfile: vi.fn(),
+ }))
+ 
+ vi.mock('@/lib/api', () => ({
+@@ -19,6 +20,7 @@ vi.mock('@/lib/api', () => ({
+   traceTools: mocks.traceTools,
+   getThicknessExtremes: mocks.getThicknessExtremes,
+   setToolThickness: mocks.setToolThickness,
++  setToolThicknessProfile: mocks.setToolThicknessProfile,
+ }))
+ 
+ vi.mock('@/components/ReferenceScaleEditor', () => ({
+@@ -75,6 +77,16 @@ beforeEach(() => {
+     scale_factor: 0.1,
+   })
+   mocks.setToolThickness.mockReset().mockResolvedValue({ ...tool, thickness_mm: 9.5 })
++  mocks.setToolThicknessProfile.mockReset().mockResolvedValue({
++    ...tool,
++    thickness_mm: 9.5,
++    thickness_profile: {
++      axis_deg: 0,
++      step_mm: 0.1,
++      bands: [],
++      stations: [{ u: -80, thickness_mm: 9.5 }, { u: 80, thickness_mm: 9.5 }],
++    },
++  })
+ })
+ 
+ afterEach(cleanup)
+@@ -120,4 +132,35 @@ describe('ThicknessDialog', () => {
+     await waitFor(() => expect(onSaved).toHaveBeenCalled())
+     expect(onClose).toHaveBeenCalled()
+   })
++
++  it('measures the thickness profile along the long axis at a 0.1 mm step by default', async () => {
++    await uploadAndScale()
++    fireEvent.click(screen.getByRole('button', { name: 'Use this length' }))
++    await screen.findByTestId('side-thickness-readout')
++
++    // the axis defaults to the outline's long axis (no axis_deg sent) and a fine step
++    expect((screen.getByLabelText('Profile axis') as HTMLSelectElement).value).toBe('long')
++    expect((screen.getByLabelText('Depth step (mm)') as HTMLInputElement).value).toBe('0.1')
++    fireEvent.click(screen.getByRole('button', { name: 'Save 9.5 mm' }))
++
++    await waitFor(() => expect(mocks.setToolThicknessProfile).toHaveBeenCalledWith('tool-1', {
++      session_id: 'side-1', axis_deg: null, flip: false, step_mm: 0.1,
++    }))
++  })
++
++  it('lets the profile be measured across the tool at a foam knife step, reversed', async () => {
++    await uploadAndScale()
++    fireEvent.click(screen.getByRole('button', { name: 'Use this length' }))
++    await screen.findByTestId('side-thickness-readout')
++
++    fireEvent.change(screen.getByLabelText('Profile axis'), { target: { value: 'across' } })
++    fireEvent.change(screen.getByLabelText('Depth step (mm)'), { target: { value: '2' } })
++    fireEvent.click(screen.getByLabelText('Reverse the side photo'))
++    fireEvent.click(screen.getByRole('button', { name: 'Save 9.5 mm' }))
++
++    await waitFor(() => expect(mocks.setToolThicknessProfile).toHaveBeenCalledWith('tool-1', {
++      // the tool is 160 x 50 mm: across it is the outline's long axis (0) + 90
++      session_id: 'side-1', axis_deg: 90, flip: true, step_mm: 2,
++    }))
++  })
+ })
+diff --git a/frontend/src/components/ThicknessDialog.tsx b/frontend/src/components/ThicknessDialog.tsx
+index 94560b2..4a42025 100644
+--- a/frontend/src/components/ThicknessDialog.tsx
++++ b/frontend/src/components/ThicknessDialog.tsx
+@@ -9,13 +9,18 @@ import {
+   getThicknessExtremes,
+   setReference,
+   setToolThickness,
++  setToolThicknessProfile,
+   traceTools,
+   uploadSideImage,
+ } from '@/lib/api'
++import { DEFAULT_DEPTH_STEP_MM, outlineAxisDeg } from '@/lib/depthProfile'
+ import { parseLengthMm, pxLabel } from '@/lib/reference'
+ import { thicknessMm, toolLengthMm } from '@/lib/thickness'
+ import type { Point, Tool } from '@/types'
+ 
++/** which axis the thickness profile is measured along: the outline's long axis, or across it */
++export type ProfileAxis = 'long' | 'across'
++
+ interface Props {
+   tool: Tool
+   onClose: () => void
+@@ -37,6 +42,9 @@ export function ThicknessDialog({ tool, onClose, onSaved }: Props) {
+   const [referencePoints, setReferencePoints] = useState<Point[]>([])
+   const [scaleFactor, setScaleFactor] = useState<number | null>(null)
+   const [thicknessPoints, setThicknessPoints] = useState<Point[]>([])
++  const [axis, setAxis] = useState<ProfileAxis>('long')
++  const [flip, setFlip] = useState(false)
++  const [depthStep, setDepthStep] = useState(String(DEFAULT_DEPTH_STEP_MM))
+ 
+   const referencePx = referencePoints.length === 2
+     ? Math.hypot(referencePoints[1].x - referencePoints[0].x, referencePoints[1].y - referencePoints[0].y)
+@@ -86,14 +94,24 @@ export function ThicknessDialog({ tool, onClose, onSaved }: Props) {
+     setError(null)
+     try {
+       const updated = await setToolThickness(tool.id, sessionId, thicknessPoints[0], thicknessPoints[1])
+-      onSaved(updated)
++      // the profile is measured along an axis: the outline's long axis by default, across it
++      // when asked, and the depth step is what a foam knife or a printer can cut
++      const axisDeg = axis === 'long' ? null : outlineAxisDeg(tool.points) + 90
++      const stepMm = Number(depthStep) > 0 ? Number(depthStep) : DEFAULT_DEPTH_STEP_MM
++      const withProfile = await setToolThicknessProfile(tool.id, {
++        session_id: sessionId,
++        axis_deg: axisDeg,
++        flip,
++        step_mm: stepMm,
++      })
++      onSaved(withProfile)
+       onClose()
+     } catch (err) {
+       setError(err instanceof Error ? err.message : 'the thickness could not be saved')
+     } finally {
+       setBusy(false)
+     }
+-  }, [onClose, onSaved, sessionId, thicknessPoints, tool.id])
++  }, [axis, depthStep, flip, onClose, onSaved, sessionId, thicknessPoints, tool.id, tool.points])
+ 
+   return (
+     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-label="Thickness from a side photo">
+@@ -175,6 +193,39 @@ export function ThicknessDialog({ tool, onClose, onSaved }: Props) {
+                   The tracer placed the handles at the thickest point of the profile. Drag them onto the tool&apos;s
+                   top and bottom edges if it is wrong.
+                 </p>
++                <label htmlFor="profile-axis" className="text-xs text-text-primary">Profile axis</label>
++                <select
++                  id="profile-axis"
++                  value={axis}
++                  onChange={(e) => setAxis(e.target.value as ProfileAxis)}
++                  className="w-full min-h-9 px-2 text-xs border border-border-subtle rounded bg-elevated text-text-primary"
++                >
++                  <option value="long">Along the tool&apos;s length</option>
++                  <option value="across">Across the tool</option>
++                </select>
++                <label htmlFor="profile-step" className="text-xs text-text-primary">Depth step (mm)</label>
++                <input
++                  id="profile-step"
++                  type="number"
++                  min={0.1}
++                  step={0.1}
++                  inputMode="decimal"
++                  value={depthStep}
++                  onChange={(e) => setDepthStep(e.target.value)}
++                  className="w-full min-h-9 px-2 text-xs border border-border-subtle rounded bg-elevated text-text-primary"
++                />
++                <p className="text-[11px] text-text-muted">
++                  0.1 mm for a printer; 1–2 mm for a foam knife&apos;s passes.
++                </p>
++                <label className="flex items-center gap-1.5 text-xs text-text-primary" htmlFor="profile-flip">
++                  <input
++                    id="profile-flip"
++                    type="checkbox"
++                    checked={flip}
++                    onChange={(e) => setFlip(e.target.checked)}
++                  />
++                  Reverse the side photo
++                </label>
+                 <button
+                   type="button"
+                   onClick={handleSave}
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+index 73a2870..3301584 100644
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -193,6 +193,26 @@ export async function setToolThickness(
+   })
+ }
+ 
++export interface ThicknessProfileOptions {
++  session_id: string
++  // degrees CCW from +x in the tool's mm frame; omitted = the outline's long axis
++  axis_deg?: number | null
++  flip?: boolean
++  stations?: number
++  step_mm?: number
++}
++
++/** Measure the tool's thickness along an axis from a scaled side session and store it. */
++export async function setToolThicknessProfile(
++  toolId: string,
++  options: ThicknessProfileOptions,
++): Promise<Tool> {
++  return fetchApi(`/api/tools/${toolId}/thickness-profile`, {
++    method: 'POST',
++    body: JSON.stringify(options),
++  })
++}
++
+ export interface TracerInfo {
+   id: string
+   label: string
+diff --git a/frontend/src/lib/depthProfile.test.ts b/frontend/src/lib/depthProfile.test.ts
+new file mode 100644
+index 0000000..80f1265
+--- /dev/null
++++ b/frontend/src/lib/depthProfile.test.ts
+@@ -0,0 +1,81 @@
++import { describe, expect, it } from 'vitest'
++import {
++  DEFAULT_DEPTH_STEP_MM,
++  depthAt,
++  outlineAxisDeg,
++  profileAxisLabel,
++  profileLevels,
++  quantiseDepthUp,
++} from './depthProfile'
++import type { ThicknessProfile } from '@/types'
++
++const wera: ThicknessProfile = {
++  axis_deg: 0,
++  step_mm: 0.1,
++  bands: [],
++  stations: [
++    { u: -60, thickness_mm: 33 },
++    { u: -20, thickness_mm: 33 },
++    { u: 20, thickness_mm: 13 },
++    { u: 60, thickness_mm: 13 },
++  ],
++}
++
++describe('the depth field: thickness along an axis', () => {
++  it('rounds a depth up to the step, like the backend', () => {
++    expect(quantiseDepthUp(16.5, 0.1)).toBe(16.5)
++    expect(quantiseDepthUp(16.5, 2)).toBe(18)
++    expect(quantiseDepthUp(23, 1)).toBe(23)
++    expect(quantiseDepthUp(23, 1.5)).toBe(24)
++    expect(quantiseDepthUp(16.5)).toBe(16.5)
++    expect(DEFAULT_DEPTH_STEP_MM).toBe(0.1)
++  })
++
++  it('gives the thickest station the full depth and the thinner one half the difference', () => {
++    // depth(u) = (t_max + t(u)) / 2: the handle sits flush with the top face at 33 mm, the
++    // 13 mm bit holder gets a 23 mm floor — 10 mm higher, no air under it
++    expect(depthAt(33, 33)).toBe(33)
++    expect(depthAt(13, 33)).toBe(23)
++    // the profile never claims the tool is thicker than its measured thickness
++    expect(depthAt(40, 33)).toBe(33)
++  })
++
++  it('lists the pocket levels a profile asks for, shallowest first', () => {
++    const levels = profileLevels(wera, 33, 0.1)
++    expect(levels.depths).toEqual([23, 33])
++    expect(levels.min).toBe(23)
++    expect(levels.max).toBe(33)
++  })
++
++  it('collapses to one level when the step is coarser than the profile', () => {
++    // a 12 mm step cannot separate 23 and 33 within a 12 mm jump... but 23->24 and 33->36 do
++    const levels = profileLevels(wera, 33, 2)
++    expect(levels.depths).toEqual([24, 34])
++    // a flat tool has exactly one level
++    const flat = profileLevels({ stations: [{ u: 0, thickness_mm: 20 }, { u: 50, thickness_mm: 20 }] }, 20, 0.1)
++    expect(flat.depths).toEqual([20])
++  })
++
++  it('is empty for a profile with no stations', () => {
++    expect(profileLevels({ stations: [] }, 20, 0.1)).toEqual({ depths: [], min: 0, max: 0 })
++  })
++
++  it('defaults the profile axis to the outline, and can be across it', () => {
++    const long = [{ x: -60, y: -10 }, { x: 60, y: -10 }, { x: 60, y: 10 }, { x: -60, y: 10 }]
++    expect(outlineAxisDeg(long)).toBe(0)
++    // a portrait outline's long axis is +y
++    const tall = [{ x: -10, y: -60 }, { x: 10, y: -60 }, { x: 10, y: 60 }, { x: -10, y: 60 }]
++    expect(outlineAxisDeg(tall)).toBe(90)
++    expect(outlineAxisDeg([])).toBe(0)
++  })
++
++  it('names the axis the profile runs along', () => {
++    // along the long axis (0 or 180), or across it (90)
++    expect(profileAxisLabel(0, 0)).toBe("along the tool's length")
++    expect(profileAxisLabel(90, 0)).toBe('across the tool')
++    expect(profileAxisLabel(10, 0)).toBe("along the tool's length")
++    // the label follows the tool's own axis, not a fixed 0
++    expect(profileAxisLabel(90, 90)).toBe("along the tool's length")
++    expect(profileAxisLabel(180, 90)).toBe('across the tool')
++  })
++})
+diff --git a/frontend/src/lib/depthProfile.ts b/frontend/src/lib/depthProfile.ts
+new file mode 100644
+index 0000000..d248f80
+--- /dev/null
++++ b/frontend/src/lib/depthProfile.ts
+@@ -0,0 +1,57 @@
++import type { Point, ThicknessProfile } from '@/types'
++
++/** the same depth quantisation the backend applies (thickness.DEPTH_BAND_STEP_MM) */
++export const DEFAULT_DEPTH_STEP_MM = 0.1
++
++/** Round a pocket depth up to the next multiple of step — the foam knife's pass or a layer. */
++export function quantiseDepthUp(value: number, step: number = DEFAULT_DEPTH_STEP_MM): number {
++  if (!(step > 0)) return value
++  return Math.ceil(Number((value / step).toFixed(6))) * step
++}
++
++/** depth(u) = (t_max + t(u)) / 2: the thickest station sits flush with the top face, so the
++ *  floor is at its radius there and rises under the thinner stations. */
++export function depthAt(thicknessMm: number, tMax: number): number {
++  return (tMax + Math.min(thicknessMm, tMax)) / 2
++}
++
++export interface ProfileLevels {
++  // distinct pocket depths, shallowest first
++  depths: number[]
++  min: number
++  max: number
++}
++
++/** The pocket levels a profile asks for at a step: depth(u) quantised, deduplicated, sorted. */
++export function profileLevels(
++  profile: Pick<ThicknessProfile, 'stations'>,
++  tMax: number,
++  step: number = DEFAULT_DEPTH_STEP_MM,
++): ProfileLevels {
++  const depths = new Set<number>()
++  for (const s of profile.stations) {
++    depths.add(Number(quantiseDepthUp(depthAt(s.thickness_mm, tMax), step).toFixed(4)))
++  }
++  const sorted = [...depths].sort((a, b) => a - b)
++  return {
++    depths: sorted,
++    min: sorted.length ? sorted[0] : 0,
++    max: sorted.length ? sorted[sorted.length - 1] : 0,
++  }
++}
++
++/** The outline's default profile axis: the longer side of its bounding box, degrees CCW. */
++export function outlineAxisDeg(points: Point[]): number {
++  if (points.length === 0) return 0
++  const xs = points.map((p) => p.x)
++  const ys = points.map((p) => p.y)
++  const w = Math.max(...xs) - Math.min(...xs)
++  const h = Math.max(...ys) - Math.min(...ys)
++  return w >= h ? 0 : 90
++}
++
++/** Whether a stored profile runs along the tool's default axis or across it. */
++export function profileAxisLabel(axisDeg: number, toolAxisDeg: number): string {
++  const delta = Math.abs((((axisDeg - toolAxisDeg) % 180) + 180) % 180)
++  return delta < 45 || delta > 135 ? "along the tool's length" : 'across the tool'
++}
+diff --git a/frontend/src/types/index.ts b/frontend/src/types/index.ts
+index 2a9a04c..694fccd 100644
+--- a/frontend/src/types/index.ts
++++ b/frontend/src/types/index.ts
+@@ -141,6 +141,29 @@ export interface ThicknessExtremesResponse {
+   scale_factor: number
+ }
+ 
++/** The tool's thickness at one position along the profile axis (mm, tool frame). */
++export interface ThicknessStation {
++  u: number
++  thickness_mm: number
++}
++
++/** One cuttable level of the pocket floor: the outline between u0 and u1 cut to depth_mm. */
++export interface DepthBand {
++  u0: number
++  u1: number
++  depth_mm: number
++}
++
++/** The tool's thickness as a function of position along an axis — the pocket's depth field.
++ *  axis_deg is a parameter (the long axis is only the default), step_mm the depth quantisation
++ *  a foam knife or a printer needs. */
++export interface ThicknessProfile {
++  axis_deg: number
++  stations: ThicknessStation[]
++  step_mm: number
++  bands: DepthBand[]
++}
++
+ export interface PhotoStation {
+   id: string
+   name: string
+@@ -249,6 +272,7 @@ export interface Tool {
+   needs_cleanup: boolean
+   thickness_mm?: number | null
+   thickness_measurement?: ThicknessMeasurement | null
++  thickness_profile?: ThicknessProfile | null
+   created_at: string | null
+ }
+ 
+@@ -378,6 +402,7 @@ export interface PlacedTool {
+   rotation: number
+   depth_override?: number | null
+   thickness_mm?: number | null
++  thickness_profile?: ThicknessProfile | null
+ }
+ 
+ export interface BinData {

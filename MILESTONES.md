@@ -1053,3 +1053,37 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Not a detector change: relaxing the guard measured 40-50 px corner error (2 % scale) on
   this file versus <=8 px for all five fixture photos - reworking the closing kernel is its
   own change.
+
+## M63 - the pocket depth follows the tool's thickness along an axis (done)
+
+- Measured on the live side traces: Bahco 4130 Flush Cutter (13.0 mm) varies 4.0-17.4 mm along
+  its length; Bahco 2101G-160 (20.0 mm) varies 5.5-20.0 mm; a uniform pocket is up to 14.5 mm
+  too deep at the thin station. A screwdriver handle is 33 mm, its bit holder 13 mm.
+- `app/services/thickness.py`: `silhouette_axis` / `tool_axis` (the outline's minimum-area
+  rectangle long side - a default only), `silhouette_stations` (equal bands along any axis,
+  perpendicular span per band, slabs inset 2 % so a wall is not measured as thickness),
+  `profile_stations` (laid onto the tool by fraction of extent, `flip`, `t_max` clamp),
+  `quantise_depth_up`, `depth_bands` / `merge_bands` (`depth(u) = (t_max + t(u)) / 2`, rounded
+  up to the step), `generation_profile` (axis turned by the placement rotation, stations as
+  fractions).
+- `schemas.py`: `ThicknessStation`, `DepthBand`, `ThicknessProfile{axis_deg, stations,
+  step_mm, bands}`, `ThicknessProfileRequest`; `Tool` and `PlacedTool` carry the profile.
+- `routes.py`: `POST /tools/{id}/thickness-profile` (fills `bands` at save), the generator
+  profile in `_generate_bin_stl`, profiles in `input_hash`; `polygon_scaler` and `bin_service`
+  carry and sync it.
+- `stl_generator_manifold.py`: `_profile_bands` + `_banded_polygon_cutters` - one prism per
+  depth band (`CrossSection.batch_boolean(Intersect)` with a slab, extrude at
+  `wall_top_z - depth`, `batch_boolean(Add)`), chamfer clamped to the shallowest band, flat
+  fallback when there is no profile or every band equals the flat depth. `STL_GEOMETRY_VERSION`
+  2 -> 3.
+- Frontend: `lib/depthProfile.ts` (`depthAt`, `quantiseDepthUp`, `profileLevels`,
+  `outlineAxisDeg`, `profileAxisLabel`), `ThicknessDialog` axis/step/flip controls, the Side
+  profile card's `tool-depth-profile` readout, `setToolThicknessProfile` in `lib/api.ts`.
+- tests: `tests/test_tracefinity_depth_profile.py` 27 passed (5 of 5 cutter tests fail with the
+  banding stubbed out), existing cutouts/thickness/channels 37 passed, frontend 20 passed
+  across `depthProfile`, `ThicknessDialog`, `tools/[id]/page`, `pocketDepth`; `tsc` 0.
+- `tracefinity-surface` greps `depth-profile` and `Profile axis`; new patch
+  `tracefinity-depth-profile.patch`, last in the chain.
+- Not in this milestone: the foam path (`outline2foam` / `tray2foam` still read the tool SVG
+  and a flat `tool_depth_mm`), depth zones drawn for a tool with no side photo, a revolved
+  cradle.
