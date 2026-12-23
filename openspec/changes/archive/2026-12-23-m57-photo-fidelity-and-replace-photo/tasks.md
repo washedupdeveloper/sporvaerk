@@ -23,5 +23,7 @@
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; e2e all scenarios passed; openspec validate 10 passed, 0 failed |
 | Backend unit (nix) | `unit-tracefinity-photo-fidelity` | 6 passed in 0.51s |
 | Frontend unit (nix) | `unit-tracefinity-frontend` | 51 files / 394 passed (was 50/386) |
-| Live (phoenix) | (filled after deploy) | (filled after deploy) |
-| Live (phoenix) | (filled after deploy) | (filled after deploy) |
+| Live (phoenix) | `nix flake update sporvaerk` to `f433804`, `sudo nixos-rebuild switch --flake .#workstation` (phoenix `fec45e5`), `systemctl is-active sporvaerk-tracefinity` | active; `/health` ok; system `7c4hd9fl6d6abpapm5aa40ahvip8v3jr-nixos-system-workstation-26.11.20261020.5adc508` |
+| Live bundle | served `_next/static/chunks/2sp6fvgh38zsq.js` (200, 39,551 B, md5 8fb6d9a6a5693c89424ca640bd497981) | byte-identical to the store build; carries `Choose another photo` (×2), `replace-photo-input`, `Choose another photo?`, `Replace photo`, `Keep this photo`, `Could not upload the photo` |
+| Live backend source | `/nix/store/cgxkbzcj437jcmwsaps42xxpxf3j9chm-tracefinity-0.12.0-src/backend` | `JPEG_REENCODE_QUALITY = 95`, `_corrected.png`, `MAX_UPLOAD_DIM = 4096` |
+| Live probe (deleted after) | 4032×3024 JPEG uploaded to `/api/upload`, corners set, `DELETE /api/sessions/{id}` | `image_width 4032 × 3024` (not downscaled), `corrected_image_url` ends `_corrected.png`, session deleted, no files left |
