@@ -441,6 +441,48 @@ Measured on the 2101G + 4130 pair: padding 0 → 4×3 (12 cells, rotations 180°
 1–3 mm → 5×3 (15 cells), against a 4×5 (20 cells) hand layout; at clearance 5 / padding 5
 the generated STL pockets are 5.37 mm apart (the rib is the padding).
 
+## Reach the UI from another device (phone, tablet, another computer)
+
+The launcher binds nginx to `127.0.0.1` unless told otherwise, so by default only this machine
+can open it. To serve the same network:
+
+```sh
+tracefinity --host 0.0.0.0            # nginx on every interface; uvicorn and Next stay on loopback
+```
+
+and open `http://<this machine's LAN address>:3000` on the phone. Under the NixOS module set
+
+```nix
+services.sporvaerk.tracefinity = {
+  host = "0.0.0.0";
+  authMode = "native";        # required: open mode is refused beyond loopback
+  authSetupEnabled = false;   # required: /setup would let the first visitor claim admin
+};
+```
+
+**The guards.** `host = "0.0.0.0"` (anything but `127.0.0.1`) is an eval-time assertion failure
+while `authMode` is `open` or while `authSetupEnabled` is true: in open mode there is no login,
+so the library, the photos and the STL exports would be readable and deletable by anyone on the
+network, and an open `/setup` would let the first visitor own the account. Create the
+administrator on `127.0.0.1` (`/setup`), then set `authSetupEnabled = false` and rebuild.
+
+**The firewall** (once per machine, admin PowerShell). WSL's Hyper-V firewall blocks inbound
+by default, and with mirrored networking the host firewall sees the packet too:
+
+```powershell
+New-NetFirewallRule -DisplayName "sporvaerk Tracefinity" -Direction Inbound `
+  -Protocol TCP -LocalPort 3000 -Action Allow -RemoteAddress LocalSubnet
+```
+
+`LocalSubnet` keeps the rule to the LAN; if the network profile is Public that still applies
+(do not scope the rule to Private). In NAT mode (not mirrored) add the port proxy Microsoft
+documents: `netsh interface portproxy add v4tov4 listenport=3000 listenaddress=0.0.0.0
+connectport=3000 connectaddress=(wsl hostname -I)`.
+
+**What does not work over plain HTTP on a phone:** live camera capture (`getUserMedia` needs
+HTTPS or localhost), so the trace page's camera button says so; picking a photo from the
+phone's library works.
+
 ## Back up and restore
 
 Stop the launcher, copy `storage/` from the data dir. Restoring is copying it back. Editing

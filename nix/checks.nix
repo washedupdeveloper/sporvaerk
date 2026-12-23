@@ -107,6 +107,53 @@ in
               }
             ];
           }).config.systemd.units."sporvaerk-tracefinity.service".text;
+        # 0.0.0.0 with a login and setup closed: the one shape that may face the LAN.
+        lanConfig =
+          (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+            system = pkgs.stdenv.hostPlatform.system;
+            modules = [
+              module
+              {
+                services.sporvaerk.tracefinity = {
+                  enable = true;
+                  host = "0.0.0.0";
+                  authMode = "native";
+                  authSetupEnabled = false;
+                };
+              }
+            ];
+          }).config;
+        lanUnit = lanConfig.systemd.units."sporvaerk-tracefinity.service".text;
+        failedAssertions =
+          settings:
+          let
+            cfg =
+              (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+                system = pkgs.stdenv.hostPlatform.system;
+                modules = [
+                  module
+                  {
+                    services.sporvaerk.tracefinity = settings // {
+                      enable = true;
+                    };
+                  }
+                ];
+              }).config;
+          in
+          # only this module's assertions: the bare eval also reports the missing boot loader
+          map (a: a.message) (
+            builtins.filter (
+              a: !a.assertion && pkgs.lib.hasInfix "services.sporvaerk.tracefinity" a.message
+            ) cfg.assertions
+          );
+        openOnLan = failedAssertions {
+          host = "0.0.0.0";
+        };
+        setupOpenOnLan = failedAssertions {
+          host = "0.0.0.0";
+          authMode = "native";
+        };
+        loopbackOpen = failedAssertions { };
         unit = at3000.systemd.units."sporvaerk-tracefinity.service".text;
         altUnit = at3100.systemd.units."sporvaerk-tracefinity.service".text;
         waitScript = at3000.systemd.services.sporvaerk-tracefinity.serviceConfig.ExecStartPost;
@@ -124,7 +171,7 @@ in
         UNIT
         grep -q '^StateDirectory=tracefinity$' unit
         grep -q '^After=.*network\.target' unit
-        grep -qE '^ExecStart=.*/bin/tracefinity --data-dir /var/lib/tracefinity --port 3000$' unit
+        grep -qE '^ExecStart=.*/bin/tracefinity --data-dir /var/lib/tracefinity --port 3000 --host 127\.0\.0\.1$' unit
         grep -qF 'ExecStartPost=${waitScript}' unit
         grep -q 'http://127.0.0.1:3000/health' ${waitScript}
         grep -q '^DynamicUser=true$' unit
@@ -138,10 +185,37 @@ in
         cat > unit-alt <<'UNIT'
         ${altUnit}
         UNIT
-        grep -qE '^ExecStart=.*--port 3100$' unit-alt
+        cat > unit-lan <<'UNIT'
+        ${lanUnit}
+        UNIT
+        grep -q 'AUTH_MODE=native' unit-lan
+        grep -q 'AUTH_SETUP_ENABLED=false' unit-lan
+        grep -qE '^ExecStart=.*--host 0\.0\.0\.0$' unit-lan
+        grep -q 'AUTH_SETUP_ENABLED=true' unit
+        # the assertions: 0.0.0.0 under open auth, and 0.0.0.0 with setup still open, are
+        # refused; loopback under open auth (the default) is not.
+        ${
+          if builtins.length openOnLan != 2 then
+            "echo 'open auth and open setup on 0.0.0.0 were not both refused' >&2; exit 1"
+          else
+            ""
+        }
+        ${
+          if builtins.length setupOpenOnLan != 1 then
+            "echo 'open setup on 0.0.0.0 was not refused' >&2; exit 1"
+          else
+            ""
+        }
+        ${if builtins.length loopbackOpen != 0 then "echo 'loopback open was refused' >&2; exit 1" else ""}
+        cat > refused.txt <<'REFUSED'
+        ${builtins.concatStringsSep "" openOnLan}
+        REFUSED
+        grep -q 'AUTH_MODE' refused.txt
+        echo '${builtins.head setupOpenOnLan}' | grep -q 'authSetupEnabled'
+        grep -qE '^ExecStart=.*--port 3100 --host 127\.0\.0\.1$' unit-alt
         grep -q 'http://127.0.0.1:3100/health' ${altScript}
         ${if offHasUnit then "echo 'the unit exists without enable' >&2; exit 1" else ""}
-        echo "PASS StateDirectory, After, ExecStart, ExecStartPost /health, DynamicUser, WantedBy; authMode open default and native override; port option; disabled by default" > $out
+        echo "PASS StateDirectory, After, ExecStart, ExecStartPost /health, DynamicUser, WantedBy; authMode open default and native override; port option; disabled by default; host 127.0.0.1 default and 0.0.0.0 only with native auth and setup closed" > $out
       '';
   };
 }

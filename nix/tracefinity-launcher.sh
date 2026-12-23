@@ -10,6 +10,7 @@ MODELS="${TRACEFINITY_MODELS:?}"
 
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sporvaerk"
 PORT=3000
+HOST=127.0.0.1
 BACKEND_PORT=8000
 FRONTEND_PORT=3001
 # Order matters: Tracefinity's primary/default tracer is the first id (available_tracers[0]),
@@ -24,7 +25,9 @@ Usage: tracefinity [OPTION]...
 
 Options:
   --data-dir DIR   state directory (default: \${XDG_DATA_HOME:-~/.local/share}/sporvaerk)
-  --port N         port the UI is served on, bound to 127.0.0.1 (default: 3000)
+  --port N         port the UI is served on (default: 3000)
+  --host ADDR      IPv4 address nginx binds (default: 127.0.0.1, this machine only;
+                   0.0.0.0 serves every interface, for a phone on the same Wi-Fi)
   -h, --help       show this help and exit
       --version    print the version and exit
 
@@ -36,8 +39,9 @@ State layout under DIR:
   app/       writable copy of the Next.js server
   nginx/     generated config and temp directories
 
-Processes started (loopback only): uvicorn on 127.0.0.1:${BACKEND_PORT}, the Next.js server on
-127.0.0.1:${FRONTEND_PORT}, nginx on 127.0.0.1:PORT. Ctrl-C stops all three.
+Processes started: uvicorn on 127.0.0.1:${BACKEND_PORT}, the Next.js server on 127.0.0.1:${FRONTEND_PORT},
+nginx on HOST:PORT. uvicorn and Next stay on loopback whatever HOST is: nginx is the only
+listener that faces the network. Ctrl-C stops all three.
 EOF
 }
 
@@ -69,6 +73,15 @@ while [ $# -gt 0 ]; do
       PORT="${1#*=}"
       shift
       ;;
+    --host)
+      [ $# -ge 2 ] || { echo "tracefinity: --host needs a value" >&2; exit 2; }
+      HOST="$2"
+      shift 2
+      ;;
+    --host=*)
+      HOST="${1#*=}"
+      shift
+      ;;
     *)
       printf 'tracefinity: unknown argument: %s\n' "$1" >&2
       printf "Run 'tracefinity --help'.\n" >&2
@@ -83,6 +96,24 @@ case "$PORT" in
     exit 2
     ;;
 esac
+
+# nginx resolves `listen` at startup, so a hostname would make the bind depend on DNS.
+# An IPv4 literal is the whole surface: 127.0.0.1 (default) or 0.0.0.0 (every interface).
+valid_host() {
+  local addr="$1" octet
+  local IFS=.
+  # shellcheck disable=SC2086 # split on the IFS above, that is the point
+  set -- $addr
+  [ $# -eq 4 ] || return 1
+  for octet in "$@"; do
+    case "$octet" in '' | *[!0-9]*) return 1 ;; esac
+    [ $((10#$octet)) -le 255 ] || return 1
+  done
+}
+if ! valid_host "$HOST"; then
+  echo "tracefinity: --host must be an IPv4 address, e.g. 127.0.0.1 or 0.0.0.0" >&2
+  exit 2
+fi
 
 mkdir -p "$DATA_DIR"/{storage,.u2net/models,numba,home,app,nginx}
 DATA_DIR="$(realpath "$DATA_DIR")"
@@ -129,7 +160,7 @@ http {
   uwsgi_temp_path ${DATA_DIR}/nginx/uwsgi;
   scgi_temp_path ${DATA_DIR}/nginx/scgi;
   server {
-    listen 127.0.0.1:${PORT};
+    listen ${HOST}:${PORT};
     client_max_body_size 25m;
     location = /health {
       proxy_pass http://127.0.0.1:${BACKEND_PORT};
@@ -227,7 +258,12 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 
-printf 'tracefinity %s serving http://127.0.0.1:%s (data: %s)\n' "$VERSION" "$PORT" "$DATA_DIR"
+if [ "$HOST" = "127.0.0.1" ]; then
+  printf 'tracefinity %s serving http://127.0.0.1:%s (data: %s)\n' "$VERSION" "$PORT" "$DATA_DIR"
+else
+  printf 'tracefinity %s serving http://%s:%s (open http://<this machine address>:%s from another device) (data: %s)\n' \
+    "$VERSION" "$HOST" "$PORT" "$PORT" "$DATA_DIR"
+fi
 
 set +e
 wait -n "${pids[@]}"

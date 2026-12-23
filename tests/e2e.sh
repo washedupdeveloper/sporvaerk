@@ -79,4 +79,57 @@ if [ "$leftover" -ne 0 ]; then
 fi
 echo "PASS no children survive the launcher"
 
+# --host: the default config says 127.0.0.1, and --host 0.0.0.0 writes 0.0.0.0 into nginx and
+# still answers on loopback (0.0.0.0 includes it). The sandbox has no other interface to dial,
+# so the proof is the generated config, the serving line and the loopback probe.
+grep -q "listen 127.0.0.1:$PORT;" "$DATA/nginx/nginx.conf" || {
+  echo "FAIL default nginx config is not loopback-only"
+  grep listen "$DATA/nginx/nginx.conf"
+  exit 1
+}
+echo "PASS default nginx listens on 127.0.0.1 only"
+
+LAN_PORT=$((PORT + 1))
+LAN_LOG="$WORK/launcher-lan.log"
+"$LAUNCHER" --data-dir "$DATA" --port "$LAN_PORT" --host 0.0.0.0 >"$LAN_LOG" 2>&1 &
+LPID=$!
+lan_ready=0
+for _ in $(seq 1 900); do
+  if ! kill -0 "$LPID" 2>/dev/null; then
+    echo "FAIL launcher exited during the --host 0.0.0.0 startup"
+    cat "$LAN_LOG"
+    exit 1
+  fi
+  if grep -q "serving http://0.0.0.0:$LAN_PORT" "$LAN_LOG" 2>/dev/null; then
+    lan_ready=1
+    break
+  fi
+  sleep 0.2
+done
+if [ "$lan_ready" -ne 1 ]; then
+  echo "FAIL --host 0.0.0.0 did not report serving within 180s"
+  cat "$LAN_LOG"
+  exit 1
+fi
+if ! grep -q "listen 0.0.0.0:$LAN_PORT;" "$DATA/nginx/nginx.conf"; then
+  echo "FAIL nginx config does not listen on 0.0.0.0"
+  grep listen "$DATA/nginx/nginx.conf"
+  exit 1
+fi
+if ! "$PY" -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=5)' \
+    "http://127.0.0.1:$LAN_PORT/health"; then
+  echo "FAIL /health did not answer on loopback with --host 0.0.0.0"
+  cat "$LAN_LOG"
+  exit 1
+fi
+stop_launcher
+trap - EXIT
+sleep 1
+if ps -eo args | grep -E 'uvicorn app\.main|server\.js|nginx: master' | grep -v grep | grep -q .; then
+  echo "FAIL children survived the --host 0.0.0.0 launcher"
+  ps -eo pid,args | grep -E 'uvicorn|server\.js|nginx' | grep -v grep || true
+  exit 1
+fi
+echo "PASS --host 0.0.0.0 binds nginx on every interface, /health answers on loopback, nothing survives it"
+
 exit "$rc"

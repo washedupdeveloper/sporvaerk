@@ -289,6 +289,7 @@ in
           ${launcher}/bin/tracefinity --help > help.txt
           grep -q -- '--data-dir' help.txt
           grep -q -- '--port' help.txt
+          grep -q -- '--host' help.txt
           # birefnet-lite first: it is the primary/default tracer (the best local CPU model)
           grep -q 'TRACERS="birefnet-lite,isnet"' ${launcher}/bin/tracefinity
           ${launcher}/bin/tracefinity --help --data-dir "$work/never-created" > /dev/null
@@ -300,6 +301,13 @@ in
             echo "unknown argument accepted" >&2; exit 1
           fi
           grep -q 'unknown argument' err.txt
+          # --host is an IPv4 literal or nothing: a hostname would make the bind wait on DNS
+          for bad in localhost 127.0.0 127.0.0.256 '0.0.0.0;id' "0.0.0.0:80"; do
+            if ${launcher}/bin/tracefinity --host "$bad" 2> err.txt; then
+              echo "bad --host accepted: $bad" >&2; exit 1
+            fi
+            grep -q 'must be an IPv4 address' err.txt
+          done
           # the three-cutout palette is in the bundle (the build compiled the patched TS):
           # pill, rounded square, sphere, drawn by dragging
           grep -rq 'Rounded square' ${frontend}
@@ -323,7 +331,7 @@ in
           test -f ${frontend}/public/favicon-32.png
           test -f ${frontend}/public/apple-touch-icon.png
           test ! -e ${frontend}/public/favicon.svg
-          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, three cutouts drawn by dragging, birefnet-lite default tracer, nest, optimise layout, rotation readout, the sporvaerk brand and logo shipped" > $out
+          echo "PASS help is side-effect free, version names ${version}, unknown arguments refused, --host takes an IPv4 literal only, three cutouts drawn by dragging, birefnet-lite default tracer, nest, optimise layout, rotation readout, the sporvaerk brand and logo shipped" > $out
         '';
 
     # The stadium finger slot patch: schema, capsule profile, cutter, chamfer, bin volume.

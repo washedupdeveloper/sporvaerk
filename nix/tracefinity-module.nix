@@ -42,7 +42,27 @@ in
     port = lib.mkOption {
       type = lib.types.port;
       default = 3000;
-      description = "Loopback port for the UI, API and /health (bound to 127.0.0.1 only).";
+      description = "Port for the UI, API and /health.";
+    };
+    host = lib.mkOption {
+      type = lib.types.str;
+      default = "127.0.0.1";
+      description = ''
+        IPv4 address nginx binds. `127.0.0.1` (the default) serves this machine only.
+        `0.0.0.0` serves every interface, so a phone or another computer on the same network
+        can open the UI; uvicorn and Next stay on loopback either way. Serving beyond loopback
+        is refused while AUTH_MODE is `open`, and while first-run setup is open: anyone on the
+        network would otherwise be the one who claims the administrator account.
+      '';
+    };
+    authSetupEnabled = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Tracefinity's AUTH_SETUP_ENABLED. In `native` mode with no account on disk the first
+        visitor to /setup becomes the administrator. Complete that on loopback, then set this
+        to false before binding beyond loopback.
+      '';
     };
     authMode = lib.mkOption {
       type = lib.types.enum [
@@ -62,17 +82,40 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # Serving beyond loopback without a login hands the library, the photos and the STL
+    # exports to anyone on the network; and with first-run setup open, the first visitor
+    # would own the account. Both are refusals, not warnings.
+    assertions = [
+      {
+        assertion = cfg.host == "127.0.0.1" || cfg.authMode == "native";
+        message =
+          "services.sporvaerk.tracefinity.host = \"${cfg.host}\" serves beyond loopback while "
+          + "AUTH_MODE is \"${cfg.authMode}\": anyone on the network could read and delete the "
+          + "library. Set authMode = \"native\" (create the administrator on 127.0.0.1 first).";
+      }
+      {
+        assertion = cfg.host == "127.0.0.1" || !cfg.authSetupEnabled;
+        message =
+          "services.sporvaerk.tracefinity.host = \"${cfg.host}\" serves beyond loopback while "
+          + "authSetupEnabled is true: the first visitor to /setup would claim the administrator "
+          + "account. Create it on 127.0.0.1, then set authSetupEnabled = false.";
+      }
+    ];
+
     systemd.services.sporvaerk-tracefinity = {
       description = "Tracefinity — photos to traced tool outlines and Gridfinity bins";
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" ];
       # DynamicUser sets no HOME, and the launcher's default state-dir expression expands
       # $HOME before --data-dir is parsed (`set -u` would stop it at "HOME: unbound variable").
-      environment.HOME = "/var/lib/tracefinity";
-      environment.AUTH_MODE = cfg.authMode;
+      environment = {
+        HOME = "/var/lib/tracefinity";
+        AUTH_MODE = cfg.authMode;
+        AUTH_SETUP_ENABLED = lib.boolToString cfg.authSetupEnabled;
+      };
       serviceConfig = {
         Type = "exec";
-        ExecStart = "${launcher}/bin/tracefinity --data-dir /var/lib/tracefinity --port ${toString cfg.port}";
+        ExecStart = "${launcher}/bin/tracefinity --data-dir /var/lib/tracefinity --port ${toString cfg.port} --host ${cfg.host}";
         ExecStartPost = waitForHealth;
 
         # The launcher seeds the pinned model weights into this directory on every start

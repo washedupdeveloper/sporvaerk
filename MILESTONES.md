@@ -990,3 +990,19 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
   2 units, gap 0.0 mm); `lib/padding.test.ts` +1, `lib/cutouts.test.ts` +1; e2e keeps the
   fixture tool's stadium slot inside the wall keep-out after nest and optimise.
 - New patch `tracefinity-cutouts-in-the-packer.patch`, last in the chain.
+
+## M60 — serve the UI on the LAN, behind a login (done)
+
+- `nix/tracefinity-launcher.sh`: `--host ADDR` (IPv4 literal, default `127.0.0.1`); nginx
+  `listen ${HOST}:${PORT}`; the serving line names the address when it is not loopback; uvicorn
+  and the Next server stay on `127.0.0.1` — nginx is the only listener that can face the network.
+- `nix/tracefinity-module.nix`: `host` (default `127.0.0.1`) and `authSetupEnabled` (default
+  true → `AUTH_SETUP_ENABLED`); `ExecStart` passes `--host`; assertions refuse `host` beyond
+  loopback while `authMode` is `open` or `authSetupEnabled` is true.
+- tests: `unit-nixos-module` asserts the default `--host 127.0.0.1`, the `0.0.0.0` + native +
+  setup-closed unit, and both refusals (and that loopback open is not refused);
+  `tracefinity-surface` checks `--host` in the help and five bad values refused; `e2e.sh` boots
+  twice — default `nginx.conf` loopback-only, `--host 0.0.0.0` writes `listen 0.0.0.0:PORT`,
+  `/health` answers, no child survives.
+- docs: "Reach the UI from another device" (firewall rule scoped to `LocalSubnet`, the guards,
+  the plain-HTTP camera caveat).
