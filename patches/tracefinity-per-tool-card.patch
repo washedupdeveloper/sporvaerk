@@ -1,0 +1,441 @@
+diff --git a/frontend/src/app/bins/[id]/page.test.tsx b/frontend/src/app/bins/[id]/page.test.tsx
+index 1435d3c..34ea162 100644
+--- a/frontend/src/app/bins/[id]/page.test.tsx
++++ b/frontend/src/app/bins/[id]/page.test.tsx
+@@ -200,4 +200,41 @@ describe('bin page load', () => {
+     expect(within(menu).getAllByRole('button').map(item => item.textContent))
+       .toEqual(['STL', 'ZIP (bin + insert)', 'Insert STL'])
+   })
++
++  it('duplicates a placed tool from the sidebar card and saves the copy', async () => {
++    // setImmediate stays real: react's act() resolves on it
++    vi.useFakeTimers({
++      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
++    })
++    render(<BinPage />)
++    await advance(0)
++    await advance(1000)
++
++    fireEvent.click(screen.getByLabelText('Duplicate Wrench'))
++    await advance(300)
++
++    const saved = mocks.updateBin.mock.calls.map(c => c[1]).find(c => c.placed_tools.length === 2)
++    expect(saved, 'the duplicate was saved').toBeTruthy()
++    expect(saved.placed_tools).toHaveLength(2)
++    expect(saved.placed_tools[0].tool_id).toBe('tool-1')
++    expect(saved.placed_tools[1].tool_id).toBe('tool-1')
++    expect(saved.placed_tools[1].id).not.toBe(saved.placed_tools[0].id)
++  })
++
++  it('deletes a placed tool from the sidebar card', async () => {
++    vi.useFakeTimers({
++      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
++    })
++    mocks.getBin.mockResolvedValue({ ...structuredClone(bin), placed_tools: [structuredClone(placed), { ...structuredClone(placed), id: 'placement-2' }] })
++    render(<BinPage />)
++    await advance(0)
++    await advance(1000)
++
++    fireEvent.click(screen.getAllByLabelText('Delete Wrench')[0])
++    await advance(300)
++
++    const saved = mocks.updateBin.mock.calls.map(c => c[1]).find(c => c.placed_tools.length === 1)
++    expect(saved, 'the delete was saved').toBeTruthy()
++    expect(saved.placed_tools.map((t: PlacedTool) => t.id)).toEqual(['placement-2'])
++  })
+ })
+diff --git a/frontend/src/app/bins/[id]/page.tsx b/frontend/src/app/bins/[id]/page.tsx
+index 4db7168..2a18bb9 100644
+--- a/frontend/src/app/bins/[id]/page.tsx
++++ b/frontend/src/app/bins/[id]/page.tsx
+@@ -10,6 +10,7 @@ import { getBin, updateBin, generateBinStl, nestBin, optimiseBin, getBinStlUrl,
+ import { buildBinConfig, createPartialBinsValues, getDefaultBinConfig, resetDefaultBinConfig, saveDefaultBinConfig } from '@/lib/binDefaults'
+ import { binExportLabels } from '@/lib/binExports'
+ import { layoutExtentMm } from '@/lib/cutouts'
++import { duplicatePlacedTool } from '@/lib/placedTools'
+ import { downloadExport } from '@/lib/download'
+ import type { BinConfig, BinData, FingerHole, PlacedTool, TextLabel } from '@/types'
+ import { Download, Loader2, Package, ChevronDown, Check, TriangleAlert, Undo2, Redo2 } from 'lucide-react'
+@@ -351,6 +352,20 @@ export default function BinPage() {
+     handlePlacedToolsChange(placedTools.map(t => t.id === placedToolId ? { ...t, depth_override: depth } : t))
+   }, [placedTools, handlePlacedToolsChange])
+ 
++  // the sidebar card's Duplicate: a copy beside the tool at the padding gap (the helper
++  // scans the four directions), through the same change handler as a canvas edit so undo
++  // and the save follow
++  const handleDuplicateTool = useCallback((placedToolId: string) => {
++    const source = placedTools.find(t => t.id === placedToolId)
++    if (!source) return
++    const copy = duplicatePlacedTool(source, placedTools, paddingFit, binWidthMm, binHeightMm)
++    handlePlacedToolsChange([...placedTools, copy])
++  }, [placedTools, paddingFit, binWidthMm, binHeightMm, handlePlacedToolsChange])
++
++  const handleDeleteTool = useCallback((placedToolId: string) => {
++    handlePlacedToolsChange(placedTools.filter(t => t.id !== placedToolId))
++  }, [placedTools, handlePlacedToolsChange])
++
+   // auto-size: resize the grid to the placed layout. The tools are never moved here:
+   // a centring pass on every release pulled a tool off the padding boundary it was
+   // dropped against and shifted the tools the user had not touched.
+@@ -650,6 +665,8 @@ export default function BinPage() {
+             defaultCutoutDepth={config.cutout_depth}
+             maxCutoutDepth={calcMaxCutoutDepth(config.height_units)}
+             onSetDepthOverride={handleToolDepthOverride}
++            onDuplicate={handleDuplicateTool}
++            onDelete={handleDeleteTool}
+           />
+         </div>
+ 
+diff --git a/frontend/src/components/PlacedToolsCard.test.tsx b/frontend/src/components/PlacedToolsCard.test.tsx
+index e887ecf..1ea84f7 100644
+--- a/frontend/src/components/PlacedToolsCard.test.tsx
++++ b/frontend/src/components/PlacedToolsCard.test.tsx
+@@ -49,3 +49,34 @@ describe('placed tools card', () => {
+     expect(screen.getByText(/No tools placed/i)).toBeTruthy()
+   })
+ })
++describe('placed tools card actions', () => {
++  it('shows a thumbnail for each placed tool', () => {
++    render(<PlacedToolsCard
++      tools={[tool({ points: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 10 }, { x: 0, y: 10 }] })]}
++      defaultCutoutDepth={20} maxCutoutDepth={30} onSetDepthOverride={() => {}} />)
++    const thumbs = screen.getAllByTestId('placed-tool-thumb')
++    expect(thumbs).toHaveLength(1)
++    expect(thumbs[0].querySelector('svg path')).toBeTruthy()
++  })
++
++  it('duplicates and deletes a tool through the card buttons', () => {
++    const onDuplicate = vi.fn()
++    const onDelete = vi.fn()
++    render(<PlacedToolsCard
++      tools={[tool(), tool({ id: 'p2', name: 'bahco-4130' })]}
++      defaultCutoutDepth={20} maxCutoutDepth={30} onSetDepthOverride={() => {}}
++      onDuplicate={onDuplicate} onDelete={onDelete} />)
++    fireEvent.click(screen.getByLabelText('Duplicate bahco-2101g'))
++    expect(onDuplicate).toHaveBeenLastCalledWith('p1')
++    fireEvent.click(screen.getByLabelText('Delete bahco-4130'))
++    expect(onDelete).toHaveBeenLastCalledWith('p2')
++  })
++
++  it('marks a measured tool as Measured rather than Default', () => {
++    render(<PlacedToolsCard
++      tools={[tool({ thickness_mm: 9.5 })]}
++      defaultCutoutDepth={20} maxCutoutDepth={30} onSetDepthOverride={() => {}} />)
++    expect(screen.getByText('Measured 9.5 mm')).toBeTruthy()
++    expect(screen.queryByText('Default')).toBeNull()
++  })
++})
+diff --git a/frontend/src/components/PlacedToolsCard.tsx b/frontend/src/components/PlacedToolsCard.tsx
+index 42252df..bdaec0f 100644
+--- a/frontend/src/components/PlacedToolsCard.tsx
++++ b/frontend/src/components/PlacedToolsCard.tsx
+@@ -1,21 +1,53 @@
+ 'use client'
+ 
+ import type { PlacedTool } from '@/types'
+-import { clampPocketDepth } from '@/lib/pocketDepth'
++import { clampPocketDepth, resolvePocketDepth } from '@/lib/pocketDepth'
+ import { DepthInput } from '@/components/BinEditorToolbar'
++import { polygonPathData } from '@/lib/svg'
+ 
+ interface Props {
+   tools: PlacedTool[]
+   defaultCutoutDepth: number
+   maxCutoutDepth: number
+   onSetDepthOverride: (placedToolId: string, depth: number | null) => void
++  onDuplicate?: (placedToolId: string) => void
++  onDelete?: (placedToolId: string) => void
+ }
+ 
+-// one card per placed tool: its name and its pocket depth. The depth follows the bin's
+-// cutout depth until it is overridden — the Default chip marks the inherited state and the
+-// reset arrow returns to it (tooltrace-style per-tool cards, on the Tracefinity flow).
+-export function PlacedToolsCard({ tools, defaultCutoutDepth, maxCutoutDepth, onSetDepthOverride }: Props) {
+-  const inherited = clampPocketDepth(defaultCutoutDepth, maxCutoutDepth).toFixed(2)
++// a quiet inline thumbnail of the placed outline: enough to tell two similar tools apart,
++// no more — the canvas is the real view
++function ToolThumb({ tool }: { tool: PlacedTool }) {
++  if (tool.points.length === 0) return null
++  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
++  for (const p of tool.points) {
++    minX = Math.min(minX, p.x)
++    minY = Math.min(minY, p.y)
++    maxX = Math.max(maxX, p.x)
++    maxY = Math.max(maxY, p.y)
++  }
++  const w = maxX - minX
++  const h = maxY - minY
++  const pad = Math.max(w, h) * 0.08
++  return (
++    <span data-testid="placed-tool-thumb" className="inline-flex w-5 h-5 flex-shrink-0 items-center justify-center">
++      <svg viewBox={`${minX - pad} ${minY - pad} ${w + pad * 2} ${h + pad * 2}`} className="w-full h-full" preserveAspectRatio="xMidYMid meet">
++        <path
++          d={polygonPathData(tool.points, tool.interior_rings)}
++          fillRule="evenodd"
++          fill="var(--color-tool-fill)"
++          stroke="var(--color-tool-stroke)"
++          strokeWidth={Math.max(w, h) * 0.02}
++        />
++      </svg>
++    </span>
++  )
++}
++
++// one card per placed tool: a thumbnail, its name, its pocket depth and the two actions a
++// card is for — duplicate (a copy beside it) and delete. The depth follows the tool's
++// measured thickness or the bin's cutout depth until it is overridden — the Default chip
++// marks the inherited state and the reset arrow returns to it.
++export function PlacedToolsCard({ tools, defaultCutoutDepth, maxCutoutDepth, onSetDepthOverride, onDuplicate, onDelete }: Props) {
+   return (
+     <div className="glass rounded-[10px] px-3 py-3" data-testid="placed-tools-card">
+       <h3 className="text-[10px] font-semibold text-text-muted uppercase tracking-[1.5px] mb-2">Tools</h3>
+@@ -23,24 +55,62 @@ export function PlacedToolsCard({ tools, defaultCutoutDepth, maxCutoutDepth, onS
+         <p className="text-[11px] text-text-muted">No tools placed yet.</p>
+       ) : (
+         <ul className="space-y-1.5">
+-          {tools.map((t) => (
+-            <li
+-              key={t.id}
+-              className="flex items-center justify-between gap-1 text-[11px] text-text-secondary"
+-              title={`Pocket depth for ${t.name || 'this tool'} (mm). Inherits the bin's cutout depth (${inherited} mm) until set.`}
+-            >
+-              <span className="truncate">{t.name || 'Tool'}</span>
+-              <span className="flex items-center gap-1 flex-shrink-0">
+-                <DepthInput
+-                  value={t.depth_override}
+-                  defaultDepth={defaultCutoutDepth}
+-                  maxDepth={maxCutoutDepth}
+-                  onCommit={(d) => onSetDepthOverride(t.id, d)}
+-                  resetKey={`sidebar:${t.id}`}
+-                />
+-              </span>
+-            </li>
+-          ))}
++          {tools.map((t) => {
++            const inherited = resolvePocketDepth(t, defaultCutoutDepth, maxCutoutDepth)
++            const inheritedLabel = inherited.measured
++              ? `Measured ${inherited.depth.toFixed(1)} mm`
++              : undefined
++            return (
++              <li
++                key={t.id}
++                data-testid="placed-tool-row"
++                className="flex items-center justify-between gap-1 text-[11px] text-text-secondary"
++                title={`Pocket depth for ${t.name || 'this tool'} (mm). Inherits ${inheritedLabel ? inheritedLabel.toLowerCase() : `the bin's cutout depth (${clampPocketDepth(defaultCutoutDepth, maxCutoutDepth).toFixed(2)} mm)`} until set.`}
++              >
++                <span className="flex items-center gap-1.5 min-w-0">
++                  <ToolThumb tool={t} />
++                  <span className="truncate">{t.name || 'Tool'}</span>
++                </span>
++                <span className="flex items-center gap-1 flex-shrink-0">
++                  <DepthInput
++                    value={t.depth_override}
++                    defaultDepth={inherited.depth}
++                    maxDepth={maxCutoutDepth}
++                    defaultLabel={inheritedLabel}
++                    onCommit={(d) => onSetDepthOverride(t.id, d)}
++                    resetKey={`sidebar:${t.id}`}
++                  />
++                  {onDuplicate && (
++                    <button
++                      type="button"
++                      onClick={() => onDuplicate(t.id)}
++                      aria-label={`Duplicate ${t.name || 'tool'}`}
++                      title="Duplicate this tool — a copy is placed beside it"
++                      className="p-1 rounded-[6px] text-text-muted hover:text-text-primary hover:bg-[rgba(255,255,255,0.03)]"
++                    >
++                      <svg viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2">
++                        <rect x="9" y="9" width="11" height="11" rx="2" />
++                        <path d="M5 15V6a2 2 0 0 1 2-2h9" />
++                      </svg>
++                    </button>
++                  )}
++                  {onDelete && (
++                    <button
++                      type="button"
++                      onClick={() => onDelete(t.id)}
++                      aria-label={`Delete ${t.name || 'tool'}`}
++                      title="Delete this tool from the bin"
++                      className="p-1 rounded-[6px] text-red-400 hover:bg-red-900/20"
++                    >
++                      <svg viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2">
++                        <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" />
++                      </svg>
++                    </button>
++                  )}
++                </span>
++              </li>
++            )
++          })}
+         </ul>
+       )}
+     </div>
+diff --git a/frontend/src/lib/placedTools.test.ts b/frontend/src/lib/placedTools.test.ts
+new file mode 100755
+index 0000000..cbe7244
+--- /dev/null
++++ b/frontend/src/lib/placedTools.test.ts
+@@ -0,0 +1,74 @@
++import { describe, expect, it } from 'vitest'
++import { duplicatePlacedTool, newPlacedToolId } from './placedTools'
++import { placementIsValid, requiredToolGapMm, requiredWallMarginMm } from './padding'
++import type { FingerHole, PlacedTool, Point } from '@/types'
++
++// clearance 1, padding 3, wall 1.6, lip -> outline gap 5 mm, wall margin 6.6 mm
++const fit = { clearance: 1, padding: 3, wallThickness: 1.6, stackingLip: true }
++
++const rect = (x0: number, y0: number, x1: number, y1: number): Point[] => [
++  { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 },
++]
++
++const tool = (over: Partial<PlacedTool> = {}): PlacedTool => ({
++  id: 'p1', tool_id: 't1', name: 'Wrench', points: rect(10, 10, 50, 50),
++  finger_holes: [], interior_rings: [], rotation: 0, depth_override: null, ...over,
++})
++
++describe('duplicatePlacedTool', () => {
++  it('places the copy beside the source at the padding gap', () => {
++    const source = tool()
++    const copy = duplicatePlacedTool(source, [source], fit, 126, 84)
++    // 40 mm wide + 5 mm gap -> the copy starts at x = 55 and ends at x = 95
++    expect(Math.min(...copy.points.map(p => p.x))).toBeCloseTo(55, 5)
++    expect(Math.max(...copy.points.map(p => p.x))).toBeCloseTo(95, 5)
++    // the outline gap is exactly the required gap
++    expect(Math.min(...copy.points.map(p => p.x)) - Math.max(...source.points.map(p => p.x)))
++      .toBeCloseTo(requiredToolGapMm(fit), 5)
++    // and the wall margin holds on every side
++    const maxX = Math.max(...copy.points.map(p => p.x))
++    expect(126 - maxX).toBeGreaterThanOrEqual(requiredWallMarginMm(fit) - 1e-6)
++  })
++
++  it('gives the copy a fresh id and carries its cutouts and overrides', () => {
++    const hole: FingerHole = { id: 'h1', x: 30, y: 30, radius: 8, width: 20, height: 16, rotation: 0, shape: 'stadium' }
++    const source = tool({ finger_holes: [hole], rotation: 90, depth_override: 12, thickness_mm: 9.5 })
++    const copy = duplicatePlacedTool(source, [source], fit, 126, 84)
++    expect(copy.id).not.toBe(source.id)
++    expect(copy.rotation).toBe(90)
++    expect(copy.depth_override).toBe(12)
++    expect(copy.thickness_mm).toBe(9.5)
++    expect(copy.finger_holes).toHaveLength(1)
++    const dx = copy.points[0].x - source.points[0].x
++    expect(copy.finger_holes[0].x).toBeCloseTo(hole.x + dx, 5)
++    expect(copy.finger_holes[0].id).toBe(hole.id)
++    // the source is untouched
++    expect(source.finger_holes[0].x).toBe(hole.x)
++  })
++
++  it('takes another direction when the right side is against the wall', () => {
++    // the source is flush against the right wall (126 - 6.6 - 40): there is no room right
++    const source = tool({ points: rect(79.4, 10, 119.4, 50) })
++    const copy = duplicatePlacedTool(source, [source], fit, 126, 84)
++    // the scan tries right, below, left, above — below has no room either (84 mm tall bin),
++    // so the copy lands to the left of the source, keeping the gap to it and to the wall
++    expect(placementIsValid(copy.points, [source.points], fit, 126, 84)).toBe(true)
++    expect(Math.max(...copy.points.map(p => p.x))).toBeLessThanOrEqual(79.4 - requiredToolGapMm(fit) + 1e-6)
++  })
++
++  it('keeps the gap from a second tool already in the way', () => {
++    // a taller bin so the only free spot is below the source, past the blocker on the right
++    const source = tool()
++    const blocker = tool({ id: 'p2', points: rect(60, 10, 90, 50) })
++    const copy = duplicatePlacedTool(source, [source, blocker], fit, 126, 126)
++    expect(placementIsValid(copy.points, [source.points, blocker.points], fit, 126, 126)).toBe(true)
++    // the copy could not land beside the source (blocker) — it dropped below
++    expect(Math.min(...copy.points.map(p => p.y))).toBeGreaterThanOrEqual(50 + requiredToolGapMm(fit) - 1e-6)
++  })
++
++  it('newPlacedToolId mints distinct pt- ids', () => {
++    const ids = new Set(Array.from({ length: 20 }, () => newPlacedToolId()))
++    expect(ids.size).toBe(20)
++    for (const id of ids) expect(id.startsWith('pt-')).toBe(true)
++  })
++})
+diff --git a/frontend/src/lib/placedTools.ts b/frontend/src/lib/placedTools.ts
+new file mode 100755
+index 0000000..7df0512
+--- /dev/null
++++ b/frontend/src/lib/placedTools.ts
+@@ -0,0 +1,83 @@
++// Placed-tool operations for the bin editor's per-tool card: a fresh placement id, and a
++// duplicate that lands clear of the tool it was copied from (and of its neighbours) at the
++// padding gap. Pure functions over placed-tool state so the card, the page and the tests
++// agree on where a copy goes.
++
++import type { PlacedTool, Point } from '@/types'
++import { bodyPlacementIsValid, clampDeltaToWall, requiredToolGapMm, type PaddingConfig } from '@/lib/padding'
++import { cutoutFootprint } from '@/lib/cutouts'
++
++let idCounter = 0
++
++/** A fresh placed-tool id: the same `pt-` prefix the tool browser mints for a new placement. */
++export function newPlacedToolId(): string {
++  idCounter += 1
++  return `pt-${Date.now()}-${idCounter.toString(36)}${Math.random().toString(36).slice(2, 6)}`
++}
++
++function boundsOf(points: Point[]): { minX: number; minY: number; maxX: number; maxY: number } {
++  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
++  for (const p of points) {
++    if (p.x < minX) minX = p.x
++    if (p.y < minY) minY = p.y
++    if (p.x > maxX) maxX = p.x
++    if (p.y > maxY) maxY = p.y
++  }
++  return { minX, minY, maxX, maxY }
++}
++
++function shiftTool(source: PlacedTool, dx: number, dy: number): PlacedTool {
++  return {
++    ...source,
++    id: newPlacedToolId(),
++    points: source.points.map(p => ({ x: p.x + dx, y: p.y + dy })),
++    finger_holes: source.finger_holes.map(fh => ({ ...fh, x: fh.x + dx, y: fh.y + dy })),
++    interior_rings: (source.interior_rings ?? []).map(ring => ring.map(p => ({ x: p.x + dx, y: p.y + dy }))),
++  }
++}
++
++/**
++ * Copy a placed tool beside itself. The copy is offset from the source by the smallest whole
++ * millimetre step in the first direction that holds it — right, below, left, above, in that
++ * order — where the copy's body (outline plus its cutouts) keeps the padding gap to every
++ * other placed tool and the wall keep-out. The copy has a fresh id and the source's rotation,
++ * depth override and measured thickness; its cutouts move with it.
++ *
++ * When no scanned position fits (a bin already too full), the copy is clamped against the
++ * wall on the right and returned anyway — the padding banner reports the gap, as it does for
++ * any other arrangement that breaks the padding.
++ */
++export function duplicatePlacedTool(
++  source: PlacedTool,
++  tools: PlacedTool[],
++  fit: PaddingConfig,
++  binWidthMm: number,
++  binHeightMm: number,
++): PlacedTool {
++  const polys: Point[][] = [source.points, ...source.finger_holes.map(fh => cutoutFootprint(fh))]
++  // every placed tool, the source included: the copy must keep the gap from the tool it came from
++  const others = tools.map(t => t.points)
++  const gap = requiredToolGapMm(fit)
++  const b = boundsOf(source.points)
++  const w = b.maxX - b.minX
++  const h = b.maxY - b.minY
++  const directions = [
++    { x: 1, y: 0 },
++    { x: 0, y: 1 },
++    { x: -1, y: 0 },
++    { x: 0, y: -1 },
++  ]
++  for (const d of directions) {
++    const base = d.x !== 0 ? w + gap : h + gap
++    const limit = d.x !== 0 ? binWidthMm : binHeightMm
++    for (let dist = base; dist <= limit; dist += 1) {
++      const dx = d.x * dist
++      const dy = d.y * dist
++      if (bodyPlacementIsValid(polys, others, fit, binWidthMm, binHeightMm, dx, dy)) {
++        return shiftTool(source, dx, dy)
++      }
++    }
++  }
++  const clamped = clampDeltaToWall(polys, fit, binWidthMm, binHeightMm, { dx: w + gap, dy: 0 })
++  return shiftTool(source, clamped.dx, clamped.dy)
++}

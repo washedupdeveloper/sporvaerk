@@ -779,3 +779,17 @@ M0 ──▶ M1 ──▶ M2 ──▶ M4
 - Tests: frontend 37 files / 280, new `app/bins/[id]/page.channels.test.tsx` (3: add, drag,
   remove the last channel each regenerate). Red proof: the 3 fail on the unpatched page.
 - New patch `tracefinity-channel-regenerate.patch`, last in the chain.
+
+## M46 — the bag of tools now has a card per tool (done)
+
+- `lib/placedTools.ts`: `duplicatePlacedTool` (a copy beside the source at the padding gap,
+  scanning right/below/left/above in 1 mm steps until `bodyPlacementIsValid` holds),
+  `newPlacedToolId`.
+- `PlacedToolsCard.tsx`: a thumbnail of the placed outline per row, Duplicate and Delete
+  buttons, and `resolvePocketDepth` + `defaultLabel` so a measured tool reads
+  "Measured 9.5 mm" there too (it read "Default").
+- `app/bins/[id]/page.tsx`: `handleDuplicateTool` / `handleDeleteTool` through
+  `handlePlacedToolsChange` (history, save, regenerate follow).
+- Tests: frontend 38 files / 289 — `lib/placedTools.test.ts` (5), `PlacedToolsCard.test.tsx`
+  +3, `app/bins/[id]/page.test.tsx` +2.
+- New patch `tracefinity-per-tool-card.patch`, last in the chain.

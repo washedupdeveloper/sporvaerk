@@ -58,6 +58,7 @@ let
       ./../patches/tracefinity-measure-snap-outline.patch
       ./../patches/tracefinity-cutout-click-selection.patch
       ./../patches/tracefinity-channel-regenerate.patch
+      ./../patches/tracefinity-per-tool-card.patch
     ];
   };
 
@@ -389,6 +390,7 @@ in
           src/lib/labels.test.ts \
           src/components/ThicknessDialog.test.tsx \
           src/lib/cutouts.test.ts \
+          src/lib/placedTools.test.ts \
           src/lib/units.test.ts \
           src/components/UnitToggle.test.tsx \
           src/lib/binPadding.test.ts \
