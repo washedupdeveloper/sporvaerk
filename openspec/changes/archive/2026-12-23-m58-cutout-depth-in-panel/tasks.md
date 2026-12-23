@@ -17,3 +17,4 @@
 | Typecheck | `pnpm exec tsc --noEmit` | rc=0 |
 | Nix frontend check | `unit-tracefinity-frontend` in `nix flake check` | 51 files / 401 passed (was 394) |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; openspec validate 11 passed, 0 failed |
+| Live (phoenix) | `nix flake update sporvaerk` to `b2d61da`, `sudo nixos-rebuild switch --flake .#workstation` (phoenix `6f2079c`), `systemctl is-active sporvaerk-tracefinity` | active; `/health` 200 `{"status":"ok"}`; system `5bgfn08ypj7vf8wxjz7vn5mli3x53cww-nixos-system-workstation-26.11.20261020.5adc508` |

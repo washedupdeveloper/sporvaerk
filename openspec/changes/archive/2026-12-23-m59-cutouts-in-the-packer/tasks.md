@@ -28,3 +28,4 @@
 | Nix unit check | `unit-tracefinity-nesting` | 29 passed (was 26) |
 | Nix frontend check | `unit-tracefinity-frontend` | 51 files / 401 passed |
 | Gate | `nix flake check --keep-going -L` | `all checks passed!`; e2e all scenarios passed incl. `nest keeps the tool's finger holes inside the wall keep-out` and `optimise layout keeps the tool's finger holes inside the wall keep-out`; openspec validate 11 passed, 0 failed |
+| Live (phoenix) | `nix flake update sporvaerk` to `b2d61da`, `sudo nixos-rebuild switch --flake .#workstation` (phoenix `6f2079c`), `systemctl is-active sporvaerk-tracefinity` | active; `/health` 200 `{"status":"ok"}`; system `5bgfn08ypj7vf8wxjz7vn5mli3x53cww-nixos-system-workstation-26.11.20261020.5adc508` |
