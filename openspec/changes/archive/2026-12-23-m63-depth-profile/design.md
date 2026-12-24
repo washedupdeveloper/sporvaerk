@@ -57,3 +57,14 @@ generator.
 - Not in this milestone: the foam path (`outline2foam` / `tray2foam` read the tool SVG and a
   flat `tool_depth_mm`); depth zones drawn in the editor for a tool with no side photo; a
   revolved cradle profile.
+
+## Follow-up found while proving it live
+
+`ToolUpdateRequest` has no `thickness_profile` field and the store caches the library in
+memory (`_store_cache` in `routes.get_stores`), so a client can **measure or overwrite** a
+profile through the API but cannot **clear** it without deleting the tool (or re-tracing it).
+The Thickness dialog re-measures over the old one, which is the common case; a tool that had
+its side photo deleted keeps the stale profile until re-measured. That is a deliberate gap
+for a later milestone (`PUT /api/tools/{id}` with `thickness_profile: null`, `model_fields_set`
+like `category`/`drawer`), not a defect in the depth rule: the profile is only read when it is
+present and a tool with `None` cuts flat, which the live comparison above proves.
