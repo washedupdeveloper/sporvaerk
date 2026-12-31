@@ -113,7 +113,7 @@ describe('cutWidth/cutHeight', () => {
 describe('shapeLabel', () => {
   it('reads a shape name plainly', () => {
     expect(shapeLabel('rounded_square')).toBe('rounded square');
-    expect(shapeLabel('stadium')).toBe('stadium');
+    expect(shapeLabel('stadium')).toBe('Channel');
   });
 });
 

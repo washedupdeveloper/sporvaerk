@@ -2,7 +2,7 @@
 
 ## Purpose
 The bin geometry engine: a Gridfinity shell (base units, wall, stacking lip, magnet holes)
-with cut pockets and depth-banded pockets, built with the pure-Rust manifold kernel and
+with cut pockets and shaped-floor pockets, built with the pure-Rust manifold kernel and
 served as a binary STL. Every rule is stated on its own terms; a cut is checked against the
 volume of its own outline, not against an earlier implementation's output.
 
@@ -44,15 +44,28 @@ MUST be a valid manifold (`status` `NoError`) and its mesh watertight.
 - **WHEN** pockets of 42 × 22 and 20 × 10 mm are cut at 20, 10 and 5 mm
 - **THEN** each removes exactly w·h·depth mm³ (|diff| < 1e-6): 18480, 9240, 4620 and 4000
 
-### Requirement: A profiled pocket is cut in depth bands
+### Requirement: A profiled pocket has a smooth floor
 
-A pocket with a `DepthProfile` MUST be cut as one prism per depth band, each band spanning
-the outline between two positions along the profile axis (the axis negated in the solid's
-mirrored-y frame), the depth of each band `min(ceiling, max(5, quantise((t_max + t)/2)))`.
-The union of the bands is the pocket; a profile that collapses to the flat depth MUST cut
-one flat pocket.
+A pocket with a `DepthProfile` MUST be cut as one solid whose underside is a continuous mesh
+(edges about 2 mm). The depth along the profile axis (negated in the solid's mirrored-y frame) is
+a smooth curve through `min(ceiling, max(5, quantise((t_max + t)/2)))` at each station, which
+never overshoots them. A profile whose deepest station is below the ceiling MUST keep its shape:
+every station rises by the same amount so the deepest sits at the ceiling. With a `cross` shape the
+floor also rises across the axis by the cross value's part of the outline's width there, never
+above the 5 mm floor; the width ignores the end corners and the noise of a traced edge. A profile
+that collapses to the flat depth with no cross shape MUST cut one flat pocket. The exported mesh
+MUST be watertight, with no triangle collapsed at STL precision.
 
-#### Scenario: A 20 mm → 8 mm tool is banded
+A profile may carry hand-tuned sections: `length` points (position 0–1, rise in mm, sharp or
+smooth) replace the stations' floor, hanging from the deepest station, and `width` points (rise as
+a part of the width) replace the `cross` strips. A smooth point joins its neighbours in a curve and
+a sharp one is run into straight. With no stations at all the sections hang from the cut depth.
+A shaped floor read from photos or sections turns up into the pocket's walls with a 3 mm radius,
+met short of upright so the edge meshes cleanly; the walls stay upright, so the tool still drops in
+from above. Along the axis it is evened out over 3 mm either way when the bin is built, which
+removes a trace's small ridges and leaves the tool's saved points as they are.
+
+#### Scenario: A 20 mm → 8 mm tool slopes
 
 - **WHEN** the 40 × 20 mm pocket carries a profile along x with stations f = 0 at 20 mm and
   f = 1 at 8 mm, step 0.1 mm, t_max 20 mm
@@ -766,7 +779,7 @@ be freed (its pin cleared).
 
 ### Requirement: A bin label is text raised on or engraved into the top face
 
-`BinSpec.labels` MUST carry text labels: text, anchor (`x_mm`, `y_mm`), `rotation_deg`, `size_mm`, `depth_mm`, `family` (the bundled DejaVu Sans or Serif Bold) and `mode`. Glyphs MUST be outlined, flattened, wound with counters as holes, centred, turned and extruded by `depth_mm`: `raised` unions on the surface, `engraved` cuts it. The surface is the lip top with a stacking lip, else the wall top, or the tray floor inside the interior rect. Empty text adds nothing.
+`BinSpec.labels` MUST carry text labels: text, anchor (`x_mm`, `y_mm`), `rotation_deg`, `size_mm`, `depth_mm`, `family` (the bundled DejaVu Sans or Serif Bold) and `mode`. Glyphs MUST be outlined, flattened, wound with counters as holes, centred, turned and extruded by `depth_mm`: `raised` unions on the surface, `engraved` cuts it. Inside the interior rect the surface is the top of what the cuts leave under the anchor; outside it, the lip top or wall top. Empty text adds nothing.
 
 #### Scenario: A label lays out as rings with an area
 
@@ -788,10 +801,10 @@ be freed (its pin cleared).
 - **WHEN** a raised label sits on the rim of a bin with a stacking lip
 - **THEN** it stands on the lip top, 4.4 mm above the wall top
 
-#### Scenario: A label inside the interior sits on the tray floor
+#### Scenario: A label inside the interior sits on what is under it
 
-- **WHEN** a label's anchor is inside the interior rect of a lipped bin
-- **THEN** it engraves into the tray floor, not the lip
+- **WHEN** a label's anchor is inside the interior rect
+- **THEN** it stands on the wall top over solid material, and on the floor over a pocket
 
 #### Scenario: An empty label adds nothing
 

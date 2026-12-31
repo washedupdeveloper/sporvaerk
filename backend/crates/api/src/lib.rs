@@ -17,7 +17,9 @@ use sporvaerk_geom::{
     BinSpec, NestTool, Pocket, ToolPocket, ToolProfile, build_bin, interior_layout_rect,
     nest_placed_tools, placed_pocket, pocket_for_tool, tool_margin_shifts,
 };
-use sporvaerk_store::{Bin, BinDraft, Station, Store, StoreError, StoredPlacement};
+use sporvaerk_store::{
+    Bin, BinDraft, ProfileShape, Station, Store, StoreError, StoredPlacement, Tool,
+};
 use std::path::{Component, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -25,6 +27,7 @@ pub mod foam;
 pub mod foam_api;
 #[cfg(test)]
 mod foam_tests;
+mod photos;
 pub mod trace_api;
 pub mod tray;
 pub mod tray2foam;
@@ -136,6 +139,12 @@ pub struct CreateTool {
     /// The tool's finger holes (its own frame, mm).
     #[serde(default)]
     finger_holes: Vec<sporvaerk_core::Cut>,
+    /// The trace the outline came from.
+    #[serde(default)]
+    trace_id: Option<i64>,
+    /// A tool this is a newer version of.
+    #[serde(default)]
+    version_of: Option<i64>,
 }
 
 fn default_smoothed() -> bool {
@@ -153,6 +162,7 @@ async fn create_tool(
     if body.name.trim().is_empty() {
         return Err(ApiError::Conflict("name must not be empty".into()));
     }
+    check_cuts(&body.finger_holes)?;
     let mut store = state
         .store
         .lock()
@@ -168,7 +178,27 @@ async fn create_tool(
         tool.smoothed = body.smoothed;
         tool.smooth_level = body.smooth_level;
     }
+    if let Some(trace_id) = body.trace_id {
+        store.set_trace_id(tool.id, trace_id)?;
+        tool.trace_id = Some(trace_id);
+    }
+    if let Some(of) = body.version_of {
+        store.join_family(tool.id, of)?;
+        // one name for every version: the one just given
+        tool = store.rename_tool(tool.id, &tool.name)?;
+    }
     Ok((StatusCode::CREATED, Json(tool)))
+}
+
+/// Copy a tool as its newest version: before a change, or to bring an old one back.
+async fn new_version(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<(StatusCode, Json<sporvaerk_store::Tool>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.lock_store()?.new_version(id)?),
+    ))
 }
 
 /// The query of `GET /api/tools`: with `?trash=1` the trashed tools, else the library.
@@ -267,6 +297,74 @@ async fn delete_tool(
     }
 }
 
+/// The stations a tool's pocket is cut from. Where the underside is known the floor follows
+/// it, `height - under`, written as the thickness the depth rule turns back into that.
+fn cut_stations(tool: &Tool) -> Vec<sporvaerk_core::ThicknessStation> {
+    let station = |s: &Station, thickness_mm| sporvaerk_core::ThicknessStation {
+        u: s.u,
+        thickness_mm,
+    };
+    let tuned = |s: &ProfileShape| !s.length.is_empty() || !s.width.is_empty();
+    if tool.stations.is_empty() && tool.profile_shape.as_ref().is_some_and(tuned) {
+        // nothing says how deep it goes: a station past any cut hangs the sections from the
+        // cut depth
+        let deep = sporvaerk_core::ThicknessStation {
+            u: 0.0,
+            thickness_mm: 1000.0,
+        };
+        return vec![deep];
+    }
+    let under = tool
+        .profile_shape
+        .as_ref()
+        .map(|shape| &shape.under)
+        .filter(|under| under.len() == tool.stations.len());
+    let Some(under) = under else {
+        return tool
+            .stations
+            .iter()
+            .map(|s| station(s, s.thickness_mm))
+            .collect();
+    };
+    let base = under.iter().copied().fold(f64::INFINITY, f64::min);
+    let height = tool
+        .stations
+        .iter()
+        .zip(under)
+        .map(|(s, u)| u - base + s.thickness_mm)
+        .fold(0.0, f64::max);
+    tool.stations
+        .iter()
+        .zip(under)
+        .map(|(s, u)| station(s, height - 2.0 * (u - base)))
+        .collect()
+}
+
+/// The radius a shaped floor turns up into the pocket's walls with, mm.
+const FLOOR_FILLET_MM: f64 = 3.0;
+
+/// Give a placed tool's pocket the cross shape its photos showed.
+fn with_cross(mut pocket: Pocket, tool: Option<&Tool>) -> Pocket {
+    let shape = tool.and_then(|t| t.profile_shape.as_ref());
+    if let (Some(profile), Some(shape)) = (pocket.profile.as_mut(), shape) {
+        profile.cross = shape.cross.clone();
+        profile.length = shape.length.clone();
+        profile.width = shape.width.clone();
+        // a floor read from photos has no square corner to sit in
+        profile.fillet = FLOOR_FILLET_MM;
+    }
+    pocket
+}
+
+/// A hand-tuned section's points: at most 256, in order from 0 to 1, rising 0 to `most`.
+fn knots_fit(knots: &[sporvaerk_core::Knot], most: f64) -> bool {
+    knots.len() <= 256
+        && knots.windows(2).all(|w| w[0].at <= w[1].at)
+        && knots
+            .iter()
+            .all(|k| (0.0..=1.0).contains(&k.at) && (0.0..=most).contains(&k.rise))
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct StationIn {
     pub u: f64,
@@ -282,6 +380,9 @@ pub struct SetProfile {
     /// The profile axis, degrees CCW from +x in the tool frame. Defaults to 0 (along x).
     #[serde(default)]
     pub axis_deg: f64,
+    /// The underside's shape, when photos showed it; without it the old one is dropped.
+    #[serde(default)]
+    pub shape: Option<ProfileShape>,
 }
 
 fn default_step() -> f64 {
@@ -331,12 +432,29 @@ async fn set_profile(
             )
         })
         .collect();
+    if let Some(shape) = &body.shape {
+        let under = &shape.under;
+        if !under.is_empty() && under.len() != stations.len() {
+            return Err(ApiError::Conflict(
+                "shape.under needs one value for each station".into(),
+            ));
+        }
+        if under.iter().any(|v| !v.is_finite() || *v < 0.0)
+            || shape.cross.iter().any(|v| !(0.0..=1.0).contains(v))
+            || shape.cross.len() > 32
+            || !knots_fit(&shape.length, 500.0)
+            || !knots_fit(&shape.width, 1.0)
+        {
+            return Err(ApiError::Conflict("shape is out of range".into()));
+        }
+    }
     let mut store = state
         .store
         .lock()
         .map_err(|_| ApiError::Internal("store lock poisoned".into()))?;
     store.replace_stations(id, &stations)?;
     store.set_profile_meta(id, Some(body.axis_deg), Some(body.step_mm))?;
+    store.set_profile_shape(id, body.shape.as_ref())?;
     let tool = store.get_tool(id)?;
     Ok(Json(ProfileResponse {
         tool,
@@ -420,6 +538,7 @@ async fn set_finger_holes(
             )));
         }
     }
+    check_cuts(&body.finger_holes)?;
     let mut store = state
         .store
         .lock()
@@ -457,9 +576,11 @@ async fn turn_tool(
             "this tool has no outline to turn".into(),
         ));
     }
+    if body.deg.rem_euclid(360.0) == 0.0 {
+        return Ok(Json(tool));
+    }
     let turn = sporvaerk_core::plumb::frame_turn(&tool.outline, body.deg);
-    apply_turn(&mut store, &tool, &turn)?;
-    Ok(Json(store.get_tool(id)?))
+    Ok(Json(apply_turn(&mut store, &tool, &turn)?))
 }
 
 /// The answer to a straighten: the tool as stored and the angle it was turned by (0.0 when
@@ -492,28 +613,30 @@ async fn straighten_tool(
             turned_deg: 0.0,
         }));
     };
-    apply_turn(&mut store, &tool, &turn)?;
     Ok(Json(Straightened {
-        tool: store.get_tool(id)?,
+        tool: apply_turn(&mut store, &tool, &turn)?,
         turned_deg: turn.deg,
     }))
 }
 
-/// Apply a frame turn to a stored tool: its outline and its finger holes turn together.
+/// Turn a tool's outline and finger holes together, as a new version: bins on the old one
+/// keep their shape until they switch.
 fn apply_turn(
     store: &mut sporvaerk_store::Store,
     tool: &sporvaerk_store::Tool,
     turn: &sporvaerk_core::plumb::FrameTurn,
-) -> Result<(), ApiError> {
+) -> Result<sporvaerk_store::Tool, ApiError> {
     let ring: Vec<sporvaerk_core::Point> = tool.outline.iter().map(|p| turn.apply(*p)).collect();
     let cuts: Vec<sporvaerk_core::Cut> = tool
         .finger_holes
         .iter()
         .map(|c| sporvaerk_core::plumb::turn_cut(c, turn))
         .collect();
-    store.set_outline(tool.id, &ring)?;
-    store.set_finger_holes(tool.id, &cuts)?;
-    Ok(())
+    let id = store.new_version(tool.id)?.id;
+    store.set_outline(id, &ring)?;
+    store.set_finger_holes(id, &cuts)?;
+    store.set_frame(id, (tool.frame_deg + turn.deg).rem_euclid(360.0))?;
+    Ok(store.get_tool(id)?)
 }
 
 /// The body of `POST /api/tools/{id}/name`: the new name, trimmed before storing.
@@ -573,9 +696,11 @@ async fn bin_for_tool(
         margin_mm,
         ..BinSpec::default()
     };
+    check_height(spec.height_units)?;
 
     // auto-size from the outline's bounding box
     let clearance = opts.clearance.unwrap_or(1.0);
+    check_clearance(clearance)?;
     let inset = interior_inset(spec.wall_thickness, spec.stacking_lip, spec.margin_mm);
     let auto = opts.grid_x.is_none() || opts.grid_y.is_none();
     if auto {
@@ -584,7 +709,8 @@ async fn bin_for_tool(
             max_x - min_x,
             max_y - min_y,
             inset,
-            opts.padding.unwrap_or(0.0),
+            // the pocket is the outline grown by the clearance, so the fit counts it too
+            opts.padding.unwrap_or(0.0) + clearance,
         );
         if !grid_fits(gx, gy) {
             return Err(ApiError::Conflict(format!(
@@ -601,14 +727,7 @@ async fn bin_for_tool(
 
     refuse_whole_grid(spec.grid_x, spec.grid_y)?;
     let depth_override = effective_depth_override(None, tool.thickness_mm);
-    let stations: Vec<sporvaerk_core::ThicknessStation> = tool
-        .stations
-        .iter()
-        .map(|s| sporvaerk_core::ThicknessStation {
-            u: s.u,
-            thickness_mm: s.thickness_mm,
-        })
-        .collect();
+    let stations = cut_stations(&tool);
     let profile = if stations.is_empty() {
         None
     } else {
@@ -632,6 +751,7 @@ async fn bin_for_tool(
     };
     let pocket = pocket_for_tool(&tp, spec.grid_x, spec.grid_y)
         .ok_or_else(|| ApiError::Conflict("the tool outline produced no pocket".into()))?;
+    let pocket = with_cross(pocket, Some(&tool));
     let bin = build_bin(&spec, &[pocket]).map_err(|e| ApiError::Internal(e.to_string()))?;
     let (stl, watertight) = bin
         .export()
@@ -663,15 +783,18 @@ async fn bin_for_tool(
     Ok(res)
 }
 
-/// Refuse a grid that is not a whole number of cells: a bin is sized in whole 42 mm cells
-/// only, so a fractional `grid_x` or `grid_y` is a 409 naming whole cells.
+/// Refuse a grid that is not a whole number of cells, or is over the size limit: a bin is
+/// sized in whole 42 mm cells only, so a fractional `grid_x` or `grid_y` is a 409.
 fn refuse_whole_grid(grid_x: f64, grid_y: f64) -> Result<(), ApiError> {
     if grid_x.fract() != 0.0 || grid_y.fract() != 0.0 {
         return Err(ApiError::Conflict(format!(
             "a {grid_x}x{grid_y} grid is not a whole number of cells: grid_x and grid_y must be whole"
         )));
     }
-    Ok(())
+    require(
+        grid_fits(grid_x, grid_y),
+        &format!("a {grid_x}x{grid_y} grid is larger than the generator supports"),
+    )
 }
 
 fn outline_bounds(points: &[Point]) -> (f64, f64, f64, f64) {
@@ -748,6 +871,48 @@ pub struct Placement {
     pub y_mm: f64,
     #[serde(default)]
     pub rotation_deg: f64,
+    /// Resized on the plane: the tool's outline, stations and finger holes grow by this.
+    #[serde(default)]
+    pub scale: Option<f64>,
+    #[serde(default)]
+    pub group: Option<u32>,
+}
+
+/// Refuse a placement turned by no finite angle, or resized beyond a tenth to ten times.
+fn check_placements(placements: &[Placement]) -> Result<(), ApiError> {
+    require(!placements.is_empty(), "placements must not be empty")?;
+    for p in placements {
+        if !p.rotation_deg.is_finite() {
+            return Err(ApiError::Conflict(format!(
+                "placement of tool {}: rotation_deg {} is not a finite angle",
+                p.tool_id, p.rotation_deg
+            )));
+        }
+        require(
+            p.scale.is_none_or(|s| (0.1..=10.0).contains(&s)),
+            "a placement's scale must be 0.1 to 10",
+        )?;
+    }
+    Ok(())
+}
+
+/// A tool resized about its own origin. Thicknesses, so pocket depths, stay as measured.
+fn scale_tool(tool: &mut sporvaerk_store::Tool, s: f64) {
+    for p in &mut tool.outline {
+        p.x *= s;
+        p.y *= s;
+    }
+    for station in &mut tool.stations {
+        station.u *= s;
+    }
+    for c in &mut tool.finger_holes {
+        c.x *= s;
+        c.y *= s;
+        c.radius *= s;
+        for size in [&mut c.width, &mut c.height, &mut c.corner_radius] {
+            *size = size.map(|v| v * s);
+        }
+    }
 }
 
 /// The query of `POST /api/bins/layout`: `rings=1` answers the rings the cut makes as JSON
@@ -790,6 +955,9 @@ pub struct LayoutRequest {
     /// Material kept between pockets and to the wall, mm. Defaults to 0.
     #[serde(default)]
     pub padding: f64,
+    /// Keep pockets apart. Off leaves them where they were put, overlapping or not.
+    #[serde(default = "default_true")]
+    pub collide: bool,
     #[serde(default)]
     pub cutout_chamfer: f64,
     /// The bin's outer margin, mm: nothing is cut closer to the edge than this. Defaults to
@@ -878,6 +1046,44 @@ fn interior_header(spec: &BinSpec) -> String {
     format!("{min_x:.4}:{min_y:.4}:{max_x:.4}:{max_y:.4}")
 }
 
+/// The widest size a caller may name, mm: the span of the largest bin.
+const MAX_SIZE_MM: f64 = sporvaerk_core::MAX_BIN_GRID_UNITS * sporvaerk_core::GRID_MM;
+/// The widest magnet hole that keeps a 1 mm wall inside the bottom face of a cell's foot, mm.
+const MAX_MAGNET_DIAMETER: f64 = 7.6;
+
+fn require(ok: bool, message: &str) -> Result<(), ApiError> {
+    ok.then_some(())
+        .ok_or_else(|| ApiError::Conflict(message.into()))
+}
+
+fn check_clearance(clearance: f64) -> Result<(), ApiError> {
+    require(
+        (0.0..=MAX_SIZE_MM).contains(&clearance),
+        "clearance is negative or larger than a bin",
+    )
+}
+
+/// Refuse a cut with no size, or one wider than the largest bin, measured as it is cut.
+fn check_cuts<'a>(cuts: impl IntoIterator<Item = &'a sporvaerk_core::Cut>) -> Result<(), ApiError> {
+    let fits = |half: f64| half > 0.0 && half <= MAX_SIZE_MM / 2.0;
+    let ok = cuts.into_iter().all(|c| {
+        let (w, h) = c.half_extents();
+        fits(w) && fits(h)
+    });
+    require(ok, "a notch or channel size is out of range")
+}
+
+/// Refuse a bin too low to take the shallowest pocket the depth rule cuts.
+fn check_height(height_units: f64) -> Result<(), ApiError> {
+    let min = sporvaerk_core::MIN_POCKET_DEPTH_MM;
+    if sporvaerk_geom::max_pocket_depth(height_units) >= min {
+        return Ok(());
+    }
+    Err(ApiError::Conflict(format!(
+        "height_units {height_units} leaves no room for a {min} mm pocket"
+    )))
+}
+
 /// Refuse an outer margin that is negative or not finite: the margin is space kept clear at
 /// the wall, so it cannot be a debt.
 fn check_margin(margin_mm: f64) -> Result<(), ApiError> {
@@ -942,25 +1148,16 @@ async fn nest_bin(
     };
 
     let clearance = body.clearance.unwrap_or(1.0);
+    check_clearance(clearance)?;
     let cutout_depth = body.cutout_depth.unwrap_or(20.0);
+    check_height(body.height_units)?;
     check_padding(body.padding)?;
     check_margin(body.margin_mm)?;
     // the inset rule: the wall/lip rule, or the outer margin when that is larger
     let inset = interior_inset(1.6, body.stacking_lip, body.margin_mm);
 
     // per-tool profile stations, kept alive for the borrow into NestTool
-    let profiles: Vec<Vec<sporvaerk_core::ThicknessStation>> = tools
-        .iter()
-        .map(|t| {
-            t.stations
-                .iter()
-                .map(|s| sporvaerk_core::ThicknessStation {
-                    u: s.u,
-                    thickness_mm: s.thickness_mm,
-                })
-                .collect()
-        })
-        .collect();
+    let profiles: Vec<_> = tools.iter().map(cut_stations).collect();
 
     let nest_inputs: Vec<NestTool> = tools
         .iter()
@@ -998,8 +1195,8 @@ async fn nest_bin(
         .results
         .iter()
         .map(|r| {
-            let mut p = r.pocket.clone();
             let t = tools.iter().find(|t| t.id == r.id);
+            let mut p = with_cross(r.pocket.clone(), t);
             p.depth_override = p.depth_override.or_else(|| {
                 sporvaerk_core::effective_depth_override(None, t.and_then(|t| t.thickness_mm))
             });
@@ -1105,6 +1302,7 @@ fn check_padding(padding: f64) -> Result<(), ApiError> {
 /// otherwise floor it silently at 5 mm (clamp_pocket_depth), which is a wrong depth, not a
 /// refusal — the same rule `set_finger_holes` applies to a finger hole's override.
 fn check_channel_depths(channels: &[sporvaerk_core::Cut]) -> Result<(), ApiError> {
+    check_cuts(channels)?;
     for (i, c) in channels.iter().enumerate() {
         if let Some(d) = c.depth_override
             && (d <= 0.0 || !d.is_finite())
@@ -1122,21 +1320,9 @@ async fn layout_bin(
     Query(q): Query<LayoutQuery>,
     Json(body): Json<LayoutRequest>,
 ) -> Result<Response, ApiError> {
-    if body.height_units <= 0.0 {
-        return Err(ApiError::Conflict("height_units must be positive".into()));
-    }
+    check_height(body.height_units)?;
     check_padding(body.padding)?;
-    if body.placements.is_empty() {
-        return Err(ApiError::Conflict("placements must not be empty".into()));
-    }
-    for p in &body.placements {
-        if !p.rotation_deg.is_finite() {
-            return Err(ApiError::Conflict(format!(
-                "placement of tool {}: rotation_deg {} is not a finite angle",
-                p.tool_id, p.rotation_deg
-            )));
-        }
-    }
+    check_placements(&body.placements)?;
     let named_grid = match (body.grid_x, body.grid_y) {
         (Some(x), Some(y)) => {
             if x <= 0.0 || y <= 0.0 {
@@ -1145,12 +1331,6 @@ async fn layout_bin(
                 ));
             }
             refuse_whole_grid(x, y)?;
-            if !sporvaerk_core::grid_fits(x, y) {
-                return Err(ApiError::Conflict(format!(
-                    "a {}x{} grid is larger than the generator supports",
-                    x, y
-                )));
-            }
             Some((x, y))
         }
         (None, None) => None,
@@ -1165,19 +1345,21 @@ async fn layout_bin(
         let store = state.lock_store()?;
         let mut out = Vec::with_capacity(body.placements.len());
         for p in &body.placements {
-            let t = store.get_tool(p.tool_id)?;
+            let mut t = store.get_tool(p.tool_id)?;
             if t.outline.len() < 3 {
                 return Err(ApiError::Conflict(format!(
                     "tool {} has no outline to place",
                     p.tool_id
                 )));
             }
+            scale_tool(&mut t, p.scale.unwrap_or(1.0));
             out.push(t);
         }
         out
     };
 
     let clearance = body.clearance.unwrap_or(1.0);
+    check_clearance(clearance)?;
     let cutout_depth = body.cutout_depth.unwrap_or(20.0);
 
     // The resolved placements: the caller's centres, after a fit has centred the group.
@@ -1190,14 +1372,7 @@ async fn layout_bin(
     let build = |resolved: &[(i64, f64, f64, f64)]| -> Result<Vec<Pocket>, ApiError> {
         let mut pockets: Vec<Pocket> = Vec::with_capacity(tools.len());
         for (tool, (_, x, y, rot)) in tools.iter().zip(resolved.iter()) {
-            let stations: Vec<sporvaerk_core::ThicknessStation> = tool
-                .stations
-                .iter()
-                .map(|s| sporvaerk_core::ThicknessStation {
-                    u: s.u,
-                    thickness_mm: s.thickness_mm,
-                })
-                .collect();
+            let stations = cut_stations(tool);
             let profile = if stations.is_empty() {
                 None
             } else {
@@ -1224,7 +1399,7 @@ async fn layout_bin(
                     tool.id
                 ))
             })?;
-            pockets.push(pocket);
+            pockets.push(with_cross(pocket, Some(tool)));
         }
         Ok(pockets)
     };
@@ -1251,13 +1426,16 @@ async fn layout_bin(
             // the tool margin: each pocket's footprint (grown by half the padding) stays
             // inside the interior and no two footprints overlap — two tools share the band
             let clamped = build(&resolved)?;
-            let shifts =
+            let shifts = if body.collide {
                 tool_margin_shifts(&clamped, body.padding, Some(interior)).ok_or_else(|| {
                     ApiError::Conflict(format!(
                         "the tools cannot keep a {} mm margin in this bin",
                         body.padding
                     ))
-                })?;
+                })?
+            } else {
+                Vec::new()
+            };
             for (r, (dx, dy)) in resolved.iter_mut().zip(shifts.iter()) {
                 r.1 += dx;
                 r.2 += dy;
@@ -1270,12 +1448,16 @@ async fn layout_bin(
             // (auto_size over the pocket bounds, with the interior inset and the padding).
             let first = build(&resolved)?;
             // separate the pockets by the tool margin before the grid is fitted to them
-            let shifts = tool_margin_shifts(&first, body.padding, None).ok_or_else(|| {
-                ApiError::Conflict(format!(
-                    "the tools cannot keep a {} mm margin",
-                    body.padding
-                ))
-            })?;
+            let shifts = if body.collide {
+                tool_margin_shifts(&first, body.padding, None).ok_or_else(|| {
+                    ApiError::Conflict(format!(
+                        "the tools cannot keep a {} mm margin",
+                        body.padding
+                    ))
+                })?
+            } else {
+                Vec::new()
+            };
             for (r, (dx, dy)) in resolved.iter_mut().zip(shifts.iter()) {
                 r.1 += dx;
                 r.2 += dy;
@@ -1450,12 +1632,18 @@ pub struct BinBody {
     /// Material kept between pockets and to the wall, mm. Defaults to 0.
     #[serde(default)]
     pub padding: f64,
+    /// Keep pockets apart. Off leaves them where they were put, overlapping or not.
+    #[serde(default = "default_true")]
+    pub collide: bool,
     #[serde(default)]
     pub cutout_chamfer: f64,
     /// The bin's outer margin, mm: nothing is cut closer to the edge than this. Defaults to
     /// `DEFAULT_MARGIN_MM`.
     #[serde(default = "default_margin")]
     pub margin_mm: f64,
+    /// Kept with the bin for the UI: the grid stays instead of resizing to its contents.
+    #[serde(default)]
+    pub fixed_size: bool,
     /// Bin-level finger channels, in bin-layout millimetres; each centre is clamped into
     /// the wall keep-out before it is cut.
     #[serde(default)]
@@ -1480,33 +1668,24 @@ fn bin_draft(body: &BinBody) -> Result<BinDraft, ApiError> {
             "grid_x, grid_y and height_units must be positive".into(),
         ));
     }
+    check_height(body.height_units)?;
+    check_clearance(body.clearance.unwrap_or(1.0))?;
     refuse_whole_grid(grid_x, grid_y)?;
-    if !sporvaerk_core::grid_fits(grid_x, grid_y) {
-        return Err(ApiError::Conflict(format!(
-            "a {}x{} grid is larger than the generator supports",
-            grid_x, grid_y
-        )));
-    }
     check_padding(body.padding)?;
     check_margin(body.margin_mm)?;
-    if body.placements.is_empty() {
-        return Err(ApiError::Conflict("placements must not be empty".into()));
-    }
-    let mut placements = Vec::with_capacity(body.placements.len());
-    for p in &body.placements {
-        if !p.rotation_deg.is_finite() {
-            return Err(ApiError::Conflict(format!(
-                "placement of tool {}: rotation_deg {} is not a finite angle",
-                p.tool_id, p.rotation_deg
-            )));
-        }
-        placements.push(StoredPlacement {
+    check_placements(&body.placements)?;
+    let placements = body
+        .placements
+        .iter()
+        .map(|p| StoredPlacement {
             tool_id: p.tool_id,
             x_mm: p.x_mm,
             y_mm: p.y_mm,
             rotation_deg: p.rotation_deg.rem_euclid(360.0),
-        });
-    }
+            scale: p.scale,
+            group: p.group,
+        })
+        .collect();
     Ok(BinDraft {
         name: body.name.trim().to_string(),
         grid_x,
@@ -1519,6 +1698,8 @@ fn bin_draft(body: &BinBody) -> Result<BinDraft, ApiError> {
         cutout_chamfer: body.cutout_chamfer,
         padding: body.padding,
         margin_mm: body.margin_mm,
+        fixed_size: body.fixed_size,
+        collide: body.collide,
         placements,
         channels: body.channels.clone(),
         labels: body
@@ -1601,7 +1782,19 @@ async fn generate_bin(Json(body): Json<GenerateBin>) -> Result<Response, ApiErro
             "grid_x, grid_y and height_units must be positive".into(),
         ));
     }
+    check_height(body.spec.height_units)?;
     refuse_whole_grid(body.spec.grid_x, body.spec.grid_y)?;
+    let spec = &body.spec;
+    // a magnet hole stays inside the foot's bottom face and inside the base
+    let size_ok = |v: f64, max: f64| v > 0.0 && v <= max;
+    require(
+        !spec.magnets
+            || (size_ok(spec.magnet_diameter, MAX_MAGNET_DIAMETER)
+                && size_ok(spec.magnet_depth, sporvaerk_geom::shell::GF_BASE_HEIGHT)),
+        "the magnet size is out of range",
+    )?;
+    let holes = body.pockets.iter().flat_map(|p| &p.finger_holes);
+    check_cuts(holes.chain(&spec.channels))?;
     let bin =
         build_bin(&body.spec, &body.pockets).map_err(|e| ApiError::Internal(e.to_string()))?;
     let (stl, watertight) = bin
@@ -1639,6 +1832,7 @@ pub fn api_router(state: AppState) -> Router {
         .route("/api/tools/trash/empty", post(empty_trash))
         .route("/api/tools/{id}", get(get_tool).delete(delete_tool))
         .route("/api/tools/{id}/trash", post(trash_tool))
+        .route("/api/tools/{id}/versions", post(new_version))
         .route("/api/tools/{id}/restore", post(restore_tool))
         .route("/api/tools/{id}/name", post(rename_tool))
         .route("/api/tools/{id}/thickness-profile", post(set_profile))
@@ -1646,6 +1840,14 @@ pub fn api_router(state: AppState) -> Router {
         .route("/api/tools/{id}/finger-holes", post(set_finger_holes))
         .route("/api/tools/{id}/turn", post(turn_tool))
         .route("/api/tools/{id}/straighten", post(straighten_tool))
+        .route("/api/tools/{id}/photos", get(photos::list))
+        .route(
+            "/api/tools/{id}/photos/{view}",
+            get(photos::get_one)
+                .put(photos::put_one)
+                .delete(photos::delete_one)
+                .layer(photos::photo_limit()),
+        )
         .route("/api/bins/generate", post(generate_bin))
         .route("/api/tools/{id}/bin", post(bin_for_tool))
         .route("/api/bins/nest", post(nest_bin))
@@ -1664,7 +1866,10 @@ pub fn api_router(state: AppState) -> Router {
             "/api/bins/{id}",
             get(get_bin).put(replace_bin).delete(delete_bin),
         )
-        .route("/api/traces", post(trace_api::create_trace))
+        .route(
+            "/api/traces",
+            post(trace_api::create_trace).layer(photos::photo_limit()),
+        )
         .route(
             "/api/traces/{id}",
             get(trace_api::get_trace).delete(trace_api::delete_trace),
@@ -1677,6 +1882,7 @@ pub fn api_router(state: AppState) -> Router {
         )
         .route("/api/traces/{id}/trace", post(trace_api::trace))
         .route("/api/traces/{id}/mask", get(trace_api::mask_preview))
+        .route("/api/traces/{id}/photo", get(trace_api::photo))
         .route("/api/traces/{id}/outline", post(trace_api::set_outline))
         .route("/api/traces/{id}/smooth", post(trace_api::smooth))
         .route("/api/traces/{id}/to-tool", post(trace_api::to_tool))
@@ -1764,6 +1970,46 @@ async fn serve_ui(dir: &PathBuf, method: &axum::http::Method, uri: &Uri) -> Resp
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_known_underside_sets_where_the_floor_sits() {
+        let station = |u, thickness_mm| Station { u, thickness_mm };
+        let tool = |under: Vec<f64>| Tool {
+            id: 1,
+            name: "hammer".into(),
+            thickness_mm: None,
+            stations: vec![station(0.0, 10.0), station(1.0, 30.0)],
+            outline: Vec::new(),
+            profile_axis_deg: None,
+            profile_step_mm: None,
+            profile_shape: Some(ProfileShape {
+                under,
+                ..Default::default()
+            }),
+            smoothed: true,
+            smooth_level: 0.5,
+            finger_holes: Vec::new(),
+            purged: false,
+            trace_id: None,
+            family: 1,
+            version: 1,
+            frame_deg: 0.0,
+        };
+        let depths = |under| {
+            let stations = cut_stations(&tool(under));
+            let top = stations.iter().map(|s| s.thickness_mm).fold(0.0, f64::max);
+            stations
+                .iter()
+                .map(|s| sporvaerk_core::depth_at(s.thickness_mm, top))
+                .collect::<Vec<_>>()
+        };
+        // lying flat on its back: one level floor, the thin end does not hang in the air
+        assert_eq!(depths(vec![5.0, 5.0]), vec![30.0, 30.0]);
+        // a thin end held off the ground by the shape keeps its floor that much higher
+        assert_eq!(depths(vec![10.0, 0.0]), vec![20.0, 30.0]);
+        // nothing known: symmetric about the middle, as before
+        assert_eq!(depths(Vec::new()), vec![20.0, 30.0]);
+    }
+
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
@@ -2493,6 +2739,53 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::CREATED);
         created["id"].as_i64().unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_one_tool_fit_leaves_room_for_the_clearance() {
+        // 31 mm fits one cell bare; its 33 mm pocket does not fit the 31.5 mm interior
+        let app = app();
+        let id = create_outlined(&app, "a", 31.0, 20.0).await;
+        let res = app
+            .oneshot(
+                Request::post(format!("/api/tools/{id}/bin"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.headers().get("x-sporvaerk-grid").unwrap(), "2x1");
+    }
+
+    #[tokio::test]
+    async fn a_bin_too_low_for_the_shallowest_pocket_is_refused() {
+        let body = serde_json::json!({ "grid_x": 1.0, "grid_y": 1.0, "height_units": 1.0 });
+        let (status, _) = send(&app(), "POST", "/api/bins/generate", Some(body)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn an_oversized_grid_or_a_bad_size_is_refused() {
+        let app = app();
+        for (key, value) in [
+            ("grid_x", serde_json::json!(30)),
+            ("magnet_diameter", serde_json::json!(8)),
+            (
+                "channels",
+                serde_json::json!([{ "x": 21, "y": 21, "radius": 0 }]),
+            ),
+        ] {
+            let mut body = serde_json::json!({ "grid_x": 1, "grid_y": 1, "height_units": 4 });
+            body[key] = value;
+            let (status, _) = send(&app, "POST", "/api/bins/generate", Some(body)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{key}");
+        }
+        let id = create_outlined(&app, "a", 40.0, 20.0).await;
+        for query in ["clearance=-1", "grid_x=30"] {
+            let uri = format!("/api/tools/{id}/bin?{query}");
+            let (status, _) = send(&app, "POST", &uri, None).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{query}");
+        }
     }
 
     #[tokio::test]
@@ -5350,10 +5643,15 @@ mod tests {
         let again = sporvaerk_core::plumb::plumb_rotation(&ring, &[]);
         assert!(again.abs() < 0.05, "plumb after straightening: {again}");
 
+        // the straightened shape is a new version; the tilted one is kept as it was
+        let next = v["tool"]["id"].as_i64().unwrap();
+        assert_ne!(next, id as i64);
+        assert_eq!(v["tool"]["version"], 2);
+
         // straightening a plumb outline does nothing and says so
         let (status, bytes) = post_json(
             &app,
-            &format!("/api/tools/{id}/straighten"),
+            &format!("/api/tools/{next}/straighten"),
             serde_json::json!({}),
         )
         .await;
@@ -5364,7 +5662,7 @@ mod tests {
         // turn by 90 degrees: the 100 x 20 bar becomes 20 x 100, centred on its box
         let (status, bytes) = post_json(
             &app,
-            &format!("/api/tools/{id}/turn"),
+            &format!("/api/tools/{next}/turn"),
             serde_json::json!({ "deg": 90.0 }),
         )
         .await;

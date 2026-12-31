@@ -1,16 +1,16 @@
-//! Mask to outlines: the saliency mask's outer borders and holes, smoothed, in millimetres.
+//! Mask to outlines: the saliency mask's outer borders and holes, reduced, in millimetres.
 //!
 //! The mask is closed then opened (3×3), its borders are found with imageproc's Suzuki–Abe
 //! contour tracer (which labels each border an outer border or a hole), regions under the
-//! minimum area are dropped, and each surviving ring is smoothed at the caller's level with
-//! the pocket's own rule (`sporvaerk_core::smooth::smooth_ring`). The result is an outline in
-//! millimetres centred on its own bounding box — the tool's own frame.
+//! minimum area are dropped, and each surviving ring is reduced at the caller's level to
+//! vertices a person can drag (`sporvaerk_core::smooth::editable_ring`). The result is an
+//! outline in millimetres centred on its own bounding box — the tool's own frame.
 
 use image::GrayImage;
 use imageproc::contours::{BorderType, find_contours};
 use serde::{Deserialize, Serialize};
 use sporvaerk_core::Point;
-use sporvaerk_core::smooth::smooth_ring;
+use sporvaerk_core::smooth::{editable_line, editable_ring};
 use sporvaerk_core::symmetry::{SymmetryError, SymmetryInfo, enforce_symmetry};
 
 /// One traced tool: its outer ring and any interior holes, in millimetres, centred on the
@@ -49,7 +49,7 @@ impl std::fmt::Display for TraceOutlineError {
 impl std::error::Error for TraceOutlineError {}
 
 /// Trace outlines from a mask: rings in pixels, converted to millimetres by `mm_per_px`,
-/// enforced mirror-symmetric then smoothed at `level` (0..1) with the pocket's own rule, and
+/// reduced at `level` (0..1), with `symmetrize` on one averaged half that is mirrored, and
 /// centred on each outline's bounding box. Regions whose area is below `min_area_px` are
 /// dropped. With `symmetrize` off the trace is unchanged.
 pub fn trace_mask(
@@ -63,7 +63,7 @@ pub fn trace_mask(
 }
 
 /// As `trace_mask`, but with the plumb rotation FIXED to `aligned` degrees when given instead
-/// of measured on the smoothed ring. A re-smooth passes the angle stored at the trace so the
+/// of measured on the reduced ring. A re-smooth passes the angle stored at the trace so the
 /// same mask cannot come back at a different angle when the smoothing level moves.
 pub fn trace_mask_with(
     mask: &GrayImage,
@@ -93,8 +93,8 @@ pub fn trace_mask_with(
         if ring_area(ring).abs() < min_area_px {
             continue;
         }
-        // Work in millimetres: the smoothing tolerance is absolute (0.3 + 1.2 * level mm),
-        // never scaled by the photo's resolution.
+        // Work in millimetres: the tolerance and spacing are absolute, never scaled by the
+        // photo's resolution.
         let mm: Vec<Point> = ring
             .iter()
             .map(|p| Point {
@@ -103,37 +103,17 @@ pub fn trace_mask_with(
             })
             .collect();
         let ring_mm = closed_ring(mm);
-        // Symmetry first, smoothing second: smoothing a symmetric ring keeps the symmetry
-        // (~0.998), symmetrising a smoothed ring drifts.
-        let (ring_mm, symmetry) = if symmetrize {
-            let s = enforce_symmetry(&ring_mm).map_err(TraceOutlineError::Symmetry)?;
+        let (smoothed, symmetry) = if symmetrize {
+            let s = enforce_symmetry(&ring_mm, |half| editable_line(half, level))
+                .map_err(TraceOutlineError::Symmetry)?;
             (s.ring, Some(s.info))
         } else {
-            (ring_mm, None)
+            (editable_ring(&ring_mm, level), None)
         };
-        let mut smoothed = smooth_ring(&ring_mm, level);
-        // the smoothing walks off the axis a little (0.991 self-mirror IoU on the pliers
-        // fixture); a second pass about the SAME axis restores exact symmetry without
-        // refitting, so the displayed ring is exactly the mirror the user asked for
-        if let Some(info) = symmetry {
-            // the ring is still in photo millimetres here and the axis was fitted on that
-            // same ring, so the reported axis applies as-is; the translate to the outline
-            // frame happens once, at the end
-            let axis = sporvaerk_core::symmetry::Axis {
-                angle_deg: info.angle_deg,
-                through: info.through,
-            };
-            smoothed = sporvaerk_core::symmetry::enforce_about(
-                &smoothed,
-                &axis,
-                sporvaerk_core::smooth::CLEAN_TOLERANCE_MM,
-            )
-            .map_err(TraceOutlineError::Symmetry)?;
-        }
-        if smoothed.len() < 4 {
+        if smoothed.len() < 3 {
             continue;
         }
-        // the holes in photo millimetres (smoothed), before the plumb rotation turns them
+        // the holes in photo millimetres (reduced), before the plumb rotation turns them
         let hole_rings: Vec<Vec<Point>> = holes_of[i]
             .iter()
             .filter_map(|&h| contours.get(h))
@@ -150,12 +130,12 @@ pub fn trace_mask_with(
                         y: p.y as f64 * mm_per_px,
                     })
                     .collect();
-                smooth_ring(&closed_ring(mm), level)
+                editable_ring(&closed_ring(mm), level)
             })
-            .filter(|h| h.len() >= 4)
+            .filter(|h| h.len() >= 3)
             .collect();
         // straighten the long axis onto the nearer of horizontal and vertical: the area-moment
-        // estimator of `sporvaerk_core::plumb`, measured on the smoothed ring (holes subtracted)
+        // estimator of `sporvaerk_core::plumb`, measured on the reduced ring (holes subtracted)
         let aligned = aligned
             .unwrap_or_else(|| sporvaerk_core::plumb::plumb_rotation(&smoothed, &hole_rings));
         let rotate = |pts: &[Point]| -> Vec<Point> {
@@ -206,7 +186,7 @@ pub fn trace_mask_with(
                     })
                     .collect::<Vec<Point>>()
             })
-            .filter(|h| h.len() >= 4)
+            .filter(|h| h.len() >= 3)
             .collect();
         // the axis is reported in the outline's own frame (centred on its bounding box)
         let symmetry = symmetry.map(|mut s| {
@@ -315,7 +295,7 @@ fn ring_area(ring: &[[f64; 2]]) -> f64 {
 }
 
 /// A contour tracer can revisit the pixel it started on: drop consecutive duplicates and a
-/// repeated closing point, so the ring is a simple polygon for the smoother.
+/// repeated closing point, so the ring is a simple polygon to reduce.
 fn closed_ring(ring: Vec<Point>) -> Vec<Point> {
     let same = |a: &Point, b: &Point| (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9;
     let mut out: Vec<Point> = Vec::with_capacity(ring.len());
@@ -344,6 +324,118 @@ fn span_points(pts: &[Point], axis: usize) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sporvaerk_core::smooth::{TRACE_MAX_EDGE_MM, TRACE_MIN_SPACING_MM};
+
+    fn assert_edge_lengths(ring: &[Point]) {
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let edge = (a.x - b.x).hypot(a.y - b.y);
+            assert!(
+                (TRACE_MIN_SPACING_MM - 1e-9..=TRACE_MAX_EDGE_MM + 1e-9).contains(&edge),
+                "edge {edge} mm"
+            );
+        }
+    }
+
+    const HANDLE_MM_PER_PX: f64 = 0.25;
+
+    /// A 200 mm handle, 30 mm wide, with 2 mm corner radii and sides bowed out by 0.8 mm.
+    fn handle_mask() -> GrayImage {
+        GrayImage::from_fn(200, 880, |px, py| {
+            let x = (px as f64 * HANDLE_MM_PER_PX - 25.0).abs();
+            let y = (py as f64 * HANDLE_MM_PER_PX - 110.0).abs();
+            let half = 15.0 + 0.8 * (1.0 - (y / 100.0).powi(2));
+            let (dx, dy) = (x - (half - 2.0), y - 98.0);
+            let inside = x <= half && y <= 100.0 && (dx <= 0.0 || dy <= 0.0 || dx.hypot(dy) <= 2.0);
+            image::Luma([if inside { 255 } else { 0 }])
+        })
+    }
+
+    /// A straightened ring lies where the mask does once turned back about the photo's corner:
+    /// the contract the trace view draws by.
+    #[test]
+    fn a_straightened_ring_turns_back_onto_the_mask() {
+        // a 40 x 160 px bar leaning 10 degrees, well away from the corner
+        let (s, c) = 10f64.to_radians().sin_cos();
+        let mask = GrayImage::from_fn(400, 400, |px, py| {
+            let (dx, dy) = (px as f64 - 260.0, py as f64 - 200.0);
+            let (u, v) = (dx * c + dy * s, dy * c - dx * s);
+            image::Luma([if u.abs() <= 20.0 && v.abs() <= 80.0 {
+                255
+            } else {
+                0
+            }])
+        });
+        let out = trace_mask(&mask, 0.5, 100.0, 0.5, false).unwrap();
+        let o = &out[0];
+        assert!(
+            (o.aligned_deg + 10.0).abs() < 1.0,
+            "straightened by {}",
+            o.aligned_deg
+        );
+        let back: Vec<Point> = o
+            .points
+            .iter()
+            .map(|p| {
+                let at = Point {
+                    x: p.x + o.origin_mm[0],
+                    y: p.y + o.origin_mm[1],
+                };
+                sporvaerk_core::plumb::rotate_point(at, -o.aligned_deg)
+            })
+            .collect();
+        let (min_x, max_x) = span_points(&back, 0);
+        let (min_y, max_y) = span_points(&back, 1);
+        // centred on the bar in the photo: (260, 200) px at 0.5 mm a pixel
+        assert!(
+            ((min_x + max_x) / 2.0 - 130.0).abs() < 1.0,
+            "x {min_x} {max_x}"
+        );
+        assert!(
+            ((min_y + max_y) / 2.0 - 100.0).abs() < 1.0,
+            "y {min_y} {max_y}"
+        );
+        // unturned, the same numbers sit well off the bar
+        assert!((o.origin_mm[0] - 130.0).abs() > 10.0, "{:?}", o.origin_mm);
+    }
+
+    fn trace_handle(mask: &GrayImage, level: f64) -> Outline {
+        let mut out = trace_mask(mask, HANDLE_MM_PER_PX, 100.0, level, false).unwrap();
+        assert_eq!(out.len(), 1, "one region");
+        out.remove(0)
+    }
+
+    #[test]
+    fn a_traced_ring_has_no_clusters_and_no_bare_sides() {
+        let mask = handle_mask();
+        for level in [0.0, 0.5, 1.0] {
+            assert_edge_lengths(&trace_handle(&mask, level).points);
+        }
+    }
+
+    #[test]
+    fn a_traced_ring_follows_the_mask_edge() {
+        let mask = handle_mask();
+        let o = trace_handle(&mask, 0.5);
+        for p in &find_contours::<i32>(&mask)[0].points {
+            let x = p.x as f64 * HANDLE_MM_PER_PX - o.origin_mm[0];
+            let y = p.y as f64 * HANDLE_MM_PER_PX - o.origin_mm[1];
+            let off = o
+                .points
+                .iter()
+                .zip(o.points.iter().cycle().skip(1))
+                .map(|(a, b)| {
+                    let (dx, dy) = (b.x - a.x, b.y - a.y);
+                    let t =
+                        (((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                    (x - a.x - t * dx).hypot(y - a.y - t * dy)
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                off <= 0.6,
+                "mask edge ({x}, {y}) is {off} mm from the outline"
+            );
+        }
+    }
 
     fn mask_with_rect(w: u32, h: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> GrayImage {
         let mut m = GrayImage::new(w, h);
@@ -481,7 +573,8 @@ mod tests {
             through: info.through,
         };
         let self_iou = sporvaerk_core::symmetry::self_mirror_iou(&sym[0].points, &axis);
-        assert!(self_iou > 0.999, "symmetry after smoothing: {self_iou}");
+        assert!(self_iou >= 0.999, "symmetry after reduction: {self_iou}");
+        assert_edge_lengths(&sym[0].points);
         let pw = outline_box_of(&plain[0].points);
         let sw = outline_box_of(&sym[0].points);
         assert!((sw - pw).abs() < 2.0, "width within 2 mm: {sw} vs {pw}");

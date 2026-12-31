@@ -192,7 +192,8 @@ limits scale with the model.
 
 The Trace step MUST let the user zoom the uploaded photo about the cursor with the wheel, from
 fit (100%) up to 800%, pan it by dragging, and reset to fit, with the current zoom shown as a
-percentage and the view clamped so no gap appears inside the frame. Zooming about a point MUST
+percentage. A drag anywhere but on a handle MUST pan at any zoom, keeping at least a quarter of the
+frame covered by the photo. Zooming about a point MUST
 leave the image point under it stationary.
 
 #### Scenario: Zooming about the cursor keeps the image point under it still
@@ -207,10 +208,10 @@ leave the image point under it stationary.
 - **WHEN** the user zooms out below fit, or in past the ceiling
 - **THEN** the scale stops at 1 and 8 respectively, and at 100% the transform is the identity
 
-#### Scenario: Panning stops at the content edges
+#### Scenario: Panning keeps the photo in reach
 
-- **WHEN** the view is panned past an edge of the photo at any zoom
-- **THEN** the transform stops with that edge flush to the frame, never showing a gap
+- **WHEN** the view is dragged far off at any zoom
+- **THEN** the transform stops while a quarter of the frame still shows the photo
 
 #### Scenario: A handle drag does not pan the photo
 
@@ -307,15 +308,18 @@ candidates and the time the trace took, and MUST pick the largest candidate by d
 - **WHEN** the trace request fails
 - **THEN** the error is shown beside the button and no outline is drawn
 
-### Requirement: Confirming the scale traces the tool at once
+### Requirement: One button scales and traces
 
-Applying a paper scale or a caliper scale MUST post the scale and then trace with the chosen
-model without another click, and the action buttons MUST read as working while both run. The
-trace MUST NOT start when the scale request itself fails.
+There MUST be no separate apply-scale control. **Generate Traces**, shown for a front photo alone
+as well as with sides, MUST post the paper or caliper scale and then trace with the chosen model.
+A traced front MUST be scaled and traced again only when its scale points have moved, after asking
+about any edits to its outline. The trace model MUST be chosen in the Trace section outside any
+fold, and the choice kept in the browser. The trace MUST NOT start when the scale request itself
+fails.
 
 #### Scenario: One click after the corners
 
-- **WHEN** four corners are set and Apply paper scale is clicked
+- **WHEN** four corners are set and Generate Traces is clicked
 - **THEN** the scale is stored, the trace runs in the same action, and the candidate list, the
   mask and the outline appear
 
@@ -344,7 +348,7 @@ wash under the outline rings, and MUST offer a checkbox that hides and shows it.
 
 The scale view and the traced result view MUST both zoom about the cursor and pan, keep
 separate zoom and pan state so switching views is lossless, zoom by 1.15 per notch over 50 % to
-2000 %, and centre the photo when zoomed below fit.
+2000 %, and pan at every zoom, below fit too.
 
 #### Scenario: Zoom survives a tab switch
 
@@ -464,11 +468,10 @@ scale.
 - **THEN** the UI posts only the photo, opens the trace step on the paper corners view with the
   detected corners placed, and no `/sheet` or `/trace` request is made
 
-#### Scenario: Confirming the corners starts the trace
+#### Scenario: Confirming the corners posts the scale
 
-- **WHEN** the user clicks Apply paper scale
-- **THEN** the UI posts `/sheet` with the corners and then `/trace`, and shows the traced
-  result
+- **WHEN** the user clicks Generate Traces
+- **THEN** the UI posts `/sheet` with the corners, then `/trace`
 
 ### Requirement: A press near a point grabs that point, not the view
 
@@ -501,10 +504,24 @@ on the point last pressed or focused, whatever element holds focus.
 - **WHEN** the user presses inside a point's reach and then presses ArrowRight
 - **THEN** that point moves 0.5 mm in x
 
+### Requirement: Several points move and turn together
+
+In Edit mode, Ctrl+A, Ctrl or Shift+click on a point, and Ctrl or Shift+drag on the photo MUST
+select several points. A selection of two or more MUST show its box with a round turn handle:
+dragging a selected point or inside the box MUST move them together, and dragging the handle MUST
+turn them about the box's centre (Shift in 15° steps). Each drag MUST be one undo step. A click on
+bare photo or Esc MUST clear the selection.
+
+#### Scenario: The whole outline is lined up with the photo
+
+- **WHEN** the user presses Ctrl+A, drags a point, then drags the round handle
+- **THEN** every point moves by the drag, then turns about the middle of the box
+
 ### Requirement: The point editor's shortcuts map to its actions
 
-`V` and `A` MUST select Edit mode, `X` Remove point, `Del` and `Backspace` MUST remove
-the selected point, the arrows MUST nudge it 0.5 mm (2 mm with Shift), `Ctrl+Z` MUST undo,
+`V` and `A` MUST select Edit mode, `X` Remove point, `Ctrl+A` MUST select every point, `Del` and
+`Backspace` MUST remove the selected points, the arrows MUST nudge them 0.5 mm (2 mm with Shift),
+`Ctrl+Z` MUST undo,
 `Ctrl+Shift+Z` and `Ctrl+Y` MUST redo, `Esc` MUST close the shortcut list, else clear the
 selection, else return to Edit mode, and `?` MUST show or hide the list.
 
@@ -672,16 +689,20 @@ symmetry flip or picking another candidate MUST clear the edit.
 
 ### Requirement: Generate bin stores the ring and opens its bin in one click
 
-While an outline is traced and picked, the inspector MUST offer one primary control, **Generate
-bin →**, which flushes any pending edit, stores the traced ring as the next free `tool N`, builds
-its bin with the backend defaults and opens the bin view on the result. With no outline picked
-the control MUST NOT be offered.
+With a picked outline, the inspector MUST offer one **Generate bin** control that stores the traced ring and typed name, thickness, and backend-default bin, then opens and saves the bin with only the new tool ticked and active. Pending edits MUST be flushed first; leftover Home selections MUST NOT enter the bin. Without a picked outline, the control MUST NOT appear.
 
 #### Scenario: The picked outline goes on to the bin in one click
 
 - **WHEN** a trace has answered and the user presses Generate bin
-- **THEN** the tool is stored as `tool N`, its bin is requested with the backend defaults, and
-  the bin view opens showing the bin the API answered
+- **THEN** the tool is stored as `tool N`, its bin is built with the backend defaults, the bin
+  view opens with only `tool N` ticked and active, and the bin is stored via `POST /api/bins`
+  without further input
+
+#### Scenario: Leftover Home state does not leak into trace handoff
+
+- **WHEN** a previous Home new-bin or saved-bin start existed before the user finishes a trace
+  with Generate bin
+- **THEN** the opened and saved bin contains only the newly traced tool
 
 #### Scenario: Nothing picked offers no hand-off
 
@@ -715,31 +736,38 @@ watertightness MUST be the `x-sporvaerk-*` header values, never computed in the 
 
 #### Scenario: A quarter turn rotates the pocket
 
-- **WHEN** the user presses the rotate handle
+- **WHEN** the user drags the rotate handle a quarter of the way round
 - **THEN** the placement's rotation goes up by 90 degrees, is posted, and the drawn pocket and
   the 3D mesh both show the turned tool
 
 ### Requirement: Several tools share the layout plane
 
-The board MUST hold a list of placements, show how many tools are on it, and offer a `+ <name>`
-control for every stored tool not yet placed. A placed tool MUST be removable from the plane. An
-empty board MUST show the placeholder again and MUST delete its stored bin.
+The board MUST list placements and count. **Tools** MUST list the bin's own tools (those on the board, and any taken off since the bin was opened), each once with a − number + count of its copies; every other outline tool (at least three points) MUST wait behind **Import scanned tools**, a searchable pick list that adds one copy of each chosen tool; Board MUST have no + <name> chips. Raising the count MUST add and auto-fit; lowering it MUST remove the newest copy. Clicking a row MUST place an unplaced tool and activate it for per-tool settings, with distinct active and ticked states. An empty board MUST show the placeholder and delete its stored bin by id.
 
 #### Scenario: A second tool joins the board
 
-- **WHEN** the user presses `+ tool 2` on a board holding one tool
-- **THEN** the plane draws two pockets and one layout request is made with no `grid_x` or `grid_y`
+- **WHEN** the user ticks `tool 2` in the Tools section on a board holding `tool 1`
+- **THEN** the plane draws two pockets, one layout request is made with no `grid_x` or
+  `grid_y`, and the Board group shows no `+ <name>` buttons
 
-#### Scenario: The last tool leaves the board
+#### Scenario: Clicking an unplaced row loads and activates it
 
-- **WHEN** the user removes the only placed tool
-- **THEN** no layout request is sent, the stored bin is deleted, the mesh is cleared and the
-  placeholder is shown
+- **WHEN** `tool 2` is unticked and the user clicks `tool 2`'s row in the Tools section
+- **THEN** `tool 2` becomes ticked and active, is added to the current board with an auto-fit,
+  and `tool 1` remains on the board
 
 #### Scenario: A tool already on the board is not added twice
 
-- **WHEN** the user presses `+ <name>` for a tool already placed
-- **THEN** the board is unchanged
+- **WHEN** both `tool 1` and `tool 2` are ticked with `tool 1` active and the user clicks
+  `tool 2`'s row in the Tools section
+- **THEN** `tool 2` stays placed once, becomes active (visually distinct from `tool 1`'s
+  ticked-only row), and no layout or bin-list request is sent
+
+#### Scenario: The last tool leaves the board
+
+- **WHEN** the user unticks (or removes on the plane) the only placed tool
+- **THEN** no layout request is sent, the stored bin is deleted by id, the mesh is cleared and
+  the placeholder is shown
 
 ### Requirement: An added tool fits the grid and a drag keeps it
 
@@ -775,17 +803,17 @@ interior keep-out MUST be drawn. A stale answer MUST NOT replace a newer board.
 
 ### Requirement: Each placed tool carries its own handles
 
-Every placed tool MUST have a turn handle and a remove handle anchored to that tool's own
-bounding box, so two tools on one board never share a handle. Dragging the turn handle MUST
+A lone selected item's box MUST turn with it, with its turn handle above the box's own top and
+the resize handle at its corner; a box round several items stays upright. While an item turns
+or resizes its whole outline MUST be drawn, past the walls too, until the bin refits. Dragging the turn handle MUST
 turn the tool to any angle, snapping to the nearest quarter turn (0, 90, 180, 270 degrees)
-within 2 degrees of it unless Shift is held, and MUST show the angle in degrees while the drag
-runs. A click on the handle MUST turn it a quarter turn.
+within 2 degrees of it unless Shift or Ctrl is held, and MUST show the angle in degrees while the drag
+runs. A click on the handle MUST NOT turn it.
 
-#### Scenario: Two tools carry two handle pairs
+#### Scenario: Only the selected tool carries a handle
 
-- **WHEN** two tools are placed side by side
-- **THEN** the document has one `rotate-<id>` and one `remove-<id>` per tool, each beside its
-  own pocket
+- **WHEN** two tools are placed side by side and one is selected
+- **THEN** the document has one `rotate-<id>`, on that tool
 
 #### Scenario: A turn handle drags to any angle
 
@@ -795,17 +823,17 @@ runs. A click on the handle MUST turn it a quarter turn.
 #### Scenario: A turn snaps inside the 7-degree window
 
 - **WHEN** the dragged turn comes to 89 degrees
-- **THEN** the rotation is 90 degrees; at 83 degrees it stays 83; with Shift held 89 stays 89
+- **THEN** the rotation is 90 degrees; at 83 degrees it stays 83; with Shift held 83 becomes 90
 
 #### Scenario: The turn reads out in degrees while dragging
 
 - **WHEN** the user drags the turn handle
 - **THEN** the plane shows the rotation in whole degrees (e.g. `90°`) until the pointer is released
 
-#### Scenario: A click on the turn handle turns a quarter turn
+#### Scenario: A click on the turn handle does nothing
 
 - **WHEN** the user presses and releases the turn handle without moving
-- **THEN** the tool turns 90 degrees
+- **THEN** the tool's rotation is unchanged
 
 ### Requirement: A dropped tool snaps to the chosen step
 
@@ -869,25 +897,28 @@ other board action (drag, turn, add, remove, Fit grid) MUST flush the pending bu
 
 ### Requirement: Selecting a tool opens its stored bin
 
-Selecting a tool MUST ask `GET /api/bins?tool_id={id}`. With a row, the plane MUST adopt its
-grid, placements and options and rebuild the mesh with the grid named. With none it MUST start a
-fresh board holding that tool alone. Nothing MUST be written on load.
+Opening a tool card from the Home library MUST ask `GET /api/bins?tool_id={id}`. With a stored
+row, the plane MUST adopt its grid, placements and options and rebuild the mesh with the grid
+named. With none it MUST start a fresh board holding that tool alone. Nothing MUST be written
+on open. Selecting a tool row inside an already-open bin view MUST NOT load that tool's stored
+bin or replace the current board.
 
 #### Scenario: A stored bin comes back on reload
 
-- **WHEN** a tool with a stored bin is opened after a reload
+- **WHEN** a tool card with a stored bin is opened from the Home library
 - **THEN** the plane shows its placements and grid and the mesh is rebuilt from them, with no
   write request
 
 #### Scenario: A tool with no stored bin starts fresh
 
-- **WHEN** a tool the store has no bin for is opened
+- **WHEN** a tool card the store has no bin for is opened from the Home library
 - **THEN** the board holds that tool alone at the centre and nothing is written
 
 #### Scenario: Selecting another tool does not merge boards
 
-- **WHEN** the board holds two tools and another tool is selected
-- **THEN** the plane shows that tool's own board, not the previous one plus the new tool
+- **WHEN** a bin is open and the user clicks another tool's row in the drawer's Tools section
+- **THEN** the current board is not replaced by that tool's other stored bins (opening a
+  different tool from Home replaces the board instead of merging)
 
 ### Requirement: A board change is stored about 400 ms after it lands
 
@@ -906,16 +937,6 @@ dropped.
 
 - **WHEN** a stored bin is opened and nothing is changed
 - **THEN** no `POST` or `PUT` to `/api/bins` is made
-
-### Requirement: New bin discards the board
-
-**New bin** MUST delete the stored row, clear the placements and the mesh and show the
-placeholder. With no stored row it MUST only clear the board.
-
-#### Scenario: New bin deletes the stored bin
-
-- **WHEN** the user presses New bin on a saved board
-- **THEN** `DELETE /api/bins/{id}` is made, the board is empty and the placeholder is shown
 
 ### Requirement: One press edits: a point moves, the ring inserts
 
@@ -1142,12 +1163,7 @@ remain in the scene.
 
 ### Requirement: The bin view's parameters live in a collapsible drawer
 
-The bin view MUST render a **Bin settings** drawer on the left of the 2D layout and the 3D
-view, collapsing to a narrow rail by one toggle, holding the bin's parameters as collapsible
-groups (Tools, Dimensions, Cutout, Base, Board, Tool). Each group's summary MUST state its
-resolved value while collapsed, and the drawer MUST NOT show a group's controls while that
-group is closed. It MUST NOT carry a textarea of raw outline points, thickness stations or a
-depth step.
+The bin view MUST show a **Bin settings** drawer left of the 2D layout and 3D view, collapsible to a narrow rail with one toggle. It MUST contain **Tools** and collapsible Dimensions, Cutout, Base, Board, and Tool groups. Closed groups MUST show their resolved value without controls. The drawer MUST NOT contain textareas for outline points or thickness stations; stations and depth step MUST be rows under Advanced.
 
 #### Scenario: One toggle collapses the drawer and frees the panes
 
@@ -1164,36 +1180,30 @@ depth step.
 #### Scenario: The open groups are the parameters that are always relevant
 
 - **WHEN** a tool's bin view opens
-- **THEN** Dimensions, Cutout, Base, Board and Tool are open, so the channel rows and the
-  finger-hole rows with their remove buttons are in view
+- **THEN** Dimensions, Cutout, Base, Board and Tool are open, so the bin and active tool finger-hole rows with their remove buttons are in view
 
 #### Scenario: The drawer carries the tool's other parameters
 
 - **WHEN** the user opens the Tool group
-- **THEN** it carries the finger-hole list, the Outline turn and straighten controls and a
-  read-only thickness line (`2 stations · 13–33 mm · step 0.1 mm`, or that none is set), with
-  no stations textarea, no depth step and no outline points editor
+- **THEN** it carries the active tool's finger-hole list, the Outline turn and straighten
+  controls and a thickness summary line (`2 stations · 13–33 mm · step 0.1 mm`, or that none
+  is set) with an Edit stations section under it, no stations textarea and no outline points
+  editor
 
 #### Scenario: A tool is picked from the drawer's list
 
-- **WHEN** the user presses another tool's row in the Tools group
-- **THEN** the bin view opens that tool's board, its row is marked active and the meta line
-  names it
+- **WHEN** the user presses another tool's row in the Tools section
+- **THEN** that tool is loaded into the current bin if not yet placed, its row is marked
+  active (distinct from ticked rows) and the meta line names it, without replacing the board
 
 ### Requirement: A tool's finger holes are edited in the Tool group
 
-The Tool group MUST list the selected tool's finger holes, each row offering a remove button,
-a shape select over the seven cut shapes, and the fields that shape it: a radius for a drill,
-dish or square, width and height for a stadium, rectangle or rounded square, and a depth in
-millimetres that may be left empty to take the pocket depth. It MUST offer **+ Add notch** and
-**Clear holes**, and post every change through `POST /api/tools/{id}/finger-holes` before the
-bin is regenerated.
+The Tool group MUST edit existing holes on the active tool, with shape, applicable dimensions, depth and placement fields, individual removal and Clear holes. An empty depth uses the pocket depth. Edits MUST post through `POST /api/tools/{id}/finger-holes` and rebuild the bin.
 
 #### Scenario: A finger hole is added from the Tool group
 
-- **WHEN** the user presses **+ Add notch** in the Tool group
-- **THEN** a 44 × 26 mm stadium is posted through `/api/tools/{id}/finger-holes`, the hole
-  appears in the list, and the bin is regenerated so its volume drops by the notch's cut
+- **WHEN** the user places a hole over the active tool's pocket on the plane
+- **THEN** the hole is posted to the tool, appears in the Tool group and the bin rebuilds
 
 #### Scenario: A hole is removed from the Tool group
 
@@ -1253,31 +1263,9 @@ It MUST offer no control over the alignment.
 - **WHEN** a traced outline reports `aligned_deg` 0 (or below 0.05)
 - **THEN** the Outline section reads `long axis already plumb`
 
-### Requirement: A bin's finger channels are edited in the Board group
-
-The Board group MUST list the board's bin-level channels and offer **Clear channels**, and
-post the board through `POST /api/bins/layout` (and the store) before the bin is regenerated.
-A new channel is added from the 2D plane's pill. A channel is bin-level: it spans several
-pockets, so it is edited on the board, not on a tool.
-
-#### Scenario: A channel is added from the Board group
-
-- **WHEN** the user presses **Channel** in the plane's pill (or presses C)
-- **THEN** a 40 × 12 mm stadium is posted at the bin's centre, the row appears in the Board
-  group's list, and the regenerated bin's volume drops by the scoop's cut
-
-#### Scenario: A channel is removed from the Board group
-
-- **WHEN** the user presses the remove button on a channel
-- **THEN** the channels left are posted and the bin is regenerated without it
-
 ### Requirement: A channel's shape and size are edited in its row
 
-Each channel row MUST offer a remove button, a shape select over the seven cut shapes, the
-fields that shape it (a width and height for a stadium, rectangle or rounded square, a radius
-readout for a circle, cylinder or square) and a depth in millimetres that may be left empty
-to take the bin's cutout depth. A shape, side or depth change MUST post the board and rebuild
-the bin.
+The Board group MUST list existing bin-owned finger holes. Each row MUST offer shape, applicable radius or width and height, optional depth and removal. Clear holes MUST remove the bin-owned holes. An empty depth uses the bin's cutout depth. Edits MUST post through `POST /api/bins/layout` and rebuild the bin.
 
 #### Scenario: A channel's shape changes in the Board group
 
@@ -1298,10 +1286,7 @@ the bin.
 
 ### Requirement: The bin editor undoes and redoes board changes
 
-The bin view MUST keep a board history (grid, placements, channels and the bin options):
-every committed change records one entry, `Ctrl+Z` undoes it and `Ctrl+Shift+Z` or `Ctrl+Y`
-redoes it outside a text field, Undo and Redo buttons sit beside the board bar (disabled at
-the ends of the stack), and undo/redo MUST restore the board and rebuild the bin.
+The bin view MUST record committed changes to the grid, placements, tool and bin finger holes, and bin options. Outside text fields, Ctrl+Z MUST undo and Ctrl+Shift+Z or Ctrl+Y MUST redo. Undo and Redo buttons MUST be disabled at the ends of the stack. Undo and redo MUST restore the board and rebuild the bin.
 
 #### Scenario: A placement change undoes and redoes
 
@@ -1323,42 +1308,47 @@ the ends of the stack), and undo/redo MUST restore the board and rebuild the bin
 - **WHEN** another tool's stored bin is opened
 - **THEN** Undo is disabled until a change is made
 
+#### Scenario: Undo restores a tool-owned finger hole
+
+- **WHEN** the user drags a tool-owned hole and presses Undo
+- **THEN** the tool's saved hole returns to its previous position and the bin rebuilds
+
 ### Requirement: A discarded board can be undone
 
-**New bin** MUST record the discard as one history entry, and Undo MUST restore the board it
-removed (the stored row is written again through the normal save path); Redo of the discard
-MUST discard it again. The discard MUST also clear the board's bin-level channels, so a
-later tool on the same view does not inherit them.
+Removing or unticking the last tool on the board MUST record the discard as one history entry,
+delete the stored row by id, and clear the placements, bin-level channels and mesh; Undo MUST
+restore the board it removed (writing the stored row again through the normal save path), and
+Redo of the discard MUST empty it again.
 
 #### Scenario: New bin is undone
 
-- **WHEN** a board with a placed tool is discarded with **New bin** and the user presses Undo
-- **THEN** the board returns with its placements, options and channels, the bin is rebuilt for
-  it, and the board is stored again
+- **WHEN** the only placed tool on a board is unticked (or removed on the plane) and the user
+  presses Undo
+- **THEN** the board returns with its placements, name, options and channels, the bin is
+  rebuilt for it, and the board is stored again
 
 #### Scenario: Redo discards again
 
-- **WHEN** the user presses Redo after undoing a **New bin**
+- **WHEN** the user presses Redo after undoing the last-tool removal
 - **THEN** the board is empty and the stored row is gone again
 
 #### Scenario: A discard clears the channels
 
-- **WHEN** a board with a channel is discarded and the tool is placed again
-- **THEN** the new bin carries no channel
+- **WHEN** a board with a channel has its last tool removed and a tool is ticked again
+- **THEN** the new board carries no leftover channel
 
 ### Requirement: The layout plane's cursor names the action under the pointer
 
 While the bin is not generating, the layout plane MUST show the grabbing hand (`grab`) over a
-placed tool's pocket and `pointer` over its quarter-turn and remove handles, `default`
+placed tool's pocket and `pointer` over its turn handle, `default`
 elsewhere on the plane, and `grabbing` while a tool is dragged. While the bin generates the
 cursor MUST be `default` (a press is ignored then). The cursor MUST come from the element the
 pointer is over — the same markup a press hits — and leaving the plane MUST clear it.
 
 #### Scenario: The cursor follows the element under the pointer
 
-- **WHEN** the pointer moves over a pocket, its quarter-turn handle, its remove handle and open
-  plane
-- **THEN** the cursor reads `grab`, `pointer`, `pointer`, `default` in turn
+- **WHEN** the pointer moves over a pocket, its turn handle and open plane
+- **THEN** the cursor reads `grab`, `pointer`, `default` in turn
 
 #### Scenario: The cursor closes while dragging
 
@@ -1376,52 +1366,15 @@ pointer is over — the same markup a press hits — and leaving the plane MUST 
 - **WHEN** the pointer leaves the plane while over a pocket
 - **THEN** the cursor is `default`
 
-### Requirement: The notch follows a dip in the outline
-
-**+ Add notch** MUST place the 44 × 26 mm notch at the centre of the deepest **notch-shaped
-concavity** on the outline's long edge — a run of the ring that turns inward (reflex against
-the ring's winding) whose two mouth endpoints lie on the long edge line within 1.5 mm, with a
-mouth no wider than the notch (44 mm) and a sagitta between 5 mm and 26 mm. With no such
-concavity the notch MUST sit at the middle of the long edge.
-
-#### Scenario: A dented outline puts the notch at the dent
-
-- **WHEN** the user presses **+ Add notch** on a wide outline with a 40 mm mouth, 18 mm
-  sagitta dent on its top edge a third of the way along
-- **THEN** the posted notch is centred on that dent, 44 × 26 mm, rotation 0
-
-#### Scenario: A plain outline falls back to the midpoint
-
-- **WHEN** the user presses **+ Add notch** on a rectangular outline
-- **THEN** the notch is centred on the middle of the long edge
-
-#### Scenario: A taper or ripple is not a notch
-
-- **WHEN** the outline's long edge tapers to a jaw tip or ripples 2 mm inward
-- **THEN** neither qualifies and the notch stays at the middle of the long edge
-
-#### Scenario: A concavity that does not open onto the long edge is ignored
-
-- **WHEN** the outline has a reflexive gap whose mouth endpoints sit inside the outline
-- **THEN** no notch is placed there; the midpoint rule applies
-
-#### Scenario: A tall outline turns the notch on its left edge
-
-- **WHEN** a tall outline has a qualifying dent on its left edge
-- **THEN** the posted notch is rotation 90 and centred on that dent
-
 ### Requirement: A channel is drawn on the plane and can be dragged
 
-The layout plane MUST draw every channel as its footprint with a grip at its centre and a red
-remove handle beside it that takes the channel off the board, drag it clamped to the interior
-keep-out (the API's rule), snap it on drop with the clamp last, post the board so the bin is
-rebuilt, and nudge the focused channel 0.5 mm (2 mm with Shift) on the arrow keys.
+The plane MUST draw every finger hole's footprint and give the picked one a rotation handle; picking a tool MUST NOT pick its holes. Dragging or nudging MUST move the hole, snapping on drop and clamping bin-owned holes to the keep-out. Arrows MUST nudge 0.5 mm (2 mm with Shift). Each edit MUST save to the current owner and rebuild the bin.
 
 #### Scenario: A channel appears on the plane
 
 - **WHEN** a board has one channel
-- **THEN** the plane draws its rectangle at its centre, with `data-testid="channel-0"` and a
-  grip point, and the cursor over it is the grabbing hand
+- **THEN** the plane draws its rectangle at its centre, with `data-testid="channel-0"`, and the
+  cursor over it is the grabbing hand
 
 #### Scenario: Dragging a channel moves it and the bin follows
 
@@ -1441,8 +1394,14 @@ rebuilt, and nudge the focused channel 0.5 mm (2 mm with Shift) on the arrow key
 
 #### Scenario: A channel is removed from the plane
 
-- **WHEN** the user presses the red remove handle beside a channel
+- **WHEN** the user selects a channel and presses Delete, or picks Remove from its menu
 - **THEN** that channel is taken off the board and the bin is rebuilt without it
+
+#### Scenario: A tool-owned finger hole is rotated and removed on the plane
+
+- **WHEN** the user rotates a tool-owned hole using its turn handle and then picks Remove finger
+  hole from its right-click menu
+- **THEN** the new angle and subsequent removal are saved to the tool, rebuilding the bin after each edit
 
 ### Requirement: The drawer's parameters are sliders and switches that fill its width
 
@@ -1533,7 +1492,7 @@ Cutout group MUST show Clearance as a slider with no preset chips.
 
 On the layout plane every channel MUST be drawn above the placed tools, so where a channel's
 footprint overlaps a pocket a press grabs the channel, not the tool. The channel MUST keep
-its footprint and centre grip, and a tool outside every channel MUST still drag as before.
+its footprint, and a tool outside every channel MUST still drag as before.
 
 #### Scenario: A press on the overlap grabs the channel
 
@@ -1547,48 +1506,48 @@ its footprint and centre grip, and a tool outside every channel MUST still drag 
 
 ### Requirement: A moved element can be reset to where it was
 
-The plane MUST remember where every placed tool and channel was before its last move — a
-drag, a turn or a burst of arrow nudges — and show a reset handle only while one is
-remembered: `data-testid` `reset-<tool_id>` on a tool and `channel-reset-<i>` on a channel,
-with an `aria-label` naming the reset. Pressing it MUST put the element back there, post the
-board, and remove the handle.
+The plane MUST remember where every placed tool, channel and label was before its last move — a
+drag, a turn, a resize or a burst of arrow nudges. R, or Reset position in the right-click menu,
+MUST put the selected items back there and post the board; the menu item MUST be disabled when
+nothing selected has moved. Only the selected items go back: if a tool's old spot has been taken
+since, it MUST land in the nearest spot inside the walls that is clear of the other tools. Delete or Backspace, or Remove in the menu, MUST take the selected
+items off the board. No key acts while a text field has focus. The canvas MUST NOT draw reset or
+remove handles.
 
-#### Scenario: A drag is undone by its reset
+#### Scenario: A drag is undone by a reset
 
-- **WHEN** the user drags a placed tool away and presses its reset handle
-- **THEN** the tool returns to where it was before the drag, the board is posted, and the handle is gone
-
-#### Scenario: A turn is undone by the reset
-
-- **WHEN** the user turns a placed tool a quarter and presses its reset handle
-- **THEN** the pocket returns to its old centre and turn
-
-#### Scenario: An unmoved element has no reset
-
-- **WHEN** the board loads and nothing has been moved
-- **THEN** no reset handle is drawn
+- **WHEN** the user drags a placed tool away, selects it and presses R
+- **THEN** the tool returns to where it was before the drag and the board is posted
 
 #### Scenario: A nudge burst is one move
 
-- **WHEN** the user nudges a channel three times with the arrow keys and presses its reset handle
+- **WHEN** the user nudges a channel three times with the arrow keys and presses R
 - **THEN** the channel returns to where it was before the first nudge
+
+#### Scenario: A reset never stacks tools
+
+- **WHEN** another tool now sits where the reset tool was
+- **THEN** the reset tool lands beside it and the other tool does not move
+
+#### Scenario: Delete removes the selection
+
+- **WHEN** two tools are selected and the user presses Delete
+- **THEN** both leave the board
 
 ### Requirement: A pill at the top of the 2D plane holds its tools
 
-The 2D layout pane MUST show a pill centred at its top holding Select (V, the plane's one
-mode, pressed), Channel (C), Snap (G, a select of Off, 1 mm and 5 mm), Recenter and a
-keyboard button (?). The pill MUST be built from generic parts that take no bin state. The
-drawer's Board group MUST NOT show a Snap select or an add-channel button.
+The 2D pane MUST show a centred toolbar, which folds away to one Tools button (kept in the browser), with Add Notch (C), Snap (G, Off, 1 mm and 5 mm), Alignment (on or off: guides and their snapping, kept in the browser), Grid (total: lines every 42 mm from the bin edge, numbered in mm; inside: the same from the margin's edge, with the margin written above; the Dimensions summary and size line state the same size as the view; kept in the browser; the numbers keep one size on screen and stay at the view's edge when zoomed). A dropped item MUST land flush with a grid or margin line within half a snap step, else a whole number of steps from where the grid starts, Recenter and Keyboard shortcuts (?). Add Notch MUST open a shape picker with the bin centre as its placement point. Selecting is the plane's normal state: pressing Add Notch again, Esc or V MUST close the picker. Key badges MUST show only while Alt is held; tooltips name the keys. The pill MUST use generic parts that take no bin state. The Board group MUST omit snap and placement controls.
 
 #### Scenario: The pill sits centred over the plane
 
 - **WHEN** the bin view opens
-- **THEN** a toolbar labelled `Layout plane` is centred at the top of the 2D pane, Select is pressed, and the drawer's Board group has no `snap-step` select and no add-channel button
+- **THEN** a toolbar labelled `Layout plane` is centred at the top of the 2D pane, and the drawer's Board group has no `snap-step` select and no finger-hole placement button
 
 #### Scenario: Channel adds a scoop and is disabled without a grid
 
-- **WHEN** the user presses Channel in the pill
-- **THEN** a channel row appears and the board is posted; with no grid the button is disabled
+- **WHEN** the user presses Add Notch in the toolbar
+- **THEN** the shape picker opens and choosing Channel places that shape at the bin centre
+- **AND** the button is disabled without a grid
 
 #### Scenario: Recenter fits the grid to the placed tools
 
@@ -1597,13 +1556,13 @@ drawer's Board group MUST NOT show a Snap select or an add-channel button.
 
 #### Scenario: The plane keys act
 
-- **WHEN** focus is not in a field and the user presses C, G or ?
-- **THEN** C adds a channel, G turns snap off or back to its last step, and ? shows the key list with a row for each plane key
+- **WHEN** focus is not in a field and the user presses C, G, V or ?
+- **THEN** C opens the finger-hole shape picker, G toggles snap, V closes the picker and ? opens the shortcut list
 
 #### Scenario: The key list names every plane key
 
 - **WHEN** the user presses ? or the keyboard button
-- **THEN** the list shows Select (V), Channel (C), Snap (G) and Keyboard shortcuts (?)
+- **THEN** the list shows Select (V), Add Notch (C), Snap (G) and Keyboard shortcuts (?)
 
 ### Requirement: The plane's strokes keep one screen width
 
@@ -1662,22 +1621,23 @@ ring.
 
 #### Scenario: A focused handle brightens its ring
 
-- **WHEN** a turn, reset or remove handle has keyboard focus
+- **WHEN** a turn handle has keyboard focus
 - **THEN** its ring stroke is 2.5 px and no browser box is drawn
 
-### Requirement: A stored tool's outline can be turned or straightened
+### Requirement: A tool's box can be redefined, and each change is a version
 
-The bin view's Tool group MUST offer a **Turn** field (-45 to 45°, 0.1 steps) with a
-**Turn** button posting `POST /api/tools/{id}/turn`, and a **Straighten** button posting
-`POST /api/tools/{id}/straighten`. The API MUST turn the stored outline about its centre,
-finger holes with it, re-centred on its bounding box. Straighten MUST show the API's angle as
-`long axis straightened by N°` (one decimal) or `long axis already plumb`. Either rebuilds
-the bin.
+The Tool group MUST show the tool inside its box and offer Turn in box (-180 to 180°, step 0.1),
+As it lies, Save box and Straighten, and a right click on a placed tool MUST offer a way there.
+Saving or straightening MUST turn the outline and its holes into a new version of the tool, keeping
+the old one, and MUST leave the tool where it lies on the plane. Straighten MUST report the angle to
+one decimal or that the long axis is already plumb. A bin MUST stay on the version it uses until
+the user picks another under Version in this bin; lists and imports MUST show each tool once, at
+its newest version.
 
-#### Scenario: A turn rotates the outline and rebuilds the bin
+#### Scenario: A box saved from how the tool lies
 
-- **WHEN** the user sets Turn to 90 and presses Turn
-- **THEN** the outline is turned 90° clockwise about its centre, the field returns to 0 and the bin rebuilds
+- **WHEN** a placed tool is turned on the plane, As it lies is pressed and then Save box
+- **THEN** a new version is used in this bin, its box is upright and the tool has not moved
 
 #### Scenario: Straighten turns the long axis plumb
 
@@ -1688,6 +1648,11 @@ the bin.
 
 - **WHEN** the outline's long axis is already plumb
 - **THEN** the API answers 0° and the note reads `long axis already plumb`
+
+#### Scenario: Changing the outline rotation starts fresh history
+
+- **WHEN** the user turns the stored outline or Straighten changes its angle
+- **THEN** Undo and Redo are disabled until a new edit is made
 
 ### Requirement: The 2D plane zooms and pans
 
@@ -1721,28 +1686,6 @@ return to the fit view.
 
 - **WHEN** the bin's grid changes
 - **THEN** the zoom returns to 100%
-
-### Requirement: A hovered remove handle highlights what it would remove
-
-Hovering a remove handle on the 2D plane MUST highlight the element the press would take off
-the board — the pocket or the channel — in the handle's danger colour (a danger fill tint, a
-solid danger outline), along with the handle itself, and MUST clear both when the pointer
-leaves.
-
-#### Scenario: Hovering a tool's remove handle lights the pocket
-
-- **WHEN** the pointer is over a placed tool's remove handle
-- **THEN** the pocket takes a danger fill tint and a solid danger outline, and the handle fills with the danger colour
-
-#### Scenario: Hovering a channel's remove handle lights that channel
-
-- **WHEN** the pointer is over a channel's remove handle
-- **THEN** that channel takes the danger tint and outline and the other channels do not
-
-#### Scenario: Leaving the handle clears the highlight
-
-- **WHEN** the pointer leaves the remove handle
-- **THEN** the element and the handle return to their dotted outlines
 
 ### Requirement: A bin's outer margin is a slider that bounds the plane
 
@@ -1801,28 +1744,88 @@ wholly outside draws nothing.
 - **WHEN** a ring lies entirely outside the interior
 - **THEN** the plane draws no path for it
 
+### Requirement: Switching the active tool preserves the current bin
+
+Switching the active tool in the bin drawer MUST update which tool's per-tool settings
+(finger holes, outline turn and straighten, thickness profile and header meta line) are shown
+and MUST NOT change which stored bin row (identified by id only) is being written, its name,
+its placements, or any pending debounced save.
+
+#### Scenario: Clicking another placed tool keeps the stored bin and pending save
+
+- **WHEN** a bin holding two tools has a pending or completed save under bin id `B` and name
+  `bench drawer`, and the user clicks the second tool's row in the Tools section
+- **THEN** the second tool becomes active for the Tool group and meta line, the placements and
+  name remain `bench drawer`, no `GET /api/bins` reload runs, and the save writes to bin `B`
+
+#### Scenario: Unticking the active tool moves active to a remaining tool
+
+- **WHEN** a bin holds two tools with the first tool active and the user unticks the first
+  tool (or removes it on the plane)
+- **THEN** the first tool leaves the board, the second tool becomes the active tool, and the
+  bin auto-fits and updates the same stored bin row
+
+### Requirement: New bins start from the Home library
+
+The Home library MUST offer a visible **New bin** action whenever at least one stored tool has
+an outline — in the Home bar and when tool cards are checked — and the bin view MUST NOT offer
+a **New bin** control. Pressing **New bin** with tools checked MUST open, fit and save a fresh
+bin holding them; with none checked it MUST open an empty fresh bin.
+
+#### Scenario: Starting a new bin from Home without pre-checking cards
+
+- **WHEN** at least one tool has an outline and the user presses **New bin** in the Home bar
+  with no card checkboxes ticked
+- **THEN** the bin view opens on an empty unsaved board with every outlined tool listed
+  unticked in the Tools section, and no **New bin** button exists in the bin drawer
+
+#### Scenario: Starting a new bin from Home with checked cards
+
+- **WHEN** the user checks one or more outlined tools on Home and presses **New bin**
+- **THEN** the bin view opens a fresh board (never reusing an older stored bin) with those
+  tools ticked, auto-fitted and saved as a new stored bin
+
+#### Scenario: Opening a saved bin from Home uses its id
+
+- **WHEN** the user opens a saved bin from Home's Bins tab
+- **THEN** the bin view loads that stored row by its id only, and reports an error if that id
+  is missing rather than opening another bin
+
+### Requirement: Finger holes are placed from the plane
+
+The plane MUST offer one finger-hole shape picker, including Channel. Right-click MUST open it at the pointer and use that point for placement. A hole placed over a tool pocket MUST be saved in the tool's coordinate frame and move and turn with that tool. A hole placed on empty floor MUST be saved on the bin.
+
+#### Scenario: Right-click places a hole over a pocket
+
+- **WHEN** the user right-clicks a tool pocket and picks a shape
+- **THEN** the hole appears at the picked position and is saved with the tool
+- **AND** translating or turning the tool carries the hole with it
+
+#### Scenario: Right-click places a hole on empty floor
+
+- **WHEN** the user right-clicks empty floor and picks a shape
+- **THEN** the hole is saved with the bin and stays in place when a tool moves
+
+### Requirement: Finger-hole cuts respect the wall and lip
+
+Tool-owned and bin-owned finger-hole cuts MUST be clipped at the wall/lip inset.
+
+#### Scenario: A tool-owned hole extends into the wall
+
+- **WHEN** a tool-owned hole's cutter crosses the wall/lip inset
+- **THEN** the solid contains only the portion of that cut inside the inset
+
 ### Requirement: Each tool in the drawer's Tools group carries its trace
 
 Every row of the drawer's Tools group MUST draw the tool's outline as a small trace beside
 its name (the `ToolThumb` the home view uses, fitted to the outline's bounding box with a
 10 % pad and stroked at 1.1 px on screen), and MUST still name the tool and its thickness.
-The Board group's add buttons MUST draw the same trace before the tool's name.
 
 #### Scenario: A tool's row shows its trace
 
 - **WHEN** the drawer lists a tool with an outline
 - **THEN** its row draws the outline in a 36 px square beside the name at a 1.1 px stroke, and
   the name and thickness read as before
-
-#### Scenario: A tool with no outline
-
-- **WHEN** a tool has no outline points
-- **THEN** the row shows `no outline` in the thumbnail's place and still names the tool
-
-#### Scenario: A board add button shows its trace
-
-- **WHEN** the Board group offers an unplaced tool
-- **THEN** its add button draws the outline in a 20 px square before `+ <name>` at a 1 px stroke
 
 ### Requirement: The plane draws each tool's margin band and stops a drag at it
 
@@ -1848,19 +1851,19 @@ preview.
 
 ### Requirement: The tool margin is a millimetre slider in the Cutout group
 
-The Cutout group MUST offer a **Tool margin** slider beside its typed field (0–10 mm, step
+The Cutout group's Advanced section MUST offer a **Tool margin** slider beside its typed field (0–10 mm, step
 0.5, `data-testid` `tool-margin-slider`) bound to `padding` on `/api/bins/layout`,
 `/api/tools/{id}/bin` and the stored bin. The Cutout summary MUST read `tool margin N mm`
 when N is above zero and keep its three-part form at zero.
 
 #### Scenario: The tool margin slider reaches the request
 
-- **WHEN** the user drags the Tool margin slider to 2 and presses Generate bin
+- **WHEN** the user drags the Tool margin slider to 2
 - **THEN** the Tool margin field reads 2, the Cutout summary reads `20 mm deep · clearance 1 mm · no chamfer · tool margin 2 mm`, and the request body carries `"padding":2`
 
 #### Scenario: A zero tool margin leaves the summary as it was
 
-- **WHEN** the user presses Generate bin with the tool margin at 0
+- **WHEN** the bin rebuilds with the tool margin at 0
 - **THEN** the Cutout summary reads `20 mm deep · clearance 1 mm · no chamfer` and the request body carries `"padding":0`
 
 ### Requirement: A channel row pins it to a placed tool
@@ -1880,23 +1883,35 @@ it is posted, and taking the tool off the board MUST free its channels.
 - **WHEN** the user removes a tool that has a pinned channel
 - **THEN** the channel stays on the board with its pin cleared
 
-### Requirement: Shift constrains and Ctrl aligns on the plane
+### Requirement: Shift constrains a drag and drags snap into line
 
-Dragging a tool MUST lock the move to its dominant axis while Shift is held, and MUST line the
-tool up with the other objects' notable lines — the other tools' centres, pocket edges and
-handles, the channels' centres and the bin's interior edges and centre — while Ctrl (Cmd) is
-held, snapping within 3 mm and drawing a guide per snapped axis. Turning MUST snap to 15
-degree steps on Shift and to another tool's angle or a quarter turn on Ctrl.
+Dragging a tool MUST lock the move to its dominant axis while Shift is held. A dragged tool,
+group, bin finger hole or label MUST line up with the other objects' notable lines — the other
+tools' centres, pocket edges and handles, the channels' and labels' centres and the bin's
+interior edges and centre — and a resize MUST match another item's width or height, unless Alt
+is held. The snap MUST be gentle (about 1 mm on a small bin) and draw a guide per snapped line.
+Turning MUST snap to 15 degree steps on Shift and to another tool's angle or a quarter turn on
+Ctrl.
 
 #### Scenario: Shift locks a drag to one axis
 
 - **WHEN** a tool is dragged 20 mm right and 4 mm down with Shift held
 - **THEN** it moves only in x
 
-#### Scenario: Ctrl lines two tools' handles up
+#### Scenario: A drag lines two tools' handles up
 
-- **WHEN** the dragged tool's handle is within 3 mm of another tool's handle's y with Ctrl held
+- **WHEN** the dragged tool's handle is within 1 mm of another tool's handle's y
 - **THEN** the drag snaps to that y and a horizontal guide is drawn at it
+
+#### Scenario: A resize matches another tool's height
+
+- **WHEN** a resized tool's height comes within 1 mm of another tool's
+- **THEN** it takes that height and guides mark both edges
+
+#### Scenario: Alt moves freely
+
+- **WHEN** a tool is dragged with Alt held
+- **THEN** it does not snap and no guide is drawn
 
 #### Scenario: A turn snaps to 15 degree steps on Shift
 
@@ -1909,9 +1924,9 @@ While a drag or a turn is snapping, the plane MUST draw the line it snaps to ove
 else: a bright dashed thin line with a soft glow, spanning the bin interior, one per snapped
 axis. Shift's locked axis MUST show its line too, and the line MUST clear when the drag ends.
 
-#### Scenario: A Ctrl snap draws the line on top
+#### Scenario: A snap draws the line on top
 
-- **WHEN** a Ctrl drag snaps a tool to another tool's centre line
+- **WHEN** a drag snaps a tool to another tool's centre line
 - **THEN** a dashed line with a glow is drawn over the pockets at that coordinate
 
 #### Scenario: Shift shows the locked line
@@ -1929,7 +1944,7 @@ axis. Shift's locked axis MUST show its line too, and the line MUST clear when t
 The drawer MUST offer a **Labels** group with add and remove, and per label a text field, a
 **Sans**/**Serif** select, a **Raised**/**Engraved** select, and size, depth and rotation
 fields. The plane MUST draw each label's text at its anchor and rotation; a drag MUST lock to
-the dominant axis on Shift and snap to other objects' lines within 3 mm on Ctrl, drawing a
+the dominant axis on Shift and snap to other objects' lines unless Alt is held, drawing a
 guide.
 
 #### Scenario: A label is added and edited
@@ -1939,22 +1954,141 @@ guide.
 
 #### Scenario: A label drags with the alignment keys
 
-- **WHEN** a label is dragged with Ctrl held near another object's centre line
+- **WHEN** a label is dragged near another object's centre line
 - **THEN** it snaps to that line and draws a guide
 
 ### Requirement: A label turns on the plane with its own handle
 
-The plane MUST draw a rotate handle on every label. Dragging it MUST turn the label about its
+The plane MUST draw a rotate handle above a selected label. Dragging it MUST turn the label about its
 anchor — Shift snaps to 15 degree steps, Ctrl to another tool's or label's angle, a free drag
-snaps near a quarter turn — and a click MUST turn it a quarter turn. The turn MUST be posted
-to the board.
+snaps near a quarter turn — and a click MUST NOT turn it. The turn MUST be posted to the
+board.
 
 #### Scenario: A label turns from its handle
 
 - **WHEN** the label handle is dragged with Shift held
 - **THEN** the label's rotation lands on a multiple of 15 degrees and the board is saved
 
-#### Scenario: A click turns the label a quarter turn
+#### Scenario: A click on the label handle does nothing
 
 - **WHEN** the label handle is clicked without dragging
-- **THEN** the label's rotation rises by 90 degrees
+- **THEN** the label's rotation is unchanged
+
+### Requirement: Extra photos are added while tracing
+
+The trace step MUST offer, under "Photos (additional sides)", optional photos of the tool beside the
+one being traced: the left and right sides together, and behind "More angles (advanced)" the back,
+top and bottom. They MUST be saved with the tool when its bin is generated. Traced side photos
+MUST set its depth along the length and how its underside runs, taken from the face opposite the
+one marked **Front** (the deeper answer where two sides disagree); traced top and bottom photos MUST
+curve the floor across. The bin step MUST NOT offer photo uploads.
+
+An added photo MUST only be uploaded: nothing is scaled or traced until asked. Each MUST offer
+the front's two scales, its sheet's corners or a length measured with a caliper, placed in the left
+pane. Looking at a photo there MUST qualify it: one **Generate Traces** control MUST trace every
+looked-at photo not traced yet, with the points as shown, saying what it skips, and be disabled only
+when none qualify, with the reason shown. A traced photo MUST only be traced again on request.
+**Generate Traces** MUST scale each photo by its own method as it goes, cover the front too while it has no outline or its points have moved, and the front's strip
+thumbnail MUST carry the same marks as the others. Traces MUST run one at a time, leaving
+every other photo usable. Each side photo MUST carry a mark at its top left, on the
+photo and on its strip thumbnail, with its own shape, colour and hover tip for: needs attention (not
+opened yet, or no caliper length), ready, processing, generated and failed. A photo being processed
+MUST also show its step and a progress bar. Removing or replacing a photo MUST work at any point. Each photo MUST carry a red trash button at
+its top right: one press fills it and a second deletes; with no second press it MUST reset after a
+few seconds. A strip beside the photo, never over
+it, MUST switch the left pane between the front and the other photos, where traced points are
+edited as the front's are, each with its own undo steps. An edit to the side that sets the depth
+MUST change the depth. The back outline changes nothing in the model.
+
+A side photo MUST be rotatable and flippable in the left pane, its points moving with it. With side
+photos added, the pane MUST mark the tool's **Top** on the front and on each side (and **Front** on
+each side, movable to the other edge); the mark MUST
+follow a turn or flip, and MUST be movable to another edge. Depth MUST be matched from the front's
+Top to the side's Top. The top and bottom photos MUST name their edges **Front**, **Back**,
+**Left** and **Right**, following a turn or flip and movable the same way.
+
+#### Scenario: A side's points are corrected
+
+- **WHEN** a left side photo is added, picked in the strip and one of its points is moved
+- **THEN** the depth note follows, and picking the front shows the front outline as it was left
+
+#### Scenario: A side photo sets the depth
+
+- **WHEN** a side photo is added, looked at, traced and Generate bin is pressed
+- **THEN** the new tool keeps the photo and its thickness profile comes from the side outline
+
+### Requirement: The bin resizes to fit or keeps a fixed size
+
+Dimensions MUST offer **Bin size**: **Resizes to fit** (the default), where adding, turning or
+removing tools refits the grid, and **Fixed**, which keeps the grid through every change. The
+grid width and length in cells MUST always be shown, and typing one MUST fix the bin at it. Only
+those fields and Fit grid MUST change a fixed grid. The
+choice MUST be kept with the bin.
+
+#### Scenario: A turn in a fixed bin keeps the grid
+
+- **WHEN** the bin is Fixed and a tool is turned
+- **THEN** the request names the current grid
+
+### Requirement: Collisions between tools can be switched off
+
+The plane's pill MUST offer a **Collisions** toggle, on by default. On, a dragged tool stops at
+another tool's margin band and the API keeps pockets apart. Off, tools MUST move freely over one
+another and the pockets are cut where they were put. The choice MUST be kept with the bin, and
+tools still stay inside the walls.
+
+#### Scenario: A tool passes its neighbour
+
+- **WHEN** Collisions is off and a middle tool is dragged onto its neighbour
+- **THEN** it moves there and the neighbour stays put
+
+### Requirement: Home lists saved bins first
+
+The library's tabs MUST read **Bins**, **Tools**, **Trash** in that order and open on Bins. Each
+saved bin MUST show a preview drawn from its stored layout.
+
+#### Scenario: Home opens on the bins
+
+- **WHEN** the home page is shown
+- **THEN** the Bins tab is selected and each bin card shows its pockets from above
+
+### Requirement: A tool opens on its own page, not on a bin
+
+Opening a tool from the library MUST show its outline and, when it was made from a kept trace,
+the traced photo, and MUST NOT open or create a bin. **Make an updated version** MUST trace the
+same photo again in the trace step, offering the next name (`knife` → `knife v2`); generating its
+bin creates the new tool and leaves the old one as it was.
+
+#### Scenario: A tool is opened from the library
+
+- **WHEN** the user clicks a tool card
+- **THEN** the tool page is shown and no bin request is made
+
+### Requirement: The floor's cross sections are tuned from a crosshair
+
+The traced front and the tool page MUST offer a **Cross section (+)** panel: the outline (on its
+photo where one is at hand) with a crosshair that can be moved and turned, and the floor's section
+along each of its two lines, first as the photos give it. The user MUST be able to drag, add and
+remove points, set a point's rise in mm and make its turn sharp or smooth, and go back to the best
+guess. The panel MUST offer **As traced**, listed first and the default wherever the side or end
+photos were traced (straight lines through every point traced on their lower edge), or
+**Smoothed** (the traced edge's bumps evened out, in a curve), and the saved tool keeps the traced
+points so the choice can be made later. Each section is drawn to one scale in mm with rules, can be zoomed and panned,
+and Add point puts the new point at the line's end. In the trace step the side photo (along) and
+the end photo (across) MUST show behind the sections, lined up, with a slider to fade them out. The sections are saved with the tool and the pocket floor and STL follow them.
+
+#### Scenario: A point is raised and saved
+
+- **WHEN** a point is added to the section along the tool, set to 12 mm and saved
+- **THEN** the tool keeps the section and a bin built from it has a floor 12 mm higher there
+
+### Requirement: A saved bin keeps a tool that has left the library
+
+A tool moved to the trash, or deleted for good while a saved bin holds it, MUST stay usable in
+that bin: drawn, selectable, moved and built, named as in the trash or deleted, and never offered
+for import. It leaves the bin only when removed there, and Undo MUST bring it back.
+
+#### Scenario: A trashed tool is removed and undone
+
+- **WHEN** a bin holding a trashed tool is opened, the tool is removed and Undo is pressed
+- **THEN** the tool is on the board again and the bin saves with it

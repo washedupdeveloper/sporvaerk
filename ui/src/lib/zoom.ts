@@ -28,28 +28,19 @@ export function clampZoom(scale: number): number {
   return clamp(scale, MIN_ZOOM, MAX_ZOOM);
 }
 
-/**
- * Keep the content covering the wrap: no gap appears at any edge while zoomed in, and a photo
- * zoomed out below fit is centred in the frame (the legacy editor allows 50%).
- */
+/** How much of the frame the photo keeps covering, so a pan never loses it. */
+const KEEP = 0.25;
+
+/** The photo moves freely at any zoom, as long as that much of the frame still shows it. */
 export function clampPan(v: ZoomState, width: number, height: number): ZoomState {
-  if (v.scale <= 1) {
-    return {
-      scale: v.scale,
-      tx: (width - width * v.scale) / 2,
-      ty: (height - height * v.scale) / 2,
-    };
-  }
-  return {
-    scale: v.scale,
-    tx: clamp(v.tx, width - width * v.scale, 0),
-    ty: clamp(v.ty, height - height * v.scale, 0),
-  };
+  const held = (t: number, size: number) =>
+    clamp(t, size * (KEEP - v.scale), size * (1 - KEEP));
+  return { scale: v.scale, tx: held(v.tx, width), ty: held(v.ty, height) };
 }
 
 /**
  * Multiply the zoom by `factor` about a point in wrap CSS pixels (the cursor), so the image
- * point under that point stays where it is.
+ * point under that point stays where it is. `bounded` keeps the photo in reach.
  */
 export function zoomAbout(
   v: ZoomState,
@@ -58,12 +49,14 @@ export function zoomAbout(
   cy: number,
   width: number,
   height: number,
+  bounded = true,
 ): ZoomState {
   const scale = clampZoom(v.scale * factor);
   // the point under the cursor, in unscaled wrap pixels
   const px = (cx - v.tx) / v.scale;
   const py = (cy - v.ty) / v.scale;
-  return clampPan({ scale, tx: cx - scale * px, ty: cy - scale * py }, width, height);
+  const next = { scale, tx: cx - scale * px, ty: cy - scale * py };
+  return bounded ? clampPan(next, width, height) : next;
 }
 
 /** Zoom to an absolute scale about the wrap's centre (used by the +/- buttons and tests). */
@@ -72,9 +65,10 @@ export function zoomTo(
   scale: number,
   width: number,
   height: number,
+  bounded = true,
 ): ZoomState {
   const target = clampZoom(scale);
-  return zoomAbout(v, target / v.scale, width / 2, height / 2, width, height);
+  return zoomAbout(v, target / v.scale, width / 2, height / 2, width, height, bounded);
 }
 
 /** Move the view by a pointer delta in wrap CSS pixels, clamped to the content. */

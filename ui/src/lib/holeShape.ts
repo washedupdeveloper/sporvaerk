@@ -88,7 +88,7 @@ export function cutFootprint(cut: Cut): Point[] {
 
 /** A short human label for a cut's shape. */
 export function shapeLabel(shape: Cut['shape']): string {
-  return shape.replace(/_/g, ' ');
+  return shape === 'stadium' ? 'Channel' : shape.replace(/_/g, ' ');
 }
 
 /** The seven cut shapes a finger hole can be (sporvaerk_core::CutShape). */

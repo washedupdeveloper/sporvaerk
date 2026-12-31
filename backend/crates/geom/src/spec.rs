@@ -78,6 +78,9 @@ pub struct Label {
     pub family: LabelFamily,
     #[serde(default)]
     pub mode: LabelMode,
+    /// The plane group, as on a cut; the solid ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
 }
 
 fn default_label_size() -> f64 {
@@ -139,6 +142,18 @@ pub struct DepthProfile {
     pub t_max: f64,
     pub step_mm: f64,
     pub stations: Vec<ProfileStation>,
+    /// The underside's rise in strips across the tool, as a part of its width.
+    #[serde(default)]
+    pub cross: Vec<f64>,
+    /// Hand-tuned sections (rise in mm along the axis, and in parts of the width across it):
+    /// when given they replace the stations' floor and `cross`.
+    #[serde(default)]
+    pub length: Vec<sporvaerk_core::Knot>,
+    #[serde(default)]
+    pub width: Vec<sporvaerk_core::Knot>,
+    /// The radius the floor turns up into the walls with, mm; zero is a square corner.
+    #[serde(default)]
+    pub fillet: f64,
 }
 
 /// A pocket to cut: an outline (layout frame, mm from the bin's top-left), optional holes,

@@ -55,7 +55,8 @@ export function outlineCentre(points: Point[]): { x: number; y: number } {
 
 /** A tool outline drawn on the plane: turned by the placement's rotation about its own centre,
  *  then shifted so the turned outline's bounding box is centred on the placement's centre —
- *  the same rule `placed_pocket` cuts the pocket by, so the drawing lands where the API cut. */
+ *  the same rule `placed_pocket` cuts the pocket by, so the drawing lands where the API cut.
+ *  A resized placement grows about that centre. */
 export function placedPoints(outline: Point[], placement: Placement): Point[] {
   const c = outlineCentre(outline);
   const rad = (placement.rotation_deg * Math.PI) / 180;
@@ -67,10 +68,70 @@ export function placedPoints(outline: Point[], placement: Placement): Point[] {
     return { x: dx * cos - dy * sin, y: dx * sin + dy * cos };
   });
   const b = outlineCentre(turned);
+  const s = placement.scale ?? 1;
   return turned.map((p) => ({
-    x: placement.x_mm + p.x - b.x,
-    y: placement.y_mm + p.y - b.y,
+    x: placement.x_mm + (p.x - b.x) * s,
+    y: placement.y_mm + (p.y - b.y) * s,
   }));
+}
+
+interface ToolFrame {
+  origin: Point;
+  rotation: number;
+  scale: number;
+}
+
+/** A cut resized by `s`: its radius, sides and corners, not its position or depth. */
+export function scaleCut(cut: Cut, s: number): Cut {
+  if (s === 1) return cut;
+  const size = (v: number | null | undefined) => (v == null ? v : v * s);
+  return {
+    ...cut,
+    radius: cut.radius * s,
+    width: size(cut.width),
+    height: size(cut.height),
+    corner_radius: size(cut.corner_radius),
+  };
+}
+
+function rotatePoint(p: Point, degrees: number): Point {
+  const angle = (degrees * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return { x: p.x * cos - p.y * sin, y: p.x * sin + p.y * cos };
+}
+
+/** Recover the tool origin using a point shared by the original and drawn outlines. */
+export function placementFrame(
+  outline: Point[],
+  placement: Placement,
+  drawn = placedPoints(outline, placement),
+): ToolFrame {
+  const rotation = placement.rotation_deg;
+  const scale = placement.scale ?? 1;
+  const first = rotatePoint(outline[0] ?? { x: 0, y: 0 }, rotation);
+  const at = drawn[0] ?? { x: placement.x_mm, y: placement.y_mm };
+  return { origin: { x: at.x - first.x * scale, y: at.y - first.y * scale }, rotation, scale };
+}
+
+export function cutOnPlane(cut: Cut, { origin, rotation, scale }: ToolFrame): Cut {
+  const at = rotatePoint(cut, rotation);
+  return {
+    ...scaleCut(cut, scale),
+    x: at.x * scale + origin.x,
+    y: at.y * scale + origin.y,
+    rotation: normaliseDegrees((cut.rotation ?? 0) + rotation),
+  };
+}
+
+export function cutInToolFrame(cut: Cut, { origin, rotation, scale }: ToolFrame): Cut {
+  const at = rotatePoint({ x: cut.x - origin.x, y: cut.y - origin.y }, -rotation);
+  return {
+    ...scaleCut(cut, 1 / scale),
+    x: at.x / scale,
+    y: at.y / scale,
+    rotation: normaliseDegrees((cut.rotation ?? 0) - rotation),
+  };
 }
 
 /** The API's cut ring for a placement, moved to where the plane is drawing it: a preview
@@ -168,9 +229,10 @@ export function placedPoint(pt: Point, outline: Point[], p: Placement): Point {
   const b = outlineCentre(turned);
   const dx = pt.x - c.x;
   const dy = pt.y - c.y;
+  const s = p.scale ?? 1;
   return {
-    x: p.x_mm + dx * cos - dy * sin - b.x,
-    y: p.y_mm + dx * sin + dy * cos - b.y,
+    x: p.x_mm + (dx * cos - dy * sin - b.x) * s,
+    y: p.y_mm + (dx * sin + dy * cos - b.y) * s,
   };
 }
 
@@ -179,9 +241,10 @@ export function ringAt(ring: Point[], from: Placement, to: Placement): Point[] {
   const dRot = normaliseDegrees(to.rotation_deg - from.rotation_deg);
   const dx = to.x_mm - from.x_mm;
   const dy = to.y_mm - from.y_mm;
-  if (dRot === 0 && dx === 0 && dy === 0) return ring;
+  const s = (to.scale ?? 1) / (from.scale ?? 1);
+  if (dRot === 0 && dx === 0 && dy === 0 && s === 1) return ring;
   let pts = ring;
-  if (dRot !== 0) {
+  if (dRot !== 0 || s !== 1) {
     const c = outlineCentre(ring);
     const rad = (dRot * Math.PI) / 180;
     const cos = Math.cos(rad);
@@ -189,7 +252,7 @@ export function ringAt(ring: Point[], from: Placement, to: Placement): Point[] {
     pts = pts.map((p) => {
       const x = p.x - c.x;
       const y = p.y - c.y;
-      return { x: c.x + x * cos - y * sin, y: c.y + x * sin + y * cos };
+      return { x: c.x + (x * cos - y * sin) * s, y: c.y + (x * sin + y * cos) * s };
     });
   }
   if (dx !== 0 || dy !== 0) pts = pts.map((p) => ({ x: p.x + dx, y: p.y + dy }));
@@ -278,7 +341,11 @@ export function snapTurn(deg: number, toleranceDeg = TURN_SNAP_DEG): number {
 
 /** Half the drawn bounding box of an outline at a rotation: the room a placement needs around
  *  its centre so the whole outline stays on the board, at any angle. */
-export function halfExtent(outline: Point[], rotationDeg: number): { x: number; y: number } {
+export function halfExtent(
+  outline: Point[],
+  rotationDeg: number,
+  scale = 1,
+): { x: number; y: number } {
   if (outline.length === 0) return { x: 0, y: 0 };
   const c = outlineCentre(outline);
   const rad = (rotationDeg * Math.PI) / 180;
@@ -292,7 +359,7 @@ export function halfExtent(outline: Point[], rotationDeg: number): { x: number; 
     maxX = Math.max(maxX, Math.abs(dx * cos - dy * sin));
     maxY = Math.max(maxY, Math.abs(dx * sin + dy * cos));
   }
-  return { x: round(maxX), y: round(maxY) };
+  return { x: round(maxX * scale), y: round(maxY * scale) };
 }
 
 /** The pocket keep-out the API reported: the grid shrunk by the wall/lip inset it cut
@@ -302,6 +369,16 @@ export interface Interior {
   minY: number;
   maxX: number;
   maxY: number;
+}
+
+/** The shift that puts a dropped box on the grid: an edge within half a step of a line lands
+ *  flush on it, else the near edge goes a whole number of steps from where the grid starts
+ *  (`lines[0]`). */
+export function snapShift(lo: number, hi: number, lines: number[], step: number): number {
+  if (!(step > 0)) return 0;
+  const near = lines.flatMap((l) => [l - lo, l - hi]).sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+  if (Math.abs(near) <= step / 2) return near;
+  return lines[0] + Math.round((lo - lines[0]) / step) * step - lo;
 }
 
 /** The interior a pocket must stay inside: the grid shrunk by `insetMm` on every side. */
@@ -390,7 +467,7 @@ export function clampPlacement(
   insetMm = 0,
 ): Placement {
   const b = interiorBounds(grid, insetMm);
-  const half = halfExtent(outline, p.rotation_deg);
+  const half = halfExtent(outline, p.rotation_deg, p.scale);
   const w = b.maxX - b.minX;
   const h = b.maxY - b.minY;
   const loX = b.minX + Math.min(half.x, w / 2);
@@ -482,6 +559,18 @@ export function planeViewBox(v: ZoomState, box: PlaneBox): string {
   return `${x} ${y} ${box.w / v.scale} ${box.h / v.scale}`;
 }
 
+/** Where a point of the plane (mm) sits in the unzoomed box: the anchor `zoomAbout` takes. */
+export function planeAnchor(v: ZoomState, box: PlaneBox, p: Point): Point {
+  return { x: (p.x - box.x) * v.scale + v.tx, y: (p.y - box.y) * v.scale + v.ty };
+}
+
+/** Pan by a pointer drag in screen pixels, unbounded, so the plane stays under the pointer.
+ *  `pxPerMm` is the screen matrix's scale at the current zoom. */
+export function panPlane(v: ZoomState, dx: number, dy: number, pxPerMm: number): ZoomState {
+  const k = v.scale / pxPerMm;
+  return { scale: v.scale, tx: v.tx + dx * k, ty: v.ty + dy * k };
+}
+
 /** The element a pointer is over on the layout plane, as the press would hit it. */
 export type PlaneTarget = 'pocket' | 'rotate' | 'remove' | 'reset' | 'channel' | null;
 
@@ -500,14 +589,16 @@ export function planeCursor(
 }
 
 /** A channel's footprint half-extent (x, y) — the same rule as the Rust `Cut::half_extents`:
- *  radius for a volumetric shape (circle, cylinder, square) and half the rotated sides for
- *  the rectangular family (sides defaulting to twice the radius). */
+ *  radius for a volumetric shape (circle, cylinder) and half the rotated sides otherwise
+ *  (sides defaulting to twice the radius). */
 export function channelHalfExtent(cut: Cut): { x: number; y: number } {
-  if (cut.shape === 'circle' || cut.shape === 'cylinder' || cut.shape === 'square') {
+  if (cut.shape === 'circle' || cut.shape === 'cylinder') {
     return { x: cut.radius, y: cut.radius };
   }
-  const w = cut.width && cut.width > 0 ? cut.width : cut.radius * 2;
-  const h = cut.height && cut.height > 0 ? cut.height : cut.radius * 2;
+  // a square is cut from its radius alone, but it still turns
+  const square = cut.shape === 'square';
+  const w = !square && cut.width && cut.width > 0 ? cut.width : cut.radius * 2;
+  const h = !square && cut.height && cut.height > 0 ? cut.height : cut.radius * 2;
   const r = ((cut.rotation ?? 0) * Math.PI) / 180;
   const c = Math.abs(Math.cos(r));
   const s = Math.abs(Math.sin(r));
@@ -547,6 +638,11 @@ export function clampChannelCentre(cut: Cut, grid: Grid, insetMm: number): Cut {
 
 /** Snap a channel's centre to the Snap step (0 = off) and then clamp: the clamp has the last word. */
 export function snapChannelCentre(cut: Cut, grid: Grid, insetMm: number, step: number): Cut {
-  const s = step > 0 ? { ...cut, x: Math.round(cut.x / step) * step, y: Math.round(cut.y / step) * step } : cut;
-  return clampChannelCentre(s, grid, insetMm);
+  return clampChannelCentre(snapCutCentre(cut, step), grid, insetMm);
+}
+
+export function snapCutCentre(cut: Cut, step: number): Cut {
+  return step > 0
+    ? { ...cut, x: Math.round(cut.x / step) * step, y: Math.round(cut.y / step) * step }
+    : cut;
 }

@@ -1,12 +1,16 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { foamFile, foamSheet, type FoamBody, type FoamManifest, type Tool } from '../lib/api';
 
   let {
     tools,
     busy = false,
+    chosen = [],
   }: {
     tools: Tool[];
     busy?: boolean;
+    /** The tools picked in the library, ticked from the start. */
+    chosen?: number[];
   } = $props();
 
   let drawerW = $state(500);
@@ -14,7 +18,7 @@
   let foamMm = $state(30);
   let clearance = $state(0.4);
   let web = $state(5);
-  let picking = $state<number[]>([]);
+  let picking = $state<number[]>(untrack(() => [...chosen]));
   let sheet = $state<FoamManifest | null>(null);
   let error = $state<string | null>(null);
   let working = $state(false);
@@ -69,7 +73,8 @@
     100 mm and a 3 in ruler — print it at 100 %.
   </p>
 
-  <div class="fields">
+  <!-- a changed setting drops the files made with the old one -->
+  <div class="fields" oninput={forgetFiles}>
     <label>
       Drawer width (mm)
       <input type="number" min="1" step="1" bind:value={drawerW} data-testid="foam-drawer-w" />
@@ -82,14 +87,17 @@
       Foam thickness (mm)
       <input type="number" min="1" step="1" bind:value={foamMm} data-testid="foam-thickness" />
     </label>
-    <label>
-      Fit clearance (mm)
-      <input type="number" min="0" step="0.1" bind:value={clearance} data-testid="foam-clearance" />
-    </label>
-    <label>
-      Minimum web (mm)
-      <input type="number" min="0" step="0.5" bind:value={web} data-testid="foam-web" />
-    </label>
+    <details class="adv">
+      <summary class="advanced">Advanced</summary>
+      <label>
+        Fit clearance (mm)
+        <input type="number" min="0" step="0.1" bind:value={clearance} data-testid="foam-clearance" />
+      </label>
+      <label>
+        Minimum web (mm)
+        <input type="number" min="0" step="0.5" bind:value={web} data-testid="foam-web" />
+      </label>
+    </details>
   </div>
 
   <fieldset class="pick">
@@ -121,6 +129,10 @@
 
   {#if error}
     <p class="error" role="alert" data-testid="foam-error">{error}</p>
+  {/if}
+
+  {#if svgUrl}
+    <img class="preview" src={svgUrl} alt="The foam cut sheet" data-testid="foam-preview" />
   {/if}
 
   {#if sheet}
@@ -161,11 +173,26 @@
     gap: 0.25rem;
     font-size: 0.9rem;
   }
+  summary {
+    cursor: pointer;
+    color: var(--muted);
+  }
+  /* The sheet is drawn in black lines for cutting: on white, and inverted in the dark theme.
+     The downloaded files are unchanged. */
+  .preview {
+    max-width: 100%;
+    max-height: 24rem;
+    background: #fff;
+    filter: invert(0.9) hue-rotate(180deg);
+  }
+  :global([data-theme='light']) .preview {
+    filter: none;
+  }
   input[type='number'] {
     padding: 0.4rem;
   }
   .pick {
-    border: 1px solid var(--border, #ccc);
+    border: 1px solid var(--line);
     border-radius: 6px;
     padding: 0.5rem 0.75rem;
   }
@@ -180,9 +207,9 @@
     align-items: center;
   }
   .muted {
-    color: #666;
+    color: var(--muted);
   }
   .error {
-    color: #b00020;
+    color: var(--danger);
   }
 </style>

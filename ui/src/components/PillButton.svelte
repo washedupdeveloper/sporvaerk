@@ -29,7 +29,7 @@
     onclick?: (event: MouseEvent) => void;
   } = $props();
 
-  const hint = $derived(title ?? (chord.length > 0 ? `${label} (${chordLabel(chord)})` : label));
+  const hint = $derived(chord.length > 0 ? `${title ?? label} (${chordLabel(chord)})` : (title ?? label));
 </script>
 
 <button

@@ -19,6 +19,7 @@ describe('matchPointShortcut', () => {
     expect(matchPointShortcut({ key: 'Z', ctrlKey: true, shiftKey: true })).toBe('redo');
     expect(matchPointShortcut({ key: 'y', ctrlKey: true })).toBe('redo');
     expect(matchPointShortcut({ key: 'z', metaKey: true })).toBe('undo');
+    expect(matchPointShortcut({ key: 'a', ctrlKey: true })).toBe('all');
     expect(matchPointShortcut({ key: 'Z', metaKey: true, shiftKey: true })).toBe('redo');
   });
 
@@ -39,6 +40,7 @@ describe('POINT_SHORTCUTS', () => {
       'edit',
       'remove',
       'delete',
+      'all',
       'undo',
       'redo',
       'leave',

@@ -110,6 +110,8 @@ import {
   placedPoint,
   placedPoints,
   planeCursor,
+  planeAnchor,
+  panPlane,
   pointInRing,
   snapAngleTo,
   ringAt,
@@ -121,7 +123,7 @@ import {
   channelHalfExtent,
   type Placement,
 } from './layout';
-import { channelAtBinCentre } from './layoutState';
+import { fingerHoleAt } from './layoutState';
 import { IDENTITY, panBy, zoomAbout } from './zoom';
 
 const rect = (w: number, h: number) => [
@@ -368,6 +370,25 @@ describe('turns and drags', () => {
   });
 });
 
+describe('plane zoom and pan', () => {
+  const box = { x: -8, y: -8, w: 100, h: 226 };
+
+  it('keeps the point under the cursor still when already zoomed', () => {
+    const from = { scale: 3, tx: -40, ty: -90 };
+    const p = { x: 30, y: 40 };
+    const a = planeAnchor(from, box, p);
+    const after = zoomAbout(from, 2, a.x, a.y, box.w, box.h, false);
+    expect(planeAnchor(after, box, p)).toEqual(a);
+  });
+
+  it('pans one screen pixel per pointer pixel, past the edges too', () => {
+    // 2 px per unzoomed mm at scale 4 is 8 px per mm on screen
+    const v = panPlane({ scale: 4, tx: 0, ty: 0 }, 80, 80, 8);
+    const [x, y] = planeViewBox(v, box).split(' ').map(Number);
+    expect([x, y]).toEqual([box.x - 10, box.y - 10]);
+  });
+});
+
 describe('planeViewBox', () => {
   const box = { x: -8, y: -8, w: 100, h: 226 };
 
@@ -388,8 +409,9 @@ describe('planeViewBox', () => {
   it('clamps the pan to the base box', () => {
     const v = panBy({ scale: 2, tx: 0, ty: 0 }, 1000, 1000, box.w, box.h);
     const [x, y] = planeViewBox(v, box).split(' ').map(Number);
-    expect(x).toBeCloseTo(box.x, 6);
-    expect(y).toBeCloseTo(box.y, 6);
+    // dragged as far as it goes: three quarters of the view lies beyond the base box's edge
+    expect(x).toBeCloseTo(box.x - box.w * 0.375, 6);
+    expect(y).toBeCloseTo(box.y - box.h * 0.375, 6);
   });
 });
 
@@ -453,6 +475,8 @@ describe('channelHalfExtent', () => {
 
   it('is the radius for a round shape', () => {
     expect(channelHalfExtent(cut({ shape: 'circle', radius: 5 }))).toEqual({ x: 5, y: 5 });
+    const turned = channelHalfExtent(cut({ shape: 'square', radius: 5, width: 40, rotation: 45 }));
+    expect(turned.x).toBeCloseTo(7.07, 2);
   });
 
   it('is half the sides for a stadium at rotation 0', () => {
@@ -467,9 +491,7 @@ describe('channelHalfExtent', () => {
 describe('clampChannelCentre', () => {
   const grid = { x: 2, y: 2 }; // 84x84 mm; inset 2.6; stadium 40x12 -> half 20x6
   const at = (x: number, y: number, over: Partial<import('./api').Cut> = {}) => ({
-    ...channelAtBinCentre(grid)!,
-    x,
-    y,
+    ...fingerHoleAt({ x, y }, 'stadium'),
     ...over,
   });
 

@@ -34,6 +34,11 @@ describe('clampZoom', () => {
 });
 
 describe('zoomAbout', () => {
+  it('can leave the view unbounded', () => {
+    expect(zoomAbout(IDENTITY, 0.5, 0, 0, W, H, false)).toEqual({ scale: 0.5, tx: 0, ty: 0 });
+    expect(zoomAbout(IDENTITY, 2, W * 2, 0, W, H, false).tx).toBe(-W * 2);
+  });
+
   it('keeps the image point under the cursor stationary', () => {
     const v = zoomAbout(IDENTITY, 2, 150, 200, W, H);
     expect(v.scale).toBe(2);
@@ -49,7 +54,7 @@ describe('zoomAbout', () => {
     expect(zoomAbout(IDENTITY, 100, 10, 10, W, H).scale).toBe(MAX_ZOOM);
   });
 
-  it('zooms out below fit and centres the photo there', () => {
+  it('zooms out below fit about the centre', () => {
     const v = zoomAbout(IDENTITY, 0.5, 300, 400, W, H);
     // 50% of a 600 x 800 wrap: the photo fills 300 x 400 and is centred
     expect(v).toEqual({ scale: 0.5, tx: 150, ty: 200 });
@@ -67,23 +72,24 @@ describe('zoomAbout', () => {
 });
 
 describe('pan', () => {
-  it('does nothing at 100%', () => {
-    expect(panBy(IDENTITY, 100, 50, W, H)).toEqual(IDENTITY);
+  it('moves the photo at fit and below', () => {
+    expect(panBy(IDENTITY, 100, 50, W, H)).toEqual({ scale: 1, tx: 100, ty: 50 });
+    expect(panBy({ scale: 0.5, tx: 150, ty: 200 }, 0, -300, W, H)).toEqual({ scale: 0.5, tx: 150, ty: -100 });
   });
 
-  it('moves the view while zoomed and stops at the content edges', () => {
+  it('moves the view while zoomed and keeps a quarter of the frame covered', () => {
     const v = zoomTo(IDENTITY, 2, W, H); // about the centre: tx -300, ty -400
     expect(v).toEqual({ scale: 2, tx: -300, ty: -400 });
     expect(panBy(v, 100, 50, W, H)).toEqual({ scale: 2, tx: -200, ty: -350 });
     const far = panBy(v, 5000, 5000, W, H);
-    expect(far).toEqual({ scale: 2, tx: 0, ty: 0 });
+    expect(far).toEqual({ scale: 2, tx: W * 0.75, ty: H * 0.75 });
     const other = panBy(v, -5000, -5000, W, H);
-    expect(other).toEqual({ scale: 2, tx: -W, ty: -H });
+    expect(other).toEqual({ scale: 2, tx: -W * 1.75, ty: -H * 1.75 });
   });
 
-  it('refuses to leave a gap inside the wrap', () => {
-    const v = clampPan({ scale: 2, tx: 40, ty: -10 }, W, H);
-    expect(v).toEqual({ scale: 2, tx: 0, ty: -10 });
+  it('lets a gap open at an edge', () => {
+    const v = { scale: 2, tx: 40, ty: -10 };
+    expect(clampPan(v, W, H)).toEqual(v);
   });
 });
 

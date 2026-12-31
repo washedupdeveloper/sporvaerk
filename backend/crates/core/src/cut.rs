@@ -110,11 +110,11 @@ impl CutShape {
         height: Option<f64>,
         rotation_deg: f64,
     ) -> (f64, f64) {
-        if self.is_volumetric() {
+        // the box of the outline the cutter extrudes; a volume shape has none
+        let Some(o) = self.plan_outline(radius, width, height, None) else {
             return (radius, radius);
-        }
-        let w = width.filter(|w| *w > 0.0).unwrap_or(radius * 2.0);
-        let h = height.filter(|h| *h > 0.0).unwrap_or(radius * 2.0);
+        };
+        let (w, h) = (o.width, o.height);
         let rot = rotation_deg.to_radians();
         let (c, s) = (rot.cos().abs(), rot.sin().abs());
         (w / 2.0 * c + h / 2.0 * s, w / 2.0 * s + h / 2.0 * c)
@@ -150,6 +150,9 @@ pub struct Cut {
     /// tool's moves and turns; the tool is never moved by the channel.
     #[serde(default)]
     pub pinned_to: Option<i64>,
+    /// Plane items sharing a number are selected and transformed together; cuts ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
 }
 
 fn default_radius() -> f64 {
@@ -279,6 +282,11 @@ mod cut_tests {
         // a rotated box swaps its half-extents at a quarter turn
         let (hw, hh) = Rectangle.half_extents(1.0, Some(24.0), Some(10.0), 90.0);
         assert!((hw - 5.0).abs() < 1e-9 && (hh - 12.0).abs() < 1e-9);
+        // a square is cut from its radius alone
+        assert_eq!(
+            Square.half_extents(5.0, Some(99.0), Some(99.0), 0.0),
+            (5.0, 5.0)
+        );
         // 45 degrees of a 10 x 10 square is 10 / sqrt(2) of half-extent each way
         let (hw, hh) = Square.half_extents(5.0, None, None, 45.0);
         assert!((hw - 5.0 * 2.0_f64.sqrt()).abs() < 1e-9 && (hw - hh).abs() < 1e-9);

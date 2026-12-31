@@ -158,11 +158,11 @@ pub fn label_rings(label: &Label, outer_w: f64, outer_h: f64) -> Vec<Vec<Vec2>> 
     rings
         .into_iter()
         .map(|r| {
-            // the y flip of the layout -> solid mapping mirrors the winding back
+            // two y flips (font -> layout -> solid) leave the winding as it was
             r.into_iter()
-                .rev()
                 .map(|(x, y)| {
-                    let (dx, dy) = (x - cx, y - cy);
+                    // font y points up, the layout's points down
+                    let (dx, dy) = (x - cx, cy - y);
                     // the layout frame is origin top-left, y down; the solid is centred, y up
                     let lx = label.x_mm + dx * cos - dy * sin;
                     let ly = label.y_mm + dx * sin + dy * cos;
@@ -214,6 +214,7 @@ mod tests {
             depth_mm: 1.0,
             family: LabelFamily::Sans,
             mode,
+            group: None,
         }
     }
 
@@ -231,6 +232,21 @@ mod tests {
         l.family = LabelFamily::Serif;
         let cs = CrossSection::new(label_rings(&l, 41.5, 41.5));
         assert!(cs.area() > 0.5, "area {}", cs.area());
+    }
+
+    #[test]
+    fn a_label_reads_upright_from_above() {
+        let mut l = label(LabelMode::Raised);
+        l.text = "L".into();
+        l.size_mm = 10.0;
+        let rings = label_rings(&l, 41.5, 41.5);
+        // an L carries its weight low and to the left of its box; the solid's y points up
+        let points: Vec<&Vec2> = rings.iter().flatten().collect();
+        let mean =
+            |f: fn(&Vec2) -> f64| points.iter().map(|p| f(p)).sum::<f64>() / points.len() as f64;
+        assert!(mean(|p| p.x) < l.x_mm - 41.5 / 2.0);
+        assert!(mean(|p| p.y) < 41.5 / 2.0 - l.y_mm);
+        assert!(CrossSection::new(rings).area() > 0.0);
     }
 
     #[test]

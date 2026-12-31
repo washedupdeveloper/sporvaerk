@@ -93,20 +93,20 @@ while a photo is still on the workbench.
    to Edit. A press away from the ring pans the view. Every committed edit is stored as it lands (about
    400 ms later, `POST /api/traces/{id}/outline`); the hint line reads **saving…**, **saved**
    or **not saved**. The inspector's one primary button is **Generate bin →**: it lands any
-   pending edit, stores the traced ring as **tool N** (the first free number), builds its bin
-   with the defaults and opens the bin view on the result.
-4. **Bin & 3D** — the bin view opens on the new tool with its bin already built. On the left
-   a collapsible **Bin settings** drawer holds the parameters: the **Tools** list — each row
-   draws the tool's own outline as a small trace beside its name, and the Board group's add
-   buttons carry the same trace — then the
+   pending edit, stores the traced ring as **tool N** (the first free number, or the typed
+   name), builds and saves its single-tool bin with the defaults, and opens the bin view with
+   only that new tool ticked and active.
+4. **Bin & 3D** — the bin view opens on the new tool with its bin already built and saved. On
+   the left a collapsible **Bin settings** drawer holds the shared **Tools** list (add, remove,
+   or switch the active tool — see section 4; each row draws the tool's own outline) and the
    groups **Dimensions** (height units and outer margin as sliders beside their fields, grid
    readout; the outer margin is the dotted keep-out — default 5 mm, 1–20 mm in 0.5 mm steps,
    and the summary names it), **Cutout**
    (depth, top chamfer, clearance and tool margin as sliders beside their fields, each with a `?`
    tip on hover or focus), **Base** (stacking lip and magnets as switches),
-   **Board** (placed tools, `+ <name>`, Fit grid, New bin, Snap) and **Tool** (the finger
-   holes, the outline's turn and straighten controls and a read-only thickness line — no raw
-   points, stations or depth step are typed in by hand). Fields share a wrapping row that
+   **Board** (placed count and save state, Fit grid, Undo/Redo, bin name, channel rows, Clear
+   channels) and **Tool** (the active tool's finger
+   holes, the outline's turn and straighten controls and thickness stations). Fields share a wrapping row that
    fills the drawer before it stacks;
    the depth slider stops at the ceiling the API reported. Labels read at 12 px or more and
    each parameter carries a `?` tip on hover or focus. The drawer and the two panes fit one
@@ -114,8 +114,8 @@ while a photo is still on the workbench.
    channel is drawn above the pockets, so a press on an overlap moves the channel; a moved tool
    or channel shows a reset handle that puts it back where it was before that move. The plane's
    own tools sit in a pill centred at the top of the 2D pane — Select (V), Channel (C), Snap (G),
-   Recenter and the `?` key list — while the drawer's Board group keeps the channel rows, Clear
-   channels, Fit grid, New bin and Undo/Redo. Every channel also carries a red remove handle on
+   Recenter and the `?` key list — while the drawer's Board group keeps Fit grid, Undo/Redo,
+   the bin name, the channel rows and Clear channels. Every channel also carries a red remove handle on
    the plane, below its reset handle, that takes it off the board — hovering a remove handle
    highlights the element it would remove, along with the handle itself; the Board group's channel
    rows and Clear channels, and the Tool group's finger-hole rows and Clear holes, are open
@@ -131,8 +131,8 @@ while a photo is still on the workbench.
    (channels and finger holes are edited there); Dimensions, Cutout and Base close to a summary
    of what they decided, so the drawer stays short; the drawer itself collapses to a rail with
    the ◀ toggle so the panes take the width. To the right: the tool meta line, the volume / triangle count / grid /
-   watertightness, the STL link, and the 2D layout beside the 3D view. **Generate bin** sits
-   in the drawer footer and rebuilds with the current options. The header's **← Back to the trace**
+   watertightness, the STL link, and the 2D layout beside the 3D view. Every setting rebuilds the
+   bin automatically once it settles (if a rebuild fails, the error shows a **Retry** button). The header's **← Back to the trace**
    returns to the workbench with the ring intact; a bin opened from the library with no photo in
    play offers **← Back to home** instead.
 5. The 3D view: drag to orbit, wheel to zoom, **Home / Top / Front / Right / Fit** for the
@@ -198,30 +198,39 @@ view** on the right.
   round **turn** handle and a red **remove** handle on its own right edge. **Drag** an
   outline to move it; the placement is clamped inside the keep-out. **Drag** the turn handle
   to turn the tool to any angle: it snaps to 0/90/180/270 degrees within 2 degrees of one
-  (Shift keeps the raw angle) and shows the angle in degrees while the drag runs; a click
+  (Shift and Ctrl snap as above) and shows the angle in degrees while the drag runs; a click
   turns it 90 degrees. Press the red X to take it off the board. **Scroll** over the plane to
   zoom about the cursor (50% to 2000%, the trace step's range) and **drag the floor** to pan;
   the − / % / + / Fit bar in the plane's corner steps the zoom about the centre, and a new
   grid returns to fit. Handles keep their size on screen at any zoom.
-- The board bar reads **N tools on the board** and lists a `+ <name>` control for every stored
-  tool not yet placed, plus **Fit grid**. **Snap** (Off / 1 mm / 5 mm) rounds a dropped tool's
+- The drawer's **Tools** section lists every stored tool with an outline, each with a checkbox
+  (ticked = placed in this bin, visually distinct from the active row). Ticking adds the tool
+  and auto-fits; unticking removes it (moving active to another tool still in the bin when the
+  active tool is removed); clicking a row loads the tool into this bin if needed and makes it
+  active for the **Tool** group without replacing the board. The **Board** group reads **N
+  tools on the board** and offers **Fit grid** and **Undo / Redo**. In the plane pill, **Snap**
+  (Off / 1 mm / 5 mm) rounds a dropped tool's
   centre to that step before the keep-out clamp. With a placed tool focused (click it), the
   arrow keys nudge it 0.5 mm, 2 mm with Shift; a burst of presses posts one request. Adding, removing and Fit grid send
   `POST /api/bins/layout` with **no** grid (the API sizes it to the placed pockets and centres
   the group); a drag sends the current grid so only the dragged tool moves; a turn fits again,
   since a turned pocket can need a wider bin. Every answer's `x-sporvaerk-placements` and
   `x-sporvaerk-grid` are what the plane draws next.
-- Selecting a stored tool opens its bin: `GET /api/bins?tool_id=` — with a stored row its grid,
-  placements and options come back and the mesh is rebuilt from them; with none the tool starts
-  alone at the centre. Opening another tool opens **that tool's** board; adding to the current
-  one is the explicit `+ <name>` control. Nothing is written on open.
-- The board saves itself: a change is stored about 400 ms after it lands (`POST /api/bins` the
-  first time, `PUT /api/bins/{id}` after) and the bar reports **saving… / saved / not saved**.
-  An unchanged board is not written again. **New bin** records one undoable history entry,
+- Opening a stored tool card or a saved bin from **Home** opens that bin (`GET /api/bins?tool_id=`
+  for a card, or the chosen row by id from **Saved bins**): with a stored row its grid, placements
+  and options come back and the mesh is rebuilt from them; with none the tool starts alone at
+  the centre, and nothing is written on open. Starting a brand-new bin is done from **Home**
+  (**New bin** in the Home bar, or after checking tool cards) — there is no **New bin** button
+  inside the bin view.
+- The board saves itself: a traced tool's initial bin is stored immediately on handoff, and
+  every later change is stored about 400 ms after it lands (`POST /api/bins` the first time,
+  `PUT /api/bins/{id}` after) while the bar reports **saving… / saved / not saved**. Switching
+  the active tool never changes which saved bin is being written. An unchanged board is not
+  written again. Unticking or removing the last tool records one undoable history entry,
   deletes the stored row and clears the board (its channels too); the row is written again by
-  the normal save path when the discard is undone. Removing the last tool does the same.
+  the normal save path when the discard is undone.
 
-**Generate bin** re-posts the placed layout with the options above: volume, triangle count, the
+Changing any option above re-posts the placed layout automatically: volume, triangle count, the
 grid and watertightness are what the API answered, never computed in the browser.
 **Download STL** saves the same mesh (drag to orbit, wheel to zoom in the 3D pane).
 

@@ -5,6 +5,7 @@
   import type { PerspectiveCamera } from 'three';
   import { DoubleSide } from 'three';
   import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+  import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
   import { onDestroy, untrack } from 'svelte';
   import {
     VIEWS,
@@ -79,8 +80,9 @@
     failure = null;
     new STLLoader().load(
       current,
-      (g) => {
-        g.computeVertexNormals();
+      (loaded) => {
+        // gentle turns are shaded as one surface; corners stay crisp
+        const g = toCreasedNormals(loaded, Math.PI / 6);
         // The legacy preview centres X/Y and drops the model onto z = 0, then the group is
         // rotated -90 degrees about X so the STL's z-up frame stands on a y-up floor.
         g.computeBoundingBox();
@@ -131,11 +133,10 @@
     applyView('home');
   }
 
-  // The canvas mounts after the geometry resolves; fit once both exist.
-  let fitted = $state(false);
+  // Fit once the canvas and geometry exist, and again when the model's size changes.
   $effect(() => {
-    if (!fitted && camera && controls && geometry) {
-      fitted = true;
+    if (camera && controls && geometry && camera.userData.radius !== radius) {
+      camera.userData.radius = radius;
       fit();
     }
   });
@@ -242,7 +243,7 @@
   .toolbar button {
     font-size: 0.8rem;
     padding: 0.25rem 0.5rem;
-    background: rgba(32, 34, 38, 0.85);
+    background: var(--panel);
   }
   .toolbar button.active {
     border-color: var(--accent);

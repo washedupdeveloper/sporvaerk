@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Point } from './api';
-import {
+import { pickedBox, transformPicked,
   MIN_OUTLINE_POINTS,
   closestOnSegment,
   deletePoint,
@@ -228,5 +228,26 @@ describe('editCursor', () => {
 
   it('an unreachable vertex target is not turned into a move cursor in Remove', () => {
     expect(editCursor({ kind: 'midpoint', index: 0, at: { x: 0, y: 0 } }, 'remove', false)).toBe('default');
+  });
+});
+
+describe('a picked group of points', () => {
+  const square = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
+  const picked = new Set([0, 1]);
+
+  it('boxes the picked points and tells what lies inside', () => {
+    const box = pickedBox(square, picked, 0, 2)!;
+    expect(box.centre).toEqual({ x: 5, y: 0 });
+    expect(box.handle).toEqual({ x: 5, y: -2 });
+    expect(box.holds({ x: 5, y: 0 })).toBe(true);
+    expect(box.holds({ x: 5, y: 5 })).toBe(false);
+    expect(pickedBox(square, new Set(), 0, 2)).toBeNull();
+  });
+
+  it('turns and moves them about a centre, leaving the rest', () => {
+    const next = transformPicked(square, picked, { x: 5, y: 0 }, { deg: 90, dx: 1 });
+    expect(next[0].x).toBeCloseTo(6);
+    expect(next[0].y).toBeCloseTo(-5);
+    expect(next[2]).toBe(square[2]);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Traced, TracedOutline } from './api';
-import { filterTools, nextToolName, sizeLabel, toolCardMeta, traceSummary, whenLabel, trashLabel, cleanName, shouldRename } from './home';
+import { filterTools, nextToolName, sizeLabel, toolCardMeta, traceSummary, whenLabel, trashLabel, cleanName, shouldRename, latestVersions, versionsOf } from './home';
 
 const ring = (w: number, h: number, pts: number): TracedOutline => ({
   points: Array.from({ length: pts }, (_, i) => ({ x: (i % 2) * w, y: (i % 2) * h })),
@@ -110,3 +110,14 @@ describe('shouldRename', () => {
     expect(shouldRename('tool 1', '')).toBe(false);
   });
 });
+
+it('versions of a tool are listed once, by the newest', () => {
+  const tools = [
+    { id: 1, family: 1, version: 1 },
+    { id: 2, family: 2, version: 1 },
+    { id: 3, family: 1, version: 2 },
+  ] as Parameters<typeof latestVersions>[0];
+  expect(latestVersions(tools).map((t) => t.id)).toEqual([2, 3]);
+  expect(versionsOf(tools, tools[2]).map((t) => t.id)).toEqual([1, 3]);
+});
+

@@ -529,7 +529,8 @@ back to the minimum-area rectangle.
 ### Requirement: A bin is stored with its grid, options and placements
 
 The store MUST persist a bin — name, grid, height units, magnets, stacking lip, cutout depth,
-clearance, chamfer, and its placements in order (`tool_id, x_mm, y_mm, rotation_deg`) — in a
+clearance, chamfer, and its placements in order (`tool_id, x_mm, y_mm, rotation_deg`, with an
+optional `scale` and `group`) — in a
 `bins` table added by a migration. `create_bin`, `get_bin`, `list_bins`, `replace_bin` and
 `delete_bin` MUST round-trip it; a missing id MUST be `StoreError::NotFound(id)`.
 

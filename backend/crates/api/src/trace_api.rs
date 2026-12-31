@@ -71,6 +71,20 @@ pub async fn get_trace(
     Ok(Json(state.lock_store()?.get_trace(id)?))
 }
 
+/// The uploaded photo, as it came.
+pub async fn photo(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let photo = state.lock_store()?.get_trace(id)?.photo;
+    let kind = if photo.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    Ok(([(header::CONTENT_TYPE, kind)], photo).into_response())
+}
+
 /// Delete a trace session.
 pub async fn delete_trace(
     State(state): State<AppState>,

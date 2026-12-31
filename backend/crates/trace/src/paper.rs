@@ -20,6 +20,9 @@ pub type Quad = [[f64; 2]; 4];
 const PAPER_MIN_LUMA: f64 = 150.0;
 /// The saturation ceiling a paper pixel must stay under (0 = grey, 1 = fully saturated).
 const PAPER_MAX_SAT: f64 = 0.20;
+/// When each of the frame's four sides is more than this share paper-like, the bright region
+/// is the background, not a sheet.
+const MAX_PAPER_SIDE: f64 = 0.5;
 
 /// A standard sheet in millimetres (short side, long side).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +67,8 @@ impl PaperSize {
 /// Find the sheet's corners: the largest bright, low-saturation region's minimum-area
 /// rectangle, after closing its holes.
 ///
-/// Returns None when no region qualifies or it covers under 5 % of the frame.
+/// Returns None when no region qualifies, it covers under 5 % of the frame, or paper reaches
+/// all four sides of the frame (a white background, not a sheet).
 pub fn detect_corners(photo: &RgbImage) -> Option<Quad> {
     // downscale: a phone photo is 2000-4000 px on a side, and the sheet's corners do not
     // need that resolution
@@ -73,6 +77,9 @@ pub fn detect_corners(photo: &RgbImage) -> Option<Quad> {
     let sw = (w as f64 / scale).max(8.0) as u32;
     let sh = (h as f64 / scale).max(8.0) as u32;
     let full = paper_mask(photo);
+    if paper_fills_frame(&full) {
+        return None;
+    }
     let mask = downscale(&full, sw, sh);
     let closed = close_and_fill(&mask);
     let (pts, count) = largest_component(&closed)?;
@@ -293,6 +300,20 @@ fn downscale(img: &GrayImage, w: u32, h: u32) -> GrayImage {
         }
     }
     out
+}
+
+/// Whether paper covers most of each of the mask's four outermost sides.
+fn paper_fills_frame(mask: &GrayImage) -> bool {
+    let (w, h) = mask.dimensions();
+    let white = |x, y| mask.get_pixel(x, y).0[0] >= 128;
+    let mostly = |len: u32, at: &dyn Fn(u32) -> bool| {
+        let count = (0..len).filter(|&i| at(i)).count();
+        count as f64 > MAX_PAPER_SIDE * f64::from(len)
+    };
+    mostly(w, &|x| white(x, 0))
+        && mostly(w, &|x| white(x, h - 1))
+        && mostly(h, &|y| white(0, y))
+        && mostly(h, &|y| white(w - 1, y))
 }
 
 /// Close small gaps (dilate, erode) and fill enclosed holes so a shadow or a tool lying on
@@ -613,6 +634,12 @@ mod suggest_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_white_background_is_not_a_sheet() {
+        let img = RgbImage::from_pixel(600, 800, image::Rgb([250, 250, 250]));
+        assert_eq!(detect_corners(&img), None);
+    }
 
     /// A white A4 sheet on a dark blue-grey surface: the sheet is found, oriented TL/TR/BR/BL.
     #[test]

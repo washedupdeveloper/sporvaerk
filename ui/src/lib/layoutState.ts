@@ -2,7 +2,7 @@
 // first one, and which requests omit the grid (a fit) versus keep it. Pinned by vitest so the
 // fit-vs-keep rule is not buried in a component.
 
-import type { BinSaveBody, Cut, Placement, Point, Label } from './api';
+import { asSent, type BinSaveBody, type Cut, type Placement, type Point, type Label } from './api';
 import { cutWithShape, type HoleShape } from './holeShape';
 import {
   clampChannelCentre,
@@ -68,7 +68,7 @@ export function addPlacement(
   let right = -Infinity;
   let cy = 0;
   for (const p of list) {
-    const half = halfExtent(outlines.get(p.tool_id) ?? [], p.rotation_deg);
+    const half = halfExtent(outlines.get(p.tool_id) ?? [], p.rotation_deg, p.scale);
     right = Math.max(right, p.x_mm + half.x);
     cy += p.y_mm;
   }
@@ -171,8 +171,14 @@ export interface BoardSnapshot {
   margin_mm: number;
   /** Bin-level finger channels: a scoop that spans several pockets, so it belongs to the board. */
   channels: Cut[];
+  /** The bin's own name in the library; empty names it after its tools. */
+  name?: string;
   /** Text labels on the bin's top face. */
   labels?: Label[];
+  /** The grid stays as it is instead of resizing to its contents. */
+  fixed_size?: boolean;
+  /** Tools push each other apart. */
+  collide?: boolean;
 }
 
 /** Two placements lists are the same when every entry matches within 0.01 mm — the API answers
@@ -186,7 +192,9 @@ export function samePlacements(a: Placement[], b: Placement[]): boolean {
       p.tool_id === q.tool_id &&
       Math.abs(p.x_mm - q.x_mm) <= eps &&
       Math.abs(p.y_mm - q.y_mm) <= eps &&
-      p.rotation_deg === q.rotation_deg
+      p.rotation_deg === q.rotation_deg &&
+      (p.scale ?? 1) === (q.scale ?? 1) &&
+      (p.group ?? null) === (q.group ?? null)
     );
   });
 }
@@ -204,6 +212,9 @@ export function sameBoard(a: BoardSnapshot, b: BoardSnapshot): boolean {
     a.clearance === b.clearance &&
     a.padding === b.padding &&
     a.margin_mm === b.margin_mm &&
+    !a.fixed_size === !b.fixed_size &&
+    a.collide === b.collide &&
+    (a.name ?? '') === (b.name ?? '') &&
     samePlacements(a.placements, b.placements) &&
     sameChannels(a.channels, b.channels) &&
     JSON.stringify(a.labels ?? []) === JSON.stringify(b.labels ?? [])
@@ -221,9 +232,12 @@ function sameChannels(a: Cut[], b: Cut[]): boolean {
       c.y === d.y &&
       c.radius === d.radius &&
       c.rotation === d.rotation &&
+      (c.depth_override ?? null) === (d.depth_override ?? null) &&
       (c.width ?? null) === (d.width ?? null) &&
       (c.height ?? null) === (d.height ?? null) &&
-      (c.pinned_to ?? null) === (d.pinned_to ?? null)
+      (c.pinned_to ?? null) === (d.pinned_to ?? null) &&
+      (c.group ?? null) === (d.group ?? null) &&
+      (c.corner_radius ?? null) === (d.corner_radius ?? null)
     );
   });
 }
@@ -241,8 +255,11 @@ export function binBody(s: BoardSnapshot): BinSaveBody {
     cutout_chamfer: s.cutout_chamfer,
     padding: s.padding,
     margin_mm: s.margin_mm,
-    placements: s.placements,
+    fixed_size: s.fixed_size,
+    collide: s.collide,
+    placements: asSent(s.placements),
     channels: s.channels,
+    name: s.name,
     labels: s.labels ?? [],
   };
 }
@@ -282,43 +299,42 @@ export const CHANNEL_WIDTH_MM = 40;
 export const CHANNEL_HEIGHT_MM = 12;
 export const CHANNEL_RADIUS_MM = 6;
 
-/** A channel scoop centred on the grid; null when there is no grid yet. */
-export function channelAtBinCentre(grid: Grid | null): Cut | null {
-  if (!grid) return null;
-  const c = gridCentre(grid);
-  return {
-    x: c.x,
-    y: c.y,
+export function fingerHoleAt(at: Point, shape: HoleShape): Cut {
+  const cut = {
+    ...at,
     radius: CHANNEL_RADIUS_MM,
-    shape: 'stadium',
-    width: CHANNEL_WIDTH_MM,
-    height: CHANNEL_HEIGHT_MM,
+    shape,
+    width: shape === 'stadium' ? CHANNEL_WIDTH_MM : null,
+    height: shape === 'stadium' ? CHANNEL_HEIGHT_MM : null,
     rotation: 0,
     corner_radius: null,
     depth_override: null,
   };
+  return cutWithShape(cut, shape);
 }
 
-/** The Board group's channel summary: "no channels", "1 channel", "2 channels". */
-export function channelsSummary(channels: Cut[]): string {
-  if (channels.length === 0) return 'no channels';
-  return channels.length === 1 ? '1 channel' : `${channels.length} channels`;
-}
-
-/** A copy of a channel with a new shape: the centre, rotation and depth_override stay, the
- *  footprint follows the shape family (holeShape.cutWithShape is the one rule for both). */
-export function channelWithShape(channel: Cut, shape: HoleShape): Cut {
-  return cutWithShape(channel, shape);
-}
-
-/** A copy of a channel with one side changed (width or height), everything else kept. */
-export function channelWithSize(channel: Cut, side: 'width' | 'height', value: number): Cut {
-  return { ...channel, [side]: value };
-}
-
-/** A copy of a channel with its depth override set (or cleared with null). */
-export function channelWithDepth(channel: Cut, depth: number | null): Cut {
-  return { ...channel, depth_override: depth };
+/** The last drawn pocket containing the point owns a newly placed hole. */
+export function pocketAtPoint<T extends { clip: Point[] }>(at: Point, pockets: T[]): T | undefined {
+  for (let i = pockets.length - 1; i >= 0; i--) {
+    const pocket = pockets[i];
+    const ring = pocket.clip;
+    if (ring.length < 3) continue;
+    let inside = false;
+    for (let j = 0; j < ring.length; j++) {
+      const a = ring[j];
+      const b = ring[(j + 1) % ring.length];
+      const cross = (at.x - a.x) * (b.y - a.y) - (at.y - a.y) * (b.x - a.x);
+      if (
+        Math.abs(cross) < 1e-8 &&
+        at.x >= Math.min(a.x, b.x) && at.x <= Math.max(a.x, b.x) &&
+        at.y >= Math.min(a.y, b.y) && at.y <= Math.max(a.y, b.y)
+      ) return pocket;
+      if ((a.y > at.y) !== (b.y > at.y) && at.x < a.x + ((b.x - a.x) * (at.y - a.y)) / (b.y - a.y)) {
+        inside = !inside;
+      }
+    }
+    if (inside) return pocket;
+  }
 }
 
 /** An arrow key's move for a focused channel: 0.5 mm, 2 mm with Shift, clamped to the
@@ -329,11 +345,12 @@ export function nudgeChannel(
   shift: boolean,
   grid: Grid,
   insetMm: number,
+  clamp = true,
 ): Cut {
   const step = nudgeDelta(key, shift ? NUDGE_MM_SHIFT : NUDGE_MM);
   if (!step) return cut;
   const moved = { ...cut, x: cut.x + step.dx, y: cut.y + step.dy };
-  return clampChannelCentre(moved, grid, insetMm);
+  return clamp ? clampChannelCentre(moved, grid, insetMm) : moved;
 }
 
 /** Snap a dropped channel's centre to the Snap step, then clamp (the clamp has the last word). */

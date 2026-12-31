@@ -1,5 +1,6 @@
-//! Outline smoothing: the one rule the tracer and the pocket builder share.
+//! Outline rules: the pocket builder's smoothing and the tracer's vertex placement.
 //!
+//! A trace becomes vertices a person drags (`editable_ring`). A pocket is smoothed:
 //! "Smooth or simplify first, clearance last": Douglas-Peucker at a tolerance that depends
 //! on the trace noise (not the tool's size), Chaikin support points that bound a corner's
 //! influence to a fixed span, three Chaikin iterations, then a clean at 0.05 mm to collapse
@@ -164,6 +165,71 @@ pub fn smooth_ring(ring: &[Point], level: f64) -> Vec<Point> {
     simplify_ring(&smoothed, CLEAN_TOLERANCE_MM)
 }
 
+/// Two neighbouring vertices of a traced outline are never closer than this, mm.
+pub const TRACE_MIN_SPACING_MM: f64 = 1.0;
+/// No edge of a traced outline is longer than this, mm.
+pub const TRACE_MAX_EDGE_MM: f64 = 15.0;
+
+/// The Douglas-Peucker tolerance for a traced outline at a smoothing level in 0..1, mm.
+pub fn trace_tolerance(level: f64) -> f64 {
+    0.2 + level.clamp(0.0, 1.0) * 0.4
+}
+
+/// An open run of a traced outline as vertices a person can drag: simplified, thinned to the
+/// minimum spacing, long edges split evenly. Both ends are kept.
+pub fn editable_line(line: &[Point], level: f64) -> Vec<Point> {
+    editable(line, level, 3)
+}
+
+/// `editable_line` that never thins below `floor` points. A run that simplifies to fewer
+/// encloses no area and is returned unsplit.
+fn editable(line: &[Point], level: f64, floor: usize) -> Vec<Point> {
+    let dist = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y);
+    let mut kept = simplify_open(line, trace_tolerance(level));
+    if kept.len() < floor {
+        return kept;
+    }
+    while kept.len() > floor {
+        let (i, gap) = (1..kept.len())
+            .map(|i| (i, dist(kept[i - 1], kept[i])))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("more than two points");
+        if gap >= TRACE_MIN_SPACING_MM {
+            break;
+        }
+        // of the closest pair, drop the vertex that changes the line less
+        let cost = |k: usize| match kept.get(k + 1) {
+            Some(&next) if k > 0 => perp_distance(kept[k], kept[k - 1], next),
+            _ => f64::INFINITY,
+        };
+        kept.remove(if cost(i - 1) <= cost(i) { i - 1 } else { i });
+    }
+    kept.windows(2)
+        .flat_map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let steps = (dist(a, b) / TRACE_MAX_EDGE_MM).ceil().max(1.0) as usize;
+            (0..steps).map(move |s| {
+                let t = s as f64 / steps as f64;
+                Point {
+                    x: a.x + (b.x - a.x) * t,
+                    y: a.y + (b.y - a.y) * t,
+                }
+            })
+        })
+        .chain(kept.last().copied())
+        .collect()
+}
+
+/// `editable_line` on a closed ring.
+pub fn editable_ring(ring: &[Point], level: f64) -> Vec<Point> {
+    let mut line = ring.to_vec();
+    line.extend(ring.first());
+    // 4: a ring's first point is repeated as its last
+    let mut out = editable(&line, level, 4);
+    out.pop();
+    out
+}
+
 /// The plain simplify step: Douglas-Peucker at the caller's tolerance.
 pub fn simplify_outline(ring: &[Point], tolerance: f64) -> Vec<Point> {
     simplify_ring(ring, tolerance)
@@ -199,6 +265,41 @@ mod tests {
         assert!((smooth_epsilon(1.0) - 1.5).abs() < 1e-12);
         assert!((smooth_epsilon(5.0) - 1.5).abs() < 1e-12, "clamped");
         assert!((smooth_epsilon(-1.0) - 0.3).abs() < 1e-12, "clamped");
+    }
+
+    #[test]
+    fn an_editable_ring_thins_close_vertices_and_splits_long_edges() {
+        assert!((trace_tolerance(0.5) - 0.4).abs() < 1e-12);
+        // a 40 x 10 rectangle with two vertices 0.78 mm apart at one corner
+        let ring = [
+            (0.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 10.0),
+            (39.5, 10.6),
+            (0.0, 10.0),
+        ]
+        .map(|(x, y)| Point { x, y });
+        let out = editable_ring(&ring, 0.5);
+        for (a, b) in out.iter().zip(out.iter().cycle().skip(1)) {
+            let edge = (a.x - b.x).hypot(a.y - b.y);
+            assert!(
+                (TRACE_MIN_SPACING_MM..=TRACE_MAX_EDGE_MM).contains(&edge),
+                "edge {edge}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ring_narrower_than_the_tolerance_is_not_split_into_a_folded_polygon() {
+        let slot = [(0.0, 0.0), (40.0, 0.0), (40.0, 0.1), (0.0, 0.1)].map(|(x, y)| Point { x, y });
+        assert!(editable_ring(&slot, 0.5).len() < 3);
+    }
+
+    #[test]
+    fn an_editable_line_thins_down_to_three_vertices() {
+        // two of its four vertices are 0.85 mm apart
+        let half = [(0.0, 0.0), (6.0, 0.0), (6.6, 0.6), (0.0, 8.0)].map(|(x, y)| Point { x, y });
+        assert_eq!(editable_line(&half, 0.5), [half[0], half[2], half[3]]);
     }
 
     #[test]

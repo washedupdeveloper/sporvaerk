@@ -52,9 +52,12 @@ pub fn station_depth(station: &ThicknessStation, t_max: f64, step: f64) -> f64 {
     quantise_depth_up(depth_at(station.thickness_mm, t_max), step)
 }
 
+/// The shallowest pocket that is cut, mm.
+pub const MIN_POCKET_DEPTH_MM: f64 = 5.0;
+
 /// The pocket depth clamp: `min(max_depth, max(5, value))`.
 pub fn clamp_pocket_depth(value: f64, max_depth: f64) -> f64 {
-    max_depth.min(5.0_f64.max(value))
+    max_depth.min(MIN_POCKET_DEPTH_MM.max(value))
 }
 
 /// The depth a placed tool inherits with no override: its measured thickness, else the bin's
@@ -74,6 +77,16 @@ pub const DEPTH_BAND_STEP_MM: f64 = 0.1;
 
 /// Stations thinner than this measured nothing: they carry no band.
 pub const MIN_STATION_THICKNESS_MM: f64 = 0.1;
+
+/// One point of a hand-tuned section: where it sits (0 to 1), how far the floor rises there,
+/// and whether the curve turns sharply at it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Knot {
+    pub at: f64,
+    pub rise: f64,
+    #[serde(default)]
+    pub sharp: bool,
+}
 
 /// One cuttable depth band: between `u0` and `u1` along the profile axis the pocket is cut
 /// to `depth_mm`.

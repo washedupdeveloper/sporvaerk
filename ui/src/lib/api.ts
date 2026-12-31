@@ -23,10 +23,26 @@ export interface Cut {
   depth_override?: number | null;
   /** The tool this cut is pinned to: a channel pinned to a placed tool rides its moves. */
   pinned_to?: number | null;
+  group?: number | null;
+}
+
+/** What the photos, or the user's own cross sections, say about a tool's underside. */
+export interface ProfileShape {
+  under: number[];
+  cross: number[];
+  /** Hand-tuned sections, in place of the two above: see `section.ts`. */
+  length?: { at: number; rise: number; sharp?: boolean }[];
+  width?: { at: number; rise: number; sharp?: boolean }[];
+  /** The photos' own traced points as sections, kept so they can be chosen later. */
+  traced?: import('./section').Section | null;
 }
 
 export interface Tool {
   id: number;
+  /** Deleted for good, and only still here for the saved bins that hold it. */
+  purged?: boolean;
+  /** Set by the app on a tool that is out of the library: see `App.svelte`. */
+  trashed?: boolean;
   name: string;
   thickness_mm: number | null;
   stations: Station[];
@@ -34,9 +50,18 @@ export interface Tool {
   outline: Point[];
   profile_axis_deg?: number | null;
   profile_step_mm?: number | null;
+  /** The underside read from the photos: see `depthFrom`. */
+  profile_shape?: ProfileShape | null;
   smoothed: boolean;
   smooth_level: number;
   finger_holes: Cut[];
+  /** The trace it was made from, when it was made from one. */
+  trace_id?: number | null;
+  /** Shared by all versions of one tool; `version` counts up within it. */
+  family?: number;
+  version?: number;
+  /** Degrees the outline has been turned from the trace. */
+  frame_deg?: number;
 }
 
 export interface ProfileResponse {
@@ -83,6 +108,10 @@ export interface BinOptions {
   channels?: Cut[];
   /** Text labels on the bin's top face, raised or engraved. */
   labels?: Label[];
+  /** The grid stays as it is instead of resizing to its contents; kept with the bin. */
+  fixed_size?: boolean;
+  /** Tools push each other apart (true when omitted); off lets them overlap. */
+  collide?: boolean;
 }
 
 /** A tracing session: the upload, the scale chosen for it and the outline it produced. */
@@ -232,15 +261,22 @@ export async function emptyTrash(): Promise<number> {
   return out.purged;
 }
 
+/** Keep a photo of one side with the tool. */
+export async function putToolPhoto(id: number, view: string, file: File): Promise<void> {
+  const res = await fetch(`/api/tools/${id}/photos/${view}`, { method: 'PUT', body: file });
+  if (!res.ok) throw new Error(await failure(res));
+}
+
 export function createTool(
   name: string,
   thicknessMm: number | null,
   outline: Point[] = [],
   smoothed = true,
+  extra: { smooth_level?: number; finger_holes?: Cut[]; trace_id?: number; version_of?: number } = {},
 ): Promise<Tool> {
   return request<Tool>('/api/tools', {
     method: 'POST',
-    body: JSON.stringify({ name, thickness_mm: thicknessMm, outline, smoothed }),
+    body: JSON.stringify({ name, thickness_mm: thicknessMm, outline, smoothed, ...extra }),
   });
 }
 
@@ -252,6 +288,11 @@ export function setOutline(id: number, outline: Point[]): Promise<Tool> {
 }
 
 /** Turn a tool's outline about its centre: `deg` clockwise on screen. */
+/** Copy a tool as its newest version: how an old one comes back. */
+export function newVersion(id: number): Promise<Tool> {
+  return request<Tool>(`/api/tools/${id}/versions`, { method: 'POST' });
+}
+
 export function turnTool(id: number, deg: number): Promise<Tool> {
   return request<Tool>(`/api/tools/${id}/turn`, {
     method: 'POST',
@@ -279,10 +320,12 @@ export function setThicknessProfile(
   id: number,
   stations: Station[],
   stepMm: number,
+  axisDeg: number,
+  shape?: ProfileShape,
 ): Promise<ProfileResponse> {
   return request<ProfileResponse>(`/api/tools/${id}/thickness-profile`, {
     method: 'POST',
-    body: JSON.stringify({ stations, step_mm: stepMm }),
+    body: JSON.stringify({ stations, step_mm: stepMm, axis_deg: axisDeg, shape }),
   });
 }
 
@@ -298,7 +341,18 @@ export interface Placement {
   x_mm: number;
   y_mm: number;
   rotation_deg: number;
+  /** Resized on the plane: the outline and its finger holes are scaled by this. */
+  scale?: number;
+  /** Items sharing a number are selected and transformed together. */
+  group?: number | null;
 }
+
+/** A bin may hold several copies of a tool: the board numbers the extra ones into
+ *  `tool_id`, and the API only ever sees the tool's own. */
+export const INSTANCE = 1_000_000;
+export const realId = (id: number) => id % INSTANCE;
+export const asSent = (list: Placement[]) =>
+  list.map((p) => ({ ...p, tool_id: realId(p.tool_id) }));
 
 /** Build a bin from placements the caller names: the backend owns clearance, inset, grid.
  *  With no grid named (null) the backend fits it to the placed pockets and centres the group. */
@@ -307,7 +361,7 @@ export function layoutBin(
   placements: Placement[],
   opts: BinOptions = {},
 ): Promise<BinResult> {
-  return stl('/api/bins/layout', { ...(grid ?? {}), ...opts, placements });
+  return stl('/api/bins/layout', { ...(grid ?? {}), ...opts, placements: asSent(placements) });
 }
 
 /** One placed pocket's ring as the layout cut it: the outline grown by the fit clearance and
@@ -339,7 +393,7 @@ export function layoutRings(
 ): Promise<RingsResult> {
   return request<RingsResult>('/api/bins/layout?rings=1', {
     method: 'POST',
-    body: JSON.stringify({ ...(grid ?? {}), ...opts, placements }),
+    body: JSON.stringify({ ...(grid ?? {}), ...opts, placements: asSent(placements) }),
   });
 }
 
@@ -354,6 +408,7 @@ export interface Label {
   depth_mm: number;
   family: 'sans' | 'serif';
   mode: 'raised' | 'engraved';
+  group?: number | null;
 }
 
 export interface BinSaveBody {
@@ -368,8 +423,11 @@ export interface BinSaveBody {
   cutout_chamfer: number;
   padding: number;
   margin_mm: number;
+  fixed_size?: boolean;
+  collide?: boolean;
   placements: Placement[];
   channels?: Cut[];
+  name?: string;
 }
 
 /** A stored bin row (`GET /api/bins`). */

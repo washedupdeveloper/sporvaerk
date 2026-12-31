@@ -3,9 +3,9 @@
 //! The store knows storage, not rules: it writes the rows it is handed and reads them back.
 //! Domain rules live in `sporvaerk-core`.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use sporvaerk_core::{Cut, Point};
+use sporvaerk_core::{Cut, Knot, Point};
 
 use std::path::Path;
 
@@ -24,6 +24,9 @@ pub struct Tool {
     pub profile_axis_deg: Option<f64>,
     #[serde(default)]
     pub profile_step_mm: Option<f64>,
+    /// What the side and end photos say about the underside, beyond the thickness.
+    #[serde(default)]
+    pub profile_shape: Option<ProfileShape>,
     /// Whether the traced outline is smoothed before the clearance is grown. Legacy default:
     /// true.
     #[serde(default = "default_smoothed")]
@@ -34,6 +37,21 @@ pub struct Tool {
     /// The tool's finger holes (its own frame, mm): the scoops that lift it out of a pocket.
     #[serde(default)]
     pub finger_holes: Vec<Cut>,
+    /// The trace it was made from, when it was made from one.
+    #[serde(default)]
+    pub trace_id: Option<i64>,
+    /// The first version's id, shared by all of a tool's versions.
+    #[serde(default)]
+    pub family: i64,
+    #[serde(default)]
+    pub version: i64,
+    /// Degrees the outline has been turned from the trace: a bin that changes version turns
+    /// its copy back by the difference, so the shape stays where it lies.
+    #[serde(default)]
+    pub frame_deg: f64,
+    /// Deleted for good, and only still here for the saved bins that hold it.
+    #[serde(default)]
+    pub purged: bool,
 }
 
 fn default_smoothed() -> bool {
@@ -42,6 +60,36 @@ fn default_smoothed() -> bool {
 
 fn default_smooth_level() -> f64 {
     0.5
+}
+
+/// The shape of a tool's underside, for a pocket floor that follows it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProfileShape {
+    /// The underside's height above the tool's resting level at each station, mm, in the
+    /// stations' order. Empty: the tool is taken to be symmetric about its middle.
+    #[serde(default)]
+    pub under: Vec<f64>,
+    /// How far the underside rises in equal strips across the tool, as a part of its width,
+    /// from the low end of the axis turned 90°. Empty: flat across.
+    #[serde(default)]
+    pub cross: Vec<f64>,
+    /// Hand-tuned sections, in place of `under` and `cross`: the floor's rise in mm along the
+    /// profile axis, and across it as a part of the tool's width.
+    #[serde(default)]
+    pub length: Vec<Knot>,
+    #[serde(default)]
+    pub width: Vec<Knot>,
+    /// The photos' own traced points as sections, kept so they can be chosen later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traced: Option<Sections>,
+}
+
+/// Cross sections as the client draws them: along the line at `deg`, and across it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sections {
+    pub deg: f64,
+    pub length: Vec<Knot>,
+    pub width: Vec<Knot>,
 }
 
 /// One stored thickness station, in millimetres along the profile axis.
@@ -108,7 +156,7 @@ fn default_trace_level() -> f64 {
 }
 
 /// One placed tool on a stored bin's board: the pocket's bounding-box centre in the bin's
-/// layout frame (mm from the top-left) and the quarter turn it sits at.
+/// layout frame (mm from the top-left), the turn it sits at, and its resize and plane group.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoredPlacement {
     pub tool_id: i64,
@@ -116,6 +164,10 @@ pub struct StoredPlacement {
     pub y_mm: f64,
     #[serde(default)]
     pub rotation_deg: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
 }
 
 /// Everything a bin is stored from: its grid, its options and its placements in order.
@@ -137,6 +189,12 @@ pub struct BinDraft {
     /// The bin's outer margin, mm (5 for a row stored before it).
     #[serde(default = "default_margin")]
     pub margin_mm: f64,
+    /// The grid stays as it is instead of resizing to its contents.
+    #[serde(default)]
+    pub fixed_size: bool,
+    /// Pockets keep apart; off lets them overlap.
+    #[serde(default = "default_collide")]
+    pub collide: bool,
     pub placements: Vec<StoredPlacement>,
     /// Bin-level finger channels (a scoop that spans several pockets), a JSON Cut array.
     #[serde(default)]
@@ -165,6 +223,12 @@ pub struct Bin {
     /// The bin's outer margin, mm (5 for a row stored before it).
     #[serde(default = "default_margin")]
     pub margin_mm: f64,
+    /// The grid stays as it is instead of resizing to its contents.
+    #[serde(default)]
+    pub fixed_size: bool,
+    /// Pockets keep apart; off lets them overlap.
+    #[serde(default = "default_collide")]
+    pub collide: bool,
     pub placements: Vec<StoredPlacement>,
     /// Bin-level finger channels, a JSON Cut array.
     #[serde(default)]
@@ -296,15 +360,60 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE bins ADD COLUMN labels TEXT;
     ",
+    // 16 -> 17: photos of a tool by view; they go when the tool is purged.
+    "
+    CREATE TABLE tool_photos (
+        tool_id INTEGER NOT NULL REFERENCES tools(id) ON DELETE CASCADE,
+        view TEXT NOT NULL,
+        photo BLOB NOT NULL,
+        PRIMARY KEY (tool_id, view)
+    );
+    ",
+    // 17 -> 18: a stored bin keeps whether its size is fixed.
+    "
+    ALTER TABLE bins ADD COLUMN fixed_size INTEGER NOT NULL DEFAULT 0;
+    ",
+    // 18 -> 19: a stored bin keeps whether its tools push each other apart.
+    "
+    ALTER TABLE bins ADD COLUMN collide INTEGER NOT NULL DEFAULT 1;
+    ",
+    // 19 -> 20: the trace a tool was made from, so its photo can be shown and traced again.
+    "
+    ALTER TABLE tools ADD COLUMN trace_id INTEGER;
+    ",
+    // 20 -> 21: versions of a tool share the first one's id as their family, and each keeps
+    // how far its outline has been turned from the traced one.
+    "
+    ALTER TABLE tools ADD COLUMN family INTEGER;
+    ALTER TABLE tools ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE tools ADD COLUMN frame_deg REAL NOT NULL DEFAULT 0;
+    ",
+    // 21 -> 22: the underside's shape, read from the side and end photos.
+    "
+    ALTER TABLE tools ADD COLUMN profile_shape TEXT;
+    ",
+    // 22 -> 23: a tool deleted for good while a saved bin still holds it is kept for that bin.
+    "
+    ALTER TABLE tools ADD COLUMN purged INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
+
+/// Every id in the family of the tool `?1`.
+const FAMILY: &str =
+    "COALESCE(family, id) = (SELECT COALESCE(family, id) FROM tools WHERE id = ?1)";
 
 /// The outer margin a row stored before the column reads, mm: the core default.
 fn default_margin() -> f64 {
     5.0
 }
 
+fn default_collide() -> bool {
+    true
+}
+
 /// The column list every tool read shares.
-const TOOL_COLUMNS: &str = "id, name, thickness_mm, outline, profile_axis_deg, profile_step_mm, smoothed, smooth_level, finger_holes";
+const TOOL_COLUMNS: &str = "id, name, thickness_mm, outline, profile_axis_deg, profile_step_mm, smoothed, smooth_level, finger_holes, trace_id, \
+    COALESCE(family, id), version, frame_deg, profile_shape, purged";
 
 /// Map one `tools` row (in `TOOL_COLUMNS` order) to a `Tool` without its stations.
 fn tool_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Tool> {
@@ -326,6 +435,14 @@ fn tool_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Tool> {
             .get::<_, Option<String>>(8)?
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default(),
+        trace_id: row.get(9)?,
+        family: row.get(10)?,
+        version: row.get(11)?,
+        frame_deg: row.get(12)?,
+        purged: row.get::<_, i64>(14)? != 0,
+        profile_shape: row
+            .get::<_, Option<String>>(13)?
+            .and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 
@@ -395,9 +512,15 @@ impl Store {
             outline: outline.to_vec(),
             profile_axis_deg: None,
             profile_step_mm: None,
+            profile_shape: None,
+            purged: false,
             smoothed: true,
             smooth_level: 0.5,
             finger_holes: finger_holes.to_vec(),
+            trace_id: None,
+            family: id,
+            version: 1,
+            frame_deg: 0.0,
         })
     }
 
@@ -418,7 +541,139 @@ impl Store {
         Ok(())
     }
 
+    /// Store or clear the underside's shape.
+    pub fn set_profile_shape(
+        &mut self,
+        tool_id: i64,
+        shape: Option<&ProfileShape>,
+    ) -> Result<(), StoreError> {
+        let json = shape.and_then(|s| serde_json::to_string(s).ok());
+        let n = self.conn.execute(
+            "UPDATE tools SET profile_shape = ?1 WHERE id = ?2",
+            rusqlite::params![json, tool_id],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(tool_id));
+        }
+        Ok(())
+    }
+
+    /// Keep a photo of a tool from one side, replacing the one it had.
+    pub fn set_tool_photo(
+        &mut self,
+        tool_id: i64,
+        view: &str,
+        photo: &[u8],
+    ) -> Result<(), StoreError> {
+        self.get_tool(tool_id)?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO tool_photos (tool_id, view, photo) VALUES (?1, ?2, ?3)",
+            rusqlite::params![tool_id, view, photo],
+        )?;
+        Ok(())
+    }
+
+    /// The views a tool has a photo for.
+    pub fn tool_photo_views(&self, tool_id: i64) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT view FROM tool_photos WHERE tool_id = ?1 ORDER BY view")?;
+        let rows = stmt.query_map([tool_id], |row| row.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn tool_photo(&self, tool_id: i64, view: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT photo FROM tool_photos WHERE tool_id = ?1 AND view = ?2",
+                rusqlite::params![tool_id, view],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn delete_tool_photo(&mut self, tool_id: i64, view: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM tool_photos WHERE tool_id = ?1 AND view = ?2",
+            rusqlite::params![tool_id, view],
+        )?;
+        Ok(())
+    }
+
     /// Store whether the outline is smoothed and at what level.
+    /// Copy a version, stations and photos with it, as its family's newest one.
+    pub fn new_version(&mut self, from: i64) -> Result<Tool, StoreError> {
+        let tx = self.conn.transaction()?;
+        let n = tx.execute(
+            "INSERT INTO tools (name, thickness_mm, outline, profile_axis_deg, profile_step_mm, \
+             smoothed, smooth_level, finger_holes, trace_id, frame_deg, family, profile_shape, \
+             deleted_at, purged) \
+             SELECT name, thickness_mm, outline, profile_axis_deg, profile_step_mm, smoothed, \
+             smooth_level, finger_holes, trace_id, frame_deg, COALESCE(family, id), profile_shape, \
+             deleted_at, purged \
+             FROM tools WHERE id = ?1",
+            [from],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(from));
+        }
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO thickness_stations (tool_id, ordinal, u, thickness_mm) \
+             SELECT ?2, ordinal, u, thickness_mm FROM thickness_stations WHERE tool_id = ?1",
+            [from, id],
+        )?;
+        tx.commit()?;
+        self.join_family(id, from)?;
+        self.get_tool(id)
+    }
+
+    /// Make `id` the newest version in the family of `of`, keeping the photos it lacks.
+    pub fn join_family(&mut self, id: i64, of: i64) -> Result<(), StoreError> {
+        let (family, newest): (i64, i64) = self.conn.query_row(
+            &format!(
+                "SELECT COALESCE(MAX(COALESCE(family, id)), 0), COALESCE(MAX(version), 0) \
+                 FROM tools WHERE {FAMILY} AND id != ?2"
+            ),
+            [of, id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if newest == 0 {
+            return Err(StoreError::NotFound(of));
+        }
+        self.conn.execute(
+            "UPDATE tools SET family = ?1, version = ?2 WHERE id = ?3",
+            [family, newest + 1, id],
+        )?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO tool_photos (tool_id, view, photo) \
+             SELECT ?2, view, photo FROM tool_photos WHERE tool_id = ?1",
+            [of, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_frame(&mut self, tool_id: i64, deg: f64) -> Result<(), StoreError> {
+        let n = self.conn.execute(
+            "UPDATE tools SET frame_deg = ?1 WHERE id = ?2",
+            rusqlite::params![deg, tool_id],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(tool_id));
+        }
+        Ok(())
+    }
+
+    /// Keep the trace a tool was made from.
+    pub fn set_trace_id(&mut self, tool_id: i64, trace_id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE tools SET trace_id = ?1 WHERE id = ?2",
+            [trace_id, tool_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_smoothing(
         &mut self,
         tool_id: i64,
@@ -465,8 +720,10 @@ impl Store {
     /// trashed tool is renamed too, its row is still there.
     pub fn rename_tool(&mut self, id: i64, name: &str) -> Result<Tool, StoreError> {
         let n = self.conn.execute(
-            "UPDATE tools SET name = ?1 WHERE id = ?2",
-            rusqlite::params![name, id],
+            // every version of the tool goes by the name
+            "UPDATE tools SET name = ?2 WHERE COALESCE(family, id) = \
+             (SELECT COALESCE(family, id) FROM tools WHERE id = ?1)",
+            rusqlite::params![id, name],
         )?;
         if n == 0 {
             return Err(StoreError::NotFound(id));
@@ -578,7 +835,9 @@ impl Store {
     /// first timestamp and still answers true. Stored bins are left alone so a restore is whole.
     pub fn trash_tool(&mut self, id: i64) -> Result<bool, StoreError> {
         let n = self.conn.execute(
-            "UPDATE tools SET deleted_at = COALESCE(deleted_at, datetime('now')) WHERE id = ?1",
+            &format!(
+                "UPDATE tools SET deleted_at = COALESCE(deleted_at, datetime('now')) WHERE {FAMILY}"
+            ),
             [id],
         )?;
         Ok(n > 0)
@@ -586,60 +845,56 @@ impl Store {
 
     /// Bring a trashed tool back. False when the id does not exist.
     pub fn restore_tool(&mut self, id: i64) -> Result<bool, StoreError> {
-        let n = self
-            .conn
-            .execute("UPDATE tools SET deleted_at = NULL WHERE id = ?1", [id])?;
+        let n = self.conn.execute(
+            &format!("UPDATE tools SET deleted_at = NULL, purged = 0 WHERE {FAMILY}"),
+            [id],
+        )?;
         Ok(n > 0)
     }
 
-    /// Purge every trashed tool: the row is removed and its stored bins are pruned, exactly as
-    /// `delete_tool` does. Returns how many tools were purged.
+    /// Purge every trashed tool, exactly as `delete_tool` does. Returns how many left the trash.
     pub fn empty_trash(&mut self) -> Result<usize, StoreError> {
-        let ids: Vec<i64> = {
+        let ids: Vec<(i64, bool)> = {
             let mut stmt = self
                 .conn
-                .prepare("SELECT id FROM tools WHERE deleted_at IS NOT NULL ORDER BY id")?;
-            let rows = stmt.query_map([], |row| row.get(0))?;
+                .prepare("SELECT id, purged FROM tools WHERE deleted_at IS NOT NULL ORDER BY id")?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
         let mut purged = 0;
-        for id in ids {
-            if self.delete_tool(id)? {
+        for (id, gone) in ids {
+            if self.delete_tool(id)? && !gone {
                 purged += 1;
             }
         }
         Ok(purged)
     }
 
-    /// Delete a tool and its stations. Returns whether a row was removed.
+    /// Delete a tool for good, every version of it. A version a saved bin holds is kept for that
+    /// bin, out of the library and the trash, until a later purge finds no bin holding it.
+    /// Returns whether the tool was there.
     pub fn delete_tool(&mut self, id: i64) -> Result<bool, StoreError> {
-        let n = self.conn.execute("DELETE FROM tools WHERE id = ?1", [id])?;
-        if n > 0 {
-            // a stored bin's placements are its own: drop the deleted tool's placement and
-            // delete the bin when nothing is left on its board
-            let bins = self.list_bins(None)?;
-            for b in bins {
-                if !b.placements.iter().any(|p| p.tool_id == id) {
-                    continue;
-                }
-                let left: Vec<StoredPlacement> = b
-                    .placements
-                    .into_iter()
-                    .filter(|p| p.tool_id != id)
-                    .collect();
-                if left.is_empty() {
-                    self.conn
-                        .execute("DELETE FROM bins WHERE id = ?1", [b.id])?;
-                } else {
-                    let json = serde_json::to_string(&left).unwrap_or_else(|_| "[]".to_string());
-                    self.conn.execute(
-                        "UPDATE bins SET placements = ?1 WHERE id = ?2",
-                        rusqlite::params![json, b.id],
-                    )?;
-                }
-            }
+        let ids: Vec<i64> = {
+            let mut stmt = self
+                .conn
+                .prepare(&format!("SELECT id FROM tools WHERE {FAMILY}"))?;
+            let rows = stmt.query_map([id], |row| row.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let bins = self.list_bins(None)?;
+        for version in &ids {
+            let held = bins
+                .iter()
+                .any(|b| b.placements.iter().any(|p| p.tool_id == *version));
+            let sql = if held {
+                "UPDATE tools SET deleted_at = COALESCE(deleted_at, datetime('now')), purged = 1 \
+                 WHERE id = ?1"
+            } else {
+                "DELETE FROM tools WHERE id = ?1"
+            };
+            self.conn.execute(sql, [version])?;
         }
-        Ok(n > 0)
+        Ok(!ids.is_empty())
     }
 
     /// Store an uploaded photo as a new trace session. No scale yet.
@@ -857,12 +1112,14 @@ impl Store {
             created_at: row.get(12)?,
             padding: row.get(13)?,
             margin_mm: row.get(14)?,
+            fixed_size: row.get::<_, i64>(16)? != 0,
+            collide: row.get::<_, i64>(17)? != 0,
         })
     }
 
     const BIN_COLUMNS: &'static str = "id, name, grid_x, grid_y, height_units, magnets, \
         stacking_lip, cutout_depth, clearance, cutout_chamfer, placements, channels, created_at, \
-        padding, margin_mm, labels";
+        padding, margin_mm, labels, fixed_size, collide";
 
     /// Store a new bin from its draft; its placements keep the order given.
     pub fn create_bin(&mut self, draft: &BinDraft) -> Result<Bin, StoreError> {
@@ -872,7 +1129,8 @@ impl Store {
         self.conn.execute(
             "INSERT INTO bins (name, grid_x, grid_y, height_units, magnets, stacking_lip, \
              cutout_depth, clearance, cutout_chamfer, placements, channels, padding, margin_mm, \
-             labels) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             labels, fixed_size, collide) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, \
+             ?15, ?16)",
             rusqlite::params![
                 draft.name,
                 draft.grid_x,
@@ -887,7 +1145,9 @@ impl Store {
                 channels,
                 draft.padding,
                 draft.margin_mm,
-                labels
+                labels,
+                draft.fixed_size as i64,
+                draft.collide as i64
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -932,7 +1192,7 @@ impl Store {
             "UPDATE bins SET name = ?1, grid_x = ?2, grid_y = ?3, height_units = ?4, \
              magnets = ?5, stacking_lip = ?6, cutout_depth = ?7, clearance = ?8, \
              cutout_chamfer = ?9, placements = ?10, channels = ?11, padding = ?12, \
-             margin_mm = ?13, labels = ?14 WHERE id = ?15",
+             margin_mm = ?13, labels = ?14, fixed_size = ?15, collide = ?16 WHERE id = ?17",
             rusqlite::params![
                 draft.name,
                 draft.grid_x,
@@ -948,6 +1208,8 @@ impl Store {
                 draft.padding,
                 draft.margin_mm,
                 labels,
+                draft.fixed_size as i64,
+                draft.collide as i64,
                 id
             ],
         )?;
@@ -1182,6 +1444,7 @@ mod tests {
             corner_radius: None,
             depth_override: Some(12.0),
             pinned_to: None,
+            group: None,
         }];
         let tool = store
             .create_tool("scooped", Some(20.0), &[], &holes)
@@ -1260,8 +1523,13 @@ mod tests {
             store
                 .conn
                 .execute_batch(
-                    "DROP TABLE bins; ALTER TABLE tools DROP COLUMN deleted_at; \
-                     ALTER TABLE traces DROP COLUMN aligned_deg; PRAGMA user_version = 8;",
+                    "DROP TABLE tool_photos; DROP TABLE bins; ALTER TABLE tools DROP COLUMN deleted_at; \
+                     ALTER TABLE traces DROP COLUMN aligned_deg; \
+                     ALTER TABLE tools DROP COLUMN trace_id; ALTER TABLE tools DROP COLUMN family; \
+                     ALTER TABLE tools DROP COLUMN version; ALTER TABLE tools DROP COLUMN frame_deg; \
+                     ALTER TABLE tools DROP COLUMN profile_shape; \
+                     ALTER TABLE tools DROP COLUMN purged; \
+                     PRAGMA user_version = 8;",
                 )
                 .unwrap();
         }
@@ -1313,12 +1581,10 @@ mod tests {
         // restored: the board still holds the tool
         assert!(store.restore_tool(a).unwrap());
         assert_eq!(store.get_bin(bin.id).unwrap().placements.len(), 1);
-        // purged: the bin that held only this tool goes with it (the r42 cascade)
+        // purged: the bin still holds it
         assert!(store.delete_tool(a).unwrap());
-        assert!(matches!(
-            store.get_bin(bin.id),
-            Err(StoreError::NotFound(_))
-        ));
+        assert_eq!(store.get_bin(bin.id).unwrap().placements.len(), 1);
+        assert!(store.get_tool(a).unwrap().purged);
     }
 
     #[test]
@@ -1333,15 +1599,16 @@ mod tests {
         assert!(store.trash_tool(a).unwrap());
         assert!(store.trash_tool(b).unwrap());
         assert_eq!(store.empty_trash().unwrap(), 2);
-        assert!(store.list_trashed().unwrap().is_empty());
         assert_eq!(store.list_tools().unwrap().len(), 1);
         assert_eq!(store.list_tools().unwrap()[0].id, c);
-        assert!(matches!(store.get_tool(a), Err(StoreError::NotFound(_))));
-        // the bin that held the purged tool is gone too
-        assert!(matches!(
-            store.get_bin(bin.id),
-            Err(StoreError::NotFound(_))
-        ));
+        assert!(matches!(store.get_tool(b), Err(StoreError::NotFound(_))));
+        // the tool a bin holds is kept for it, marked as gone
+        let held = store.list_trashed().unwrap();
+        assert_eq!(
+            held.iter().map(|t| (t.id, t.purged)).collect::<Vec<_>>(),
+            [(a, true)]
+        );
+        assert_eq!(store.get_bin(bin.id).unwrap().placements.len(), 1);
         // emptying an empty trash is zero, not an error
         assert_eq!(store.empty_trash().unwrap(), 0);
     }
@@ -1358,12 +1625,19 @@ mod tests {
             store
                 .conn
                 .execute_batch(
-                    "ALTER TABLE tools DROP COLUMN deleted_at; \
+                    "DROP TABLE tool_photos; ALTER TABLE tools DROP COLUMN deleted_at; \
                      ALTER TABLE traces DROP COLUMN aligned_deg; \
                      ALTER TABLE bins DROP COLUMN channels; \
                      ALTER TABLE bins DROP COLUMN padding; \
                      ALTER TABLE bins DROP COLUMN margin_mm; \
-                     ALTER TABLE bins DROP COLUMN labels; PRAGMA user_version = 9;",
+                     ALTER TABLE bins DROP COLUMN labels; \
+                     ALTER TABLE bins DROP COLUMN fixed_size; \
+                     ALTER TABLE bins DROP COLUMN collide; \
+                     ALTER TABLE tools DROP COLUMN trace_id; ALTER TABLE tools DROP COLUMN family; \
+                     ALTER TABLE tools DROP COLUMN version; ALTER TABLE tools DROP COLUMN frame_deg; \
+                     ALTER TABLE tools DROP COLUMN profile_shape; \
+                     ALTER TABLE tools DROP COLUMN purged; \
+                     PRAGMA user_version = 9;",
                 )
                 .unwrap();
         }
@@ -1373,6 +1647,27 @@ mod tests {
         assert!(store.trash_tool(tool.id).unwrap());
         assert_eq!(store.list_trashed().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn versions_share_a_family_and_go_together() {
+        let mut store = Store::open_in_memory().unwrap();
+        let first = store.create_tool("saw", None, &[], &[]).unwrap();
+        store.set_frame(first.id, 30.0).unwrap();
+        let second = store.new_version(first.id).unwrap();
+        assert_eq!(
+            (second.family, second.version, second.frame_deg),
+            (first.id, 2, 30.0)
+        );
+        let traced = store.create_tool("saw", None, &[], &[]).unwrap();
+        store.join_family(traced.id, first.id).unwrap();
+        assert_eq!(store.get_tool(traced.id).unwrap().version, 3);
+        store.rename_tool(second.id, "tenon saw").unwrap();
+        assert_eq!(store.get_tool(first.id).unwrap().name, "tenon saw");
+        assert!(store.trash_tool(first.id).unwrap());
+        assert_eq!(store.list_trashed().unwrap().len(), 3);
+        assert!(store.delete_tool(second.id).unwrap());
+        assert!(store.list_trashed().unwrap().is_empty());
     }
 
     #[test]
@@ -1546,6 +1841,8 @@ mod tests {
             cutout_chamfer: 0.0,
             padding: 0.0,
             margin_mm: 5.0,
+            fixed_size: false,
+            collide: true,
             placements,
             channels: Vec::new(),
             labels: Vec::new(),
@@ -1558,6 +1855,8 @@ mod tests {
             x_mm: x,
             y_mm: y,
             rotation_deg: rot,
+            scale: None,
+            group: None,
         }
     }
 
@@ -1611,7 +1910,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_tool_drops_its_placement_and_an_empty_bin() {
+    fn a_deleted_tool_stays_for_the_bins_that_hold_it() {
         let mut store = Store::open_in_memory().unwrap();
         let a = store.create_tool("a", None, &[], &[]).unwrap().id;
         let b = store.create_tool("b", None, &[], &[]).unwrap().id;
@@ -1625,13 +1924,17 @@ mod tests {
             .create_bin(&draft(vec![place(a, 63.0, 84.0, 0.0)]))
             .unwrap();
         assert!(store.delete_tool(a).unwrap());
-        // the two-tool bin keeps b; the one-tool bin is gone entirely
-        let left = store.get_bin(two.id).unwrap();
-        assert_eq!(left.placements, vec![place(b, 108.0, 84.0, 0.0)]);
-        assert!(matches!(
-            store.get_bin(one.id),
-            Err(StoreError::NotFound(_))
-        ));
+        // both bins keep it, though it has left the library
+        assert_eq!(store.get_bin(two.id).unwrap().placements.len(), 2);
+        assert_eq!(store.get_bin(one.id).unwrap().placements.len(), 1);
+        assert_eq!(store.list_tools().unwrap().len(), 1);
+        assert!(store.get_tool(a).unwrap().purged);
+        // once no bin holds it, the next purge removes it
+        store.delete_bin(two.id).unwrap();
+        store.delete_bin(one.id).unwrap();
+        assert_eq!(store.empty_trash().unwrap(), 0);
+        assert!(matches!(store.get_tool(a), Err(StoreError::NotFound(_))));
+        assert!(store.get_tool(b).is_ok());
     }
 
     #[test]

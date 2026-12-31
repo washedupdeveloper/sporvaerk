@@ -7,6 +7,7 @@ export type PointShortcutId =
   | 'edit'
   | 'remove'
   | 'delete'
+  | 'all'
   | 'undo'
   | 'redo'
   | 'leave'
@@ -36,8 +37,14 @@ export const POINT_SHORTCUTS: PointShortcutRow[] = [
   {
     id: 'delete',
     chords: [['Del'], ['Backspace']],
-    label: 'Delete point',
-    description: 'Remove the selected point (an outline keeps at least three)',
+    label: 'Delete points',
+    description: 'Remove the selected points (an outline keeps at least three)',
+  },
+  {
+    id: 'all',
+    chords: [['Ctrl', 'A']],
+    label: 'Select points',
+    description: 'All of them. Ctrl+click adds one, Ctrl+drag boxes a group; then drag or turn them',
   },
   {
     id: 'undo',
@@ -58,7 +65,7 @@ export const POINT_SHORTCUTS: PointShortcutRow[] = [
     id: 'leave',
     chords: [['Esc']],
     label: 'Back to Edit',
-    description: 'Leave Remove mode and return to Edit',
+    description: 'Clear the selection, or leave Remove mode',
   },
   {
     id: 'shortcuts',
@@ -82,6 +89,7 @@ export function matchPointShortcut(e: ShortcutEvent): PointShortcutId | null {
   const mod = !!(e.ctrlKey || e.metaKey);
   const k = e.key;
   if (mod) {
+    if (k.toLowerCase() === 'a' && !e.shiftKey) return 'all';
     if (k.toLowerCase() === 'z') return e.shiftKey ? 'redo' : 'undo';
     if (k.toLowerCase() === 'y' && !e.shiftKey) return 'redo';
     return null;

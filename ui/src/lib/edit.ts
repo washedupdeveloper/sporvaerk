@@ -1,6 +1,7 @@
 // Pure outline point editing: move, insert and remove vertices of a closed ring, and the
 // nearest-edge lookup the "add a point" click uses. No DOM, so vitest settles it in node.
 import type { Point } from './api';
+import { bounds, transformPoint, type Transform } from './selection';
 
 /** The fewest vertices a ring may keep: two points are a segment, not an outline. */
 export const MIN_OUTLINE_POINTS = 3;
@@ -172,4 +173,35 @@ export function editCursor(
   if (target.kind === 'vertex') return mode === 'remove' ? 'pointer' : 'grab';
   if (mode === 'remove') return 'default';
   return 'copy';
+}
+
+const ORIGIN = { x: 0, y: 0 };
+
+/** The box round the picked vertices, itself turned by `deg`: its corners, centre, and a point
+ *  `lift` above its top edge for the turn handle. Null when nothing is picked. */
+export function pickedBox(points: Point[], picked: Set<number>, deg: number, lift: number) {
+  const level = points.filter((_, i) => picked.has(i)).map((p) => transformPoint(p, ORIGIN, { deg: -deg }));
+  if (level.length === 0) return null;
+  const b = bounds(level);
+  const at = (x: number, y: number) => transformPoint({ x, y }, ORIGIN, { deg });
+  const midX = (b.minX + b.maxX) / 2;
+  return {
+    corners: [at(b.minX, b.minY), at(b.maxX, b.minY), at(b.maxX, b.maxY), at(b.minX, b.maxY)],
+    centre: at(midX, (b.minY + b.maxY) / 2),
+    handle: at(midX, b.minY - lift),
+    holds: (p: Point) => {
+      const q = transformPoint(p, ORIGIN, { deg: -deg });
+      return q.x >= b.minX && q.x <= b.maxX && q.y >= b.minY && q.y <= b.maxY;
+    },
+  };
+}
+
+/** The picked vertices moved and turned together about `centre`; the rest stay. */
+export function transformPicked(
+  points: Point[],
+  picked: Set<number>,
+  centre: Point,
+  change: Transform,
+): Point[] {
+  return points.map((p, i) => (picked.has(i) ? transformPoint(p, centre, change) : p));
 }

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import BinViewer from './BinViewer.svelte';
   import {
     tray2foamFile,
     tray2foamSheet,
@@ -14,9 +16,12 @@
   let {
     tools,
     busy = false,
+    chosen = [],
   }: {
     tools: Tool[];
     busy?: boolean;
+    /** The tools picked in the library, ticked from the start. */
+    chosen?: number[];
   } = $props();
 
   let toolDepth = $state(12);
@@ -25,7 +30,9 @@
   let web = $state(5);
   let margin = $state(2.6);
   let foamMm = $state(30);
-  let picking = $state<number[]>([]);
+  let picking = $state<number[]>(untrack(() => [...chosen]));
+  /** The tray's size in cells; left empty the smallest fitting tray is chosen. */
+  let cells = $state<(number | null)[]>([null, null]);
   let manifest = $state<TrayManifest | null>(null);
   let error = $state<string | null>(null);
   let working = $state(false);
@@ -42,6 +49,7 @@
     clearance_mm: clearance,
     web_mm: web,
     margin_mm: margin,
+    cells: cells[0] && cells[1] ? [cells[0], cells[1]] : undefined,
   });
 
   function forget() {
@@ -54,6 +62,7 @@
     foamDxf = null;
     foamSvg = null;
     foamNote = null;
+    manifest = null;
   }
 
   async function planTray() {
@@ -61,7 +70,6 @@
     working = true;
     error = null;
     forget();
-    manifest = null;
     try {
       const m = await trayBin(body());
       stlUrl = await trayStlFile(body());
@@ -106,7 +114,6 @@
   function togglePick(id: number) {
     picking = picking.includes(id) ? picking.filter((x) => x !== id) : [...picking, id];
     forget();
-    manifest = null;
   }
 </script>
 
@@ -117,27 +124,37 @@
     clearance, shelf-packed inside the lip margin and cut to the tool depth.
   </p>
 
-  <div class="fields">
+  <!-- a changed setting drops the files made with the old one -->
+  <div class="fields" oninput={forget}>
     <label>
       Tool depth (mm)
       <input type="number" min="1" step="1" bind:value={toolDepth} data-testid="tray-depth" />
     </label>
     <label>
-      Min floor (mm)
-      <input type="number" min="0" step="1" bind:value={minFloor} data-testid="tray-floor" />
-    </label>
-    <label>
       Fit clearance (mm)
       <input type="number" min="0" step="0.1" bind:value={clearance} data-testid="tray-clearance" />
     </label>
-    <label>
-      Minimum web (mm)
-      <input type="number" min="0" step="0.5" bind:value={web} data-testid="tray-web" />
-    </label>
-    <label>
-      Lip margin (mm)
-      <input type="number" min="0" step="0.1" bind:value={margin} data-testid="tray-margin" />
-    </label>
+    <details class="adv">
+      <summary class="advanced">Advanced</summary>
+      <label>
+        Min floor (mm)
+        <input type="number" min="0" step="1" bind:value={minFloor} data-testid="tray-floor" />
+      </label>
+      <label>
+        Minimum web (mm)
+        <input type="number" min="0" step="0.5" bind:value={web} data-testid="tray-web" />
+      </label>
+      <label>
+        Lip margin (mm)
+        <input type="number" min="0" step="0.1" bind:value={margin} data-testid="tray-margin" />
+      </label>
+      {#each ['wide', 'long'] as side, i (side)}
+        <label>
+          Cells {side}
+          <input type="number" min="1" step="1" bind:value={cells[i]} placeholder="fit" data-testid="tray-cells-{side}" />
+        </label>
+      {/each}
+    </details>
   </div>
 
   <fieldset class="pick">
@@ -166,6 +183,10 @@
 
   {#if error}
     <p class="error" role="alert" data-testid="tray-error">{error}</p>
+  {/if}
+
+  {#if stlUrl}
+    <div class="preview"><BinViewer url={stlUrl} /></div>
   {/if}
 
   {#if manifest}
@@ -234,11 +255,18 @@
     gap: 0.25rem;
     font-size: 0.9rem;
   }
+  summary {
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .preview {
+    height: 24rem;
+  }
   input[type='number'] {
     padding: 0.4rem;
   }
   .pick {
-    border: 1px solid var(--border, #ccc);
+    border: 1px solid var(--line);
     border-radius: 6px;
     padding: 0.5rem 0.75rem;
   }
@@ -253,9 +281,9 @@
     align-items: center;
   }
   .muted {
-    color: #666;
+    color: var(--muted);
   }
   .error {
-    color: #b00020;
+    color: var(--danger);
   }
 </style>

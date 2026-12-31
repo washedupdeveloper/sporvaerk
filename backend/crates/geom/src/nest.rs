@@ -399,6 +399,10 @@ pub fn nest_placed_tools(tools: &[NestTool], padding: f64, inset: f64) -> Option
                         thickness_mm: s.thickness_mm,
                     })
                     .collect(),
+                cross: Vec::new(),
+                length: Vec::new(),
+                width: Vec::new(),
+                fillet: 0.0,
             })
         });
         out[p.tool] = Some(NestResult {

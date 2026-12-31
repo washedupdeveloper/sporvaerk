@@ -6,15 +6,21 @@
   import PillButton from './PillButton.svelte';
   import PillField from './PillField.svelte';
 
-  /** The pill at the top of the 2D plane: the plane's own tools — Select (the plane's one
-   *  mode), Channel, Snap, Recenter and the keyboard list. */
+  /** The pill at the top of the 2D plane: the plane's own tools — Add Notch, Snap, Collisions, Recenter and the keyboard list. */
   let {
     snapStep = $bindable(),
     helpOpen = false,
     busy = false,
     canAdd = true,
+    collide = true,
+    ontogglecollide,
+    align = true,
+    ontogglealign,
+    bounded = false,
+    ontogglebounded,
     canRecenter = true,
-    onchannel,
+    addOpen = false,
+    onadd,
     onrecenter,
     ontogglehelp,
   }: {
@@ -22,44 +28,92 @@
     helpOpen?: boolean;
     busy?: boolean;
     canAdd?: boolean;
+    collide?: boolean;
+    ontogglecollide: () => void;
+    align?: boolean;
+    ontogglealign: () => void;
+    bounded?: boolean;
+    ontogglebounded: () => void;
     canRecenter?: boolean;
-    onchannel: () => void;
+    addOpen?: boolean;
+    onadd: () => void;
     onrecenter: () => void;
     ontogglehelp: () => void;
   } = $props();
+
+  let open = $state(localStorage.getItem('sporvaerk-tools') !== 'closed');
+  function toggleOpen() {
+    open = !open;
+    localStorage.setItem('sporvaerk-tools', open ? 'open' : 'closed');
+  }
+  /** Alt held: the key badges show. */
+  let keys = $state(false);
+  function holdAlt(event: KeyboardEvent) {
+    if (event.key !== 'Alt') return;
+    event.preventDefault(); // or releasing it moves the focus to the browser's menu
+    keys = event.type === 'keydown';
+  }
 </script>
 
-<Pill label="Layout plane" testid="plane-pill">
+<svelte:window onkeydown={holdAlt} onkeyup={holdAlt} onblur={() => (keys = false)} />
+
+<Pill label="Layout plane" testid="plane-pill" class={keys ? 'keys' : ''}>
   <PillButton
-    label="Select"
-    icon="cursor"
-    chord={['V']}
-    pressed={true}
-    testid="pill-select"
-    title="Select and move placed tools and channels (V)"
-    onclick={() => {}}
+    label={open ? 'Hide tools' : 'Tools'}
+    icon={open ? 'minus' : 'plus'}
+    iconOnly={open}
+    expanded={open}
+    testid="pill-toggle"
+    onclick={toggleOpen}
   />
+  {#if open}
   <PillButton
-    label="Channel"
+    label="Add Notch"
     icon="channel"
     chord={['C']}
     testid="pill-channel"
     disabled={busy || !canAdd}
-    title="Add a finger channel scoop at the bin's centre (C)"
-    onclick={onchannel}
+    title="Choose a notch shape to add at the bin centre"
+    expanded={addOpen}
+    onclick={onadd}
   />
   <PillField label="Snap" for="pill-snap" chord={['G']} testid="pill-snap-field">
     <select
       id="pill-snap"
       bind:value={snapStep}
       data-testid="snap-step"
-      title="Snap a dropped tool to this step"
+      title="Drops land flush with a grid or margin line, or a whole step from where the grid starts"
     >
       {#each SNAP_STEPS as s (s)}
         <option value={s}>{s === 0 ? 'Off' : `${s} mm`}</option>
       {/each}
     </select>
   </PillField>
+  <PillButton
+    label="Collisions"
+    icon="collide"
+    pressed={collide}
+    testid="pill-collide"
+    disabled={busy}
+    title={collide ? 'Tools push each other apart. Press to let them overlap.' : 'Tools may overlap. Press to keep them apart.'}
+    onclick={ontogglecollide}
+  />
+  <PillButton
+    label="Alignment"
+    icon="align"
+    pressed={align}
+    testid="pill-align"
+    title={align ? 'Drags snap to alignment guides (Alt skips one). Press to turn off.' : 'Alignment guides are off. Press to turn on.'}
+    onclick={ontogglealign}
+  />
+  <PillButton
+    label={bounded ? 'Grid: inside' : 'Grid: total'}
+    icon="grid"
+    pressed={bounded}
+    testid="pill-grid"
+    title={bounded ? 'The grid measures the area inside the margin. Press for the whole bin.' : 'The grid measures the whole bin. Press for the area inside the margin.'}
+    onclick={ontogglebounded}
+  />
   <PillButton
     label="Recenter"
     icon="maximize"
@@ -79,6 +133,7 @@
     testid="pill-keys"
     onclick={ontogglehelp}
   />
+  {/if}
 </Pill>
 
 {#if helpOpen}
@@ -99,6 +154,9 @@
 {/if}
 
 <style>
+  :global(.pill[aria-label='Layout plane']:not(.keys) .kbd) {
+    display: none;
+  }
   .sep {
     width: 1px;
     height: 1.1rem;

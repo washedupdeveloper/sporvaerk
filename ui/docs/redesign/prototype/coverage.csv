@@ -1,0 +1,137 @@
+id,workflow_stage,feature,screen,in_prototype
+W001,App navigation,Return to the library from the brand mark,About,works
+W002,App navigation,Back to the screen left behind,Bin editor,works
+W003,App navigation,Home / Trace / Bin / Foam / Tray stops,About,works
+W004,App navigation,Return to the trace in play,"New tool, scale",works
+W005,Library,Upload a photo,About,works
+W006,Library,Drop a photo on the upload card,About,works
+W007,Library,"Capture tips (paper sizes, top-down, formats)",About,works
+W008,Library,"Tool cards with outline picture, size, point count, thickness",About,works
+W009,Library,Open a tool's bin from its card,About,works
+W010,Library,Filter tools by name,About,works
+W011,Library,Sort tools,About,works
+W012,Library,Rename a tool,About,works
+W013,Library,Move a tool to the trash,About,works
+W014,Library,Trash view,About,works
+W015,Library,Restore a trashed tool,Library trash,works
+W016,Library,Delete one tool forever,Library trash,works
+W017,Library,Empty the trash,Library trash,works
+W018,Library,Open Foam cut sheet,About,works
+W019,Library,Open Gridfinity tray,About,works
+W020,Scale,"Zoom, pan and fit the photo",Tool page,works
+W021,Scale,Switch between scale view and traced result,"New tool, outline",works
+W022,Scale,Scale method,"New tool, scale",works
+W023,Scale,No-paper-found notice,"New tool, scale",simulated: no detection or tracing runs
+W024,Scale,Drag the four paper corners,"New tool, scale",works
+W025,Scale,Paper size,"New tool, scale",works
+W026,Scale,Drag the two measure handles,"New tool, scale by length",works
+W027,Scale,Measured length,"New tool, scale by length",works
+W028,Scale,Span between the handles,"New tool, scale by length",works
+W029,Scale,Nudge a focused handle with arrow keys (Shift = 10 px),"New tool, scale",works
+W030,Scale,Apply scale (starts the trace),"New tool, scale",works
+W031,Scale,Scale readout in mm per pixel,"New tool, scale",works
+W032,Trace,Trace model,"New tool, outline",simulated: no detection or tracing runs
+W033,Trace,Trace / Trace again,"New tool, outline",simulated: no detection or tracing runs
+W034,Trace,"Trace status (model, candidates, seconds)","New tool, outline",simulated: no detection or tracing runs
+W035,Trace,Error message for scale or trace,"New tool, scale by length",simulated: no detection or tracing runs
+W036,Outline,Outline smoothing,"New tool, outline",works
+W037,Outline,Enforce symmetry,"New tool, outline",works
+W038,Outline,Symmetry score and straightened-angle note,"New tool, outline",simulated: no detection or tracing runs
+W039,Outline,Show mask overlay,"New tool, outline",simulated: no detection or tracing runs
+W040,Outline,Pick the tool outline among candidates,"New tool, outline",simulated: no detection or tracing runs
+W041,Outline,Point editor mode,"Tool page, points",works
+W042,Outline,"Move a point by drag or arrows (0.5 mm, Shift 2 mm)","Tool page, points",works
+W043,Outline,Add a point by pressing the outline,"Tool page, points",works
+W044,Outline,"Remove a point (Remove mode, Del or Backspace)","Tool page, points",works
+W045,Outline,Undo / Redo point edits,"Tool page, points",works
+W046,Outline,Reset point edits,"New tool, outline",works
+W047,Outline,Shortcut list (?),"Tool page, points",works
+W048,Outline,"Point count, hint and save state","Tool page, points",works
+W049,Outline,Generate bin (saves the tool as 'tool N'),"New tool, outline",works
+W050,Bin layout,Tool list: switch to another tool's bin,Library layouts,works
+W051,Bin layout,Add another tool to the board,Bin editor,works
+W052,Bin layout,Remove a tool from the board,Bin editor,works
+W053,Bin layout,Drag a tool,Bin editor,works
+W054,Bin layout,Nudge a tool with arrows,"Bin editor, tool selected",works
+W055,Bin layout,Turn a placed tool,"Bin editor, tool selected",works
+W056,Bin layout,Put a tool or channel back where it was before the last move,"Bin editor, tool selected",works
+W057,Bin layout,Grid size,Bin editor,works
+W058,Bin layout,Snap dropped items,Bin editor,works
+W059,Bin layout,"Zoom, pan and fit the 2D plane",Bin editor,works
+W060,Bin layout,"Plane shortcuts: V select, C channel, G snap, ? list",Bin editor,works
+W061,Bin layout,Undo / Redo board changes,Bin editor,works
+W062,Bin layout,New bin (discard this board),Bin editor,works
+W063,Bin layout,Autosave and saved / not saved state,Bin editor,simulated: saved in the browser
+W064,Bin layout,Bin name,Bin editor,works
+W065,Bin settings,Collapse or open the settings drawer and its sections,Bin editor,works
+W066,Bin settings,Help tip (?) beside each setting,Bin editor,works
+W067,Bin settings,Height units,Bin editor,works
+W068,Bin settings,Outer margin,Bin editor,works
+W069,Bin settings,Grid readout (cells and mm),Bin editor,works
+W070,Bin settings,Cutout depth,Bin editor,works
+W071,Bin settings,Top chamfer,Bin editor,works
+W072,Bin settings,Fit clearance,Bin editor,works
+W073,Bin settings,Padding between pockets,Bin editor,works
+W074,Bin settings,Stacking lip,Bin editor,works
+W075,Bin settings,Magnet holes,Bin editor,works
+W076,Bin settings,Magnet diameter,Bin editor,value kept; preview does not change (wall only moves the margin with no lip)
+W077,Bin settings,Magnet depth,Bin editor,value kept; preview does not change (wall only moves the margin with no lip)
+W078,Bin settings,Wall thickness,Bin editor,value kept; preview does not change (wall only moves the margin with no lip)
+W079,Bin settings,Generate bin,Bin export dialog,faked: no STL is built
+W080,Bin settings,Bin error message,Bin editor,works
+W081,Bin settings,Auto-arrange several tools into one bin,Bin editor,simulated: packed in the browser; server returns no positions yet
+W082,Bin settings,Cut raw pockets sent by the caller,Settings,explained in text; no control
+W083,Pocket shaping,"Add notch (44 x 26 mm, at the deepest dip on the long edge, else its middle)","Bin editor, tool selected","simplified: middle of the long edge, no search for a dip"
+W084,Pocket shaping,Finger hole shape,"Bin editor, tool selected",works
+W085,Pocket shaping,Finger hole radius,"Bin editor, tool selected",works
+W086,Pocket shaping,Finger hole width and height,"Bin editor, tool selected",works
+W087,Pocket shaping,Finger hole depth,"Bin editor, tool selected",works
+W088,Pocket shaping,Finger hole position and angle,"Bin editor, tool selected",works
+W089,Pocket shaping,Finger hole corner radius,"Bin editor, tool selected",works
+W090,Pocket shaping,Remove one hole / Clear holes,"Bin editor, tool selected",works
+W091,Pocket shaping,Add a channel at the bin centre,Bin editor,works
+W092,Pocket shaping,Move a channel,Bin editor,works
+W093,Pocket shaping,Channel shape,"Bin editor, channel selected",works
+W094,Pocket shaping,Channel width and height,"Bin editor, channel selected",works
+W095,Pocket shaping,Channel depth,"Bin editor, channel selected",works
+W096,Pocket shaping,Channel angle,"Bin editor, channel selected",works
+W097,Pocket shaping,Remove one channel / Clear channels,"Bin editor, channel selected",works
+W098,Pocket shaping,Turn outline,Tool page,works
+W099,Pocket shaping,Straighten outline,Tool page,works
+W100,Pocket shaping,Tool thickness,Tool page,works
+W101,Pocket shaping,Thickness profile stations,Tool page,value kept; preview cuts a flat depth
+W102,Pocket shaping,Depth step,Tool page,value kept; preview cuts a flat depth
+W103,Pocket shaping,Profile direction,Tool page,value kept; preview cuts a flat depth
+W104,Pocket shaping,Smooth this tool's outline when cutting,Tool page,value kept; preview cuts a flat depth
+W105,Preview and export,"3D preview: orbit, pan, zoom",Bin editor,"simulated: drawn in the browser, not the server mesh"
+W106,Preview and export,Camera view,Bin editor,"simulated: drawn in the browser, not the server mesh"
+W107,Preview and export,Solid or edges,Bin editor,"simulated: drawn in the browser, not the server mesh"
+W108,Preview and export,"Bin info (volume, triangles, grid, watertight warning)",Bin editor,"partly: sizes real, volume estimated, no triangle or watertight check"
+W109,Preview and export,Download STL (bin.stl),Bin export dialog,faked: no STL is built
+W110,Foam cut sheet,Drawer width,Foam editor,works
+W111,Foam cut sheet,Drawer height,Foam editor,works
+W112,Foam cut sheet,Foam thickness,Foam editor,works
+W113,Foam cut sheet,Fit clearance,Foam editor,works
+W114,Foam cut sheet,Minimum web between pockets,Foam editor,works
+W115,Foam cut sheet,Tools to place,Foam editor,works
+W116,Foam cut sheet,Generate sheet,Foam export dialog,works
+W117,Foam cut sheet,"Sheet summary (panel, pockets, positions, rotation)",Foam editor,works
+W118,Foam cut sheet,Download DXF and SVG,Foam export dialog,works
+W119,Gridfinity tray,Pocket depth,Tray editor,works
+W120,Gridfinity tray,Minimum floor under pockets,Tray editor,works
+W121,Gridfinity tray,Fit clearance,Tray editor,works
+W122,Gridfinity tray,Minimum web between pockets,Tray editor,works
+W123,Gridfinity tray,Lip margin,Tray editor,works
+W124,Gridfinity tray,Bin size in cells,Tray editor,works
+W125,Gridfinity tray,Tools to place,Tray editor,works
+W126,Gridfinity tray,Plan tray,Tray export dialog,faked: no STL is built
+W127,Gridfinity tray,"Tray summary (cells, height, pockets)",Tray editor,works
+W128,Gridfinity tray,Download tray STL and one SVG per pocket,Tray export dialog,"partly: pocket SVGs real, STL faked"
+W129,Gridfinity tray,Foam thickness,Tray editor,works
+W130,Gridfinity tray,Build foam sheet and download DXF / SVG,Tray editor,works
+W131,Server setup,Port,Settings,builds the start command; cannot change a running server
+W132,Server setup,Database file,Settings,builds the start command; cannot change a running server
+W133,Server setup,Screen files folder,Settings,builds the start command; cannot change a running server
+W134,Server setup,Models folder,Settings,builds the start command; cannot change a running server
+W135,Server setup,Default model for API calls,Settings,builds the start command; cannot change a running server
+W136,Server setup,Model runtime library,Settings,builds the start command; cannot change a running server

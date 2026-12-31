@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Cut, Placement, Point } from './api';
+import { cutInToolFrame, cutOnPlane, placedPoints, placementFrame } from './layout';
 import {
   addPlacement,
   binBody,
   carryPinnedChannels,
-  channelAtBinCentre,
-  channelsSummary,
-  channelWithDepth,
-  channelWithShape,
-  channelWithSize,
+  fingerHoleAt,
   gridFor,
   nudgeChannel,
+  pocketAtPoint,
   snapAndClampChannel,
   modeFor,
   nudgePlacement,
@@ -311,99 +309,62 @@ describe('carryPinnedChannels', () => {
   });
 });
 
-describe('channelAtBinCentre', () => {
-  it('is a stadium scoop centred on the grid', () => {
-    const c = channelAtBinCentre({ x: 3, y: 4 });
-    expect(c).not.toBeNull();
-    if (!c) return;
-    expect(c.shape).toBe('stadium');
-    expect(c.x).toBe(63);
-    expect(c.y).toBe(84);
-    expect(c.width).toBe(40);
-    expect(c.height).toBe(12);
-    expect(c.radius).toBe(6);
+describe('finger holes on the plane', () => {
+  const outline = [
+    { x: 10, y: 20 },
+    { x: 42, y: 21 },
+    { x: 12, y: 37 },
+  ];
+  const placement = p(7, 38, 32, 37);
+  const frame = placementFrame(outline, placement);
+  const ring = placedPoints(outline, placement);
+
+  it('uses the pocket ring for ownership, including its edge and draw order', () => {
+    const pockets = [{ p: placement, clip: ring }, { p: p(9, 38, 32, 37), clip: ring }];
+    const inside = {
+      x: (ring[0].x + ring[1].x + ring[2].x) / 3,
+      y: (ring[0].y + ring[1].y + ring[2].y) / 3,
+    };
+    expect(pocketAtPoint(inside, pockets)?.p.tool_id).toBe(9);
+    expect(pocketAtPoint(ring[0], pockets)?.p.tool_id).toBe(9);
+    expect(pocketAtPoint({ x: 30, y: 42 }, pockets)).toBeUndefined();
   });
 
-  it('returns null when there is no grid', () => {
-    expect(channelAtBinCentre(null)).toBeNull();
+  it('stores the centre and angle in the rotated tool frame and draws them back in the bin', () => {
+    const hole = { ...fingerHoleAt(ring[0], 'rectangle'), rotation: 15 };
+    const local = cutInToolFrame(hole, frame);
+    expect(local.x).toBeCloseTo(outline[0].x);
+    expect(local.y).toBeCloseTo(outline[0].y);
+    expect(local.rotation).toBe(338);
+    const drawn = cutOnPlane(local, frame);
+    expect(drawn.x).toBeCloseTo(hole.x);
+    expect(drawn.y).toBeCloseTo(hole.y);
+    expect(drawn.rotation).toBe(15);
+    const moved = cutOnPlane(local, placementFrame(outline, p(7, 48, 32, 37)));
+    expect(moved.x).toBeCloseTo(hole.x + 10);
+    expect(moved.y).toBeCloseTo(hole.y);
   });
-});
 
-describe('channelsSummary', () => {
-  it('reads empty when there are none', () => {
-    expect(channelsSummary([])).toBe('no channels');
-  });
-
-  it('counts one and several', () => {
-    const one = channelAtBinCentre({ x: 2, y: 1 })!;
-    expect(channelsSummary([one])).toBe('1 channel');
-    expect(channelsSummary([one, one])).toBe('2 channels');
+  it('uses the legacy channel dimensions only for the Channel shape', () => {
+    const at = { x: 14, y: 16 };
+    expect(fingerHoleAt(at, 'stadium')).toMatchObject({ ...at, shape: 'stadium', width: 40, height: 12 });
+    expect(fingerHoleAt(at, 'rectangle')).toMatchObject({ ...at, shape: 'rectangle', width: 12, height: 12 });
+    expect(fingerHoleAt(at, 'circle')).toMatchObject({ ...at, shape: 'circle', width: null, height: null });
   });
 });
 
 describe('binBody with channels', () => {
   it('carries the channels into the save body', () => {
-    const one = channelAtBinCentre({ x: 2, y: 1 })!;
+    const one = fingerHoleAt({ x: 42, y: 21 }, 'stadium');
     const body = binBody({ ...board(), channels: [one] });
     expect(body.channels).toEqual([one]);
-  });
-});
-
-describe('channelWithShape', () => {
-  const ch = channelAtBinCentre({ x: 3, y: 4 })!;
-
-  it('keeps the centre and depth_override while switching to a circle', () => {
-    const next = channelWithShape({ ...ch, depth_override: 10 }, 'circle');
-    expect(next.shape).toBe('circle');
-    expect(next.x).toBe(63);
-    expect(next.y).toBe(84);
-    expect(next.depth_override).toBe(10);
-    expect(next.corner_radius).toBe(6);
-    expect(next.width).toBeNull();
-    expect(next.height).toBeNull();
-  });
-
-  it('keeps the width and height for a rectangle', () => {
-    const next = channelWithShape(ch, 'rectangle');
-    expect(next.shape).toBe('rectangle');
-    expect(next.width).toBe(40);
-    expect(next.height).toBe(12);
-  });
-});
-
-describe('channelWithSize', () => {
-  const ch = channelAtBinCentre({ x: 3, y: 4 })!;
-
-  it('changes only the side named', () => {
-    const next = channelWithSize(ch, 'width', 60);
-    expect(next.width).toBe(60);
-    expect(next.height).toBe(12);
-    expect(next.x).toBe(ch.x);
-    expect(next.y).toBe(ch.y);
-  });
-});
-
-describe('channelWithDepth', () => {
-  const ch = channelAtBinCentre({ x: 3, y: 4 })!;
-
-  it('sets the override and keeps the centre and shape', () => {
-    const next = channelWithDepth(ch, 10);
-    expect(next.depth_override).toBe(10);
-    expect(next.x).toBe(ch.x);
-    expect(next.y).toBe(ch.y);
-    expect(next.shape).toBe('stadium');
-  });
-
-  it('clears the override with null', () => {
-    const next = channelWithDepth({ ...ch, depth_override: 10 }, null);
-    expect(next.depth_override).toBeNull();
   });
 });
 
 describe('channel drag helpers', () => {
   const grid = { x: 2, y: 2 };
   // 84x84 bin, inset 2.6; stadium 40x12 (half 20x6): keep-out x 22.6..61.4, y 8.6..75.4
-  const ch = () => ({ ...channelAtBinCentre(grid)!, x: 42, y: 42 });
+  const ch = () => fingerHoleAt({ x: 42, y: 42 }, 'stadium');
 
   it('nudges a channel 0.5 mm, and 2 mm with Shift, clamped', () => {
     expect(nudgeChannel(ch(), 'ArrowRight', false, grid, 2.6).x).toBe(42.5);

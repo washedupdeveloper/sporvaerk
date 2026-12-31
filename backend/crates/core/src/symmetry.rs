@@ -6,9 +6,8 @@
 //! maximises the outline's self-mirror IoU), splits the ring at the axis, averages the two
 //! halves and mirrors the average. No model, no kernel: pure geometry on `Point` rings.
 //!
-//! Order: enforce first, smooth second (`crate::smooth::smooth_ring`). Smoothing a symmetric
-//! ring keeps the symmetry to ~0.998; symmetrising a smoothed ring drifts, because the
-//! smoothing moved the vertices the fit depends on.
+//! The caller's vertex rule runs on the averaged half before it is mirrored, so the reduced
+//! ring is exactly symmetric.
 
 use crate::Point;
 use serde::{Deserialize, Serialize};
@@ -115,87 +114,27 @@ impl Axis {
 }
 
 /// Enforce mirror symmetry on a closed ring: fit the axis, split, average the halves, mirror.
-pub fn enforce_symmetry(ring: &[Point]) -> Result<Symmetrized, SymmetryError> {
+/// `shape` reduces the averaged half (an open line whose two ends lie on the axis).
+pub fn enforce_symmetry(
+    ring: &[Point],
+    shape: impl Fn(&[Point]) -> Vec<Point>,
+) -> Result<Symmetrized, SymmetryError> {
     if ring.len() < MIN_SYMMETRY_POINTS {
         return Err(SymmetryError::TooShort);
     }
     let (axis, score) = fit_axis(ring);
-    let out = enforce_about(ring, &axis, 0.0)?;
+    // everything below happens in the axis frame: x across (0 on the axis), y along
+    let q: Vec<Point> = ring.iter().map(|p| axis.to_frame(*p)).collect();
+    let (a, b) = split_at_axis(&q).ok_or(SymmetryError::NoAxis)?;
+    let closed = close_with_mirror(&shape(&average_halves(&a, &b)));
     Ok(Symmetrized {
-        ring: out,
+        ring: closed.iter().map(|p| axis.from_frame(*p)).collect(),
         info: SymmetryInfo {
             angle_deg: axis.angle_deg,
             through: axis.through,
             score,
         },
     })
-}
-
-/// Enforce mirror symmetry about a given axis (split, average the halves, mirror), without
-/// refitting: used both for the first pass and to restore exact symmetry after smoothing.
-/// `clean_mm` is a Douglas-Peucker tolerance applied to the averaged HALF only (so the
-/// mirror still matches it exactly): 0 keeps every resampled point.
-pub fn enforce_about(
-    ring: &[Point],
-    axis: &Axis,
-    clean_mm: f64,
-) -> Result<Vec<Point>, SymmetryError> {
-    if ring.len() < MIN_SYMMETRY_POINTS {
-        return Err(SymmetryError::TooShort);
-    }
-    // everything below happens in the axis frame: x across (0 on the axis), y along
-    let q: Vec<Point> = ring.iter().map(|p| axis.to_frame(*p)).collect();
-    let (a, b) = split_at_axis(&q).ok_or(SymmetryError::NoAxis)?;
-    let half = average_halves(&a, &b);
-    let half = if clean_mm > 0.0 {
-        simplify_open(&half, clean_mm)
-    } else {
-        half
-    };
-    let closed = close_with_mirror(&half);
-    Ok(closed.iter().map(|p| axis.from_frame(*p)).collect())
-}
-
-/// Douglas-Peucker on an open polyline (the half's endpoints are always kept).
-fn simplify_open(points: &[Point], tolerance: f64) -> Vec<Point> {
-    if points.len() < 3 {
-        return points.to_vec();
-    }
-    let mut keep = vec![false; points.len()];
-    keep[0] = true;
-    keep[points.len() - 1] = true;
-    let mut stack = vec![(0usize, points.len() - 1)];
-    while let Some((i, j)) = stack.pop() {
-        if j <= i + 1 {
-            continue;
-        }
-        let a = points[i];
-        let b = points[j];
-        let mut best = -1.0;
-        let mut idx = 0usize;
-        for (k, p) in points.iter().enumerate().take(j).skip(i + 1) {
-            let dd = (a.x - b.x).hypot(a.y - b.y);
-            let d = if dd < 1e-12 {
-                ((p.x - a.x).powi(2) + (p.y - a.y).powi(2)).sqrt()
-            } else {
-                (((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)) / dd).abs()
-            };
-            if d > best {
-                best = d;
-                idx = k;
-            }
-        }
-        if best > tolerance {
-            keep[idx] = true;
-            stack.push((i, idx));
-            stack.push((idx, j));
-        }
-    }
-    points
-        .iter()
-        .zip(keep)
-        .filter_map(|(p, k)| k.then_some(*p))
-        .collect()
 }
 
 /// The outline's self-mirror IoU about a given axis: how symmetric it already is.
@@ -522,7 +461,7 @@ mod tests {
     #[test]
     fn a_symmetric_rectangle_is_already_its_own_mirror() {
         let r = rect();
-        let out = enforce_symmetry(&r).expect("a rectangle has an axis");
+        let out = enforce_symmetry(&r, <[Point]>::to_vec).expect("a rectangle has an axis");
         assert!(
             (out.info.score - 1.0).abs() < 0.01,
             "score {}",
@@ -547,7 +486,7 @@ mod tests {
             Point { x: 50.0, y: 20.0 },
             Point { x: -50.0, y: 20.0 },
         ];
-        let out = enforce_symmetry(&r).expect("axis");
+        let out = enforce_symmetry(&r, <[Point]>::to_vec).expect("axis");
         assert!(out.info.score < 0.99, "score {}", out.info.score);
         assert!(mirror_ok(&out.ring, &out.info, 1e-3), "symmetric after");
         let a0 = ring_area(&r);
@@ -576,7 +515,7 @@ mod tests {
                 y: p.x * s + p.y * c + 4.0,
             })
             .collect();
-        let out = enforce_symmetry(&tilted).expect("axis");
+        let out = enforce_symmetry(&tilted, <[Point]>::to_vec).expect("axis");
         let d = ((out.info.angle_deg - 20.0 + 90.0).rem_euclid(180.0)) - 90.0;
         assert!(d.abs() < 0.5, "angle {} wanted 20", out.info.angle_deg);
     }
@@ -612,7 +551,10 @@ mod tests {
     #[test]
     fn too_few_points_is_refused() {
         let r = vec![Point { x: 0.0, y: 0.0 }, Point { x: 1.0, y: 0.0 }];
-        assert_eq!(enforce_symmetry(&r).err(), Some(SymmetryError::TooShort));
+        assert_eq!(
+            enforce_symmetry(&r, <[Point]>::to_vec).err(),
+            Some(SymmetryError::TooShort)
+        );
     }
 
     #[test]

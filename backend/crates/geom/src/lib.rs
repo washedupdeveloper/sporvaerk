@@ -136,7 +136,14 @@ pub fn build_bin(spec: &BinSpec, pockets: &[Pocket]) -> Result<Bin, GeomError> {
     // placement's else the bin's cutout depth. They share the pocket's frame: a hole at
     // (x, y) of a pocket outline is at the same layout (x, y).
     let to_solid = |p: Point| layout_to_solid(p, outer_w, outer_h);
-    let _ = &to_solid;
+    let clip = pocket::interior_rect(spec);
+    let clip_cut = |c| chamfer::clip_to_interior(c, &clip, wall_top_z, max_depth);
+    // Tool holes can use the layout margin up to the wall/lip inset.
+    let wall_clip = pocket::interior_rect(&BinSpec {
+        margin_mm: 0.0,
+        ..spec.clone()
+    });
+    let clip_tool_cut = |c| chamfer::clip_to_interior(c, &wall_clip, wall_top_z, max_depth);
     for p in pockets {
         if p.finger_holes.is_empty() {
             continue;
@@ -149,9 +156,10 @@ pub fn build_bin(spec: &BinSpec, pockets: &[Pocket]) -> Result<Bin, GeomError> {
             max_depth,
             spec.cutout_depth,
             p.depth_override,
-            &|pt| layout_to_solid(pt, outer_w, outer_h),
-        ) {
-            cutters.push(c);
+            &to_solid,
+        ) && let Some(clipped) = clip_tool_cut(c)
+        {
+            cutters.push(clipped);
         }
     }
 
@@ -159,59 +167,24 @@ pub fn build_bin(spec: &BinSpec, pockets: &[Pocket]) -> Result<Bin, GeomError> {
     // not to a tool, so they cut whether or not the bin holds tools, at the bin's cutout
     // depth (or their own override), and are clipped to the interior so they never breach
     // the wall.
-    // labels: text on the top face, raised (unioned) or engraved (cut) by its depth
-    // the bin's real top: the stacking lip rises above the wall when it is present
-    let label_top_z = if spec.stacking_lip {
-        wall_top_z + shell::LIP_D0 + shell::LIP_D1 + shell::LIP_D2
-    } else {
-        wall_top_z
-    };
-    let mut raised: Vec<Manifold> = Vec::new();
-    for label in &spec.labels {
-        if label.text.trim().is_empty() {
-            continue;
-        }
-        // the surface a label sits on: the rim (or the lip top) on the rim band, the tray
-        // floor when its anchor is inside the interior — a lipped bin's rim is too narrow
-        let (ix0, iy0, ix1, iy1) = interior_layout_rect(spec);
-        let label_surface =
-            if label.x_mm > ix0 && label.x_mm < ix1 && label.y_mm > iy0 && label.y_mm < iy1 {
-                (label_top_z - spec.cutout_depth).max(shell::GF_BASE_HEIGHT)
-            } else {
-                label_top_z
-            };
-        if let Some(solid) = crate::text::label_at(label, label_surface, outer_w, outer_h) {
-            match label.mode {
-                crate::spec::LabelMode::Raised => raised.push(solid),
-                crate::spec::LabelMode::Engraved => cutters.push(solid),
-            }
-        }
-    }
-
-    if !spec.channels.is_empty() {
-        let clip = pocket::interior_rect(spec);
-        if let Some(c) = cuts::make_cuts(
-            &spec.channels,
-            wall_top_z,
-            max_depth,
-            spec.cutout_depth,
-            None,
-            &|pt| layout_to_solid(pt, outer_w, outer_h),
-        ) && let Some(clipped) = chamfer::clip_to_interior(c, &clip, wall_top_z, max_depth)
-        {
-            cutters.push(clipped);
-        }
+    if let Some(c) = cuts::make_cuts(
+        &spec.channels,
+        wall_top_z,
+        max_depth,
+        spec.cutout_depth,
+        None,
+        &to_solid,
+    ) && let Some(clipped) = clip_cut(c)
+    {
+        cutters.push(clipped);
     }
 
     // top-edge chamfers: a tapered bevel around every pocket and finger hole. The bevel's
-    // floor is the pocket's own depth, or its shallowest band when it is profiled.
+    // floor is the pocket's own depth, or its shallowest point when it is profiled.
     if spec.cutout_chamfer > 0.0 {
         for p in pockets {
-            let floor_depth = match pocket::profile_bands(p, spec, max_depth, outer_w, outer_h) {
-                Some(bands) => bands
-                    .iter()
-                    .map(|b| b.depth_mm)
-                    .fold(f64::INFINITY, f64::min),
+            let floor_depth = match pocket::profile_floor(p, spec, max_depth, outer_w, outer_h) {
+                Some(floor) => floor.shallowest(),
                 None => sporvaerk_core::resolve_pocket_depth(
                     p.depth_override,
                     None,
@@ -227,8 +200,9 @@ pub fn build_bin(spec: &BinSpec, pockets: &[Pocket]) -> Result<Bin, GeomError> {
                 wall_top_z,
                 outer_w,
                 outer_h,
-            ) {
-                cutters.push(c);
+            ) && let Some(clipped) = clip_cut(c)
+            {
+                cutters.push(clipped);
             }
             if let Some(c) = cuts::make_cut_chamfers(
                 &p.finger_holes,
@@ -237,28 +211,25 @@ pub fn build_bin(spec: &BinSpec, pockets: &[Pocket]) -> Result<Bin, GeomError> {
                 spec.cutout_chamfer,
                 max_depth,
                 wall_top_z,
-                &|pt| layout_to_solid(pt, outer_w, outer_h),
-            ) {
-                cutters.push(c);
+                &to_solid,
+            ) && let Some(clipped) = clip_tool_cut(c)
+            {
+                cutters.push(clipped);
             }
         }
-        // a channel's top edge is bevelled like the finger holes around it, and its bevel
-        // stops at the bin interior too
-        if !spec.channels.is_empty() {
-            let clip = pocket::interior_rect(spec);
-            if let Some(c) = cuts::make_cut_chamfers(
+        // a channel's top edge is bevelled like the finger holes around it
+        cutters.extend(
+            cuts::make_cut_chamfers(
                 &spec.channels,
                 None,
                 spec.cutout_depth,
                 spec.cutout_chamfer,
                 max_depth,
                 wall_top_z,
-                &|pt| layout_to_solid(pt, outer_w, outer_h),
-            ) && let Some(clipped) = chamfer::clip_to_interior(c, &clip, wall_top_z, max_depth)
-            {
-                cutters.push(clipped);
-            }
-        }
+                &to_solid,
+            )
+            .and_then(clip_cut),
+        );
     }
 
     if !cutters.is_empty() {
@@ -274,9 +245,35 @@ pub fn build_bin(spec: &BinSpec, pockets: &[Pocket]) -> Result<Bin, GeomError> {
         body = body.difference(&all);
     }
 
-    // raised labels stand on the top face: union them into the finished body
-    for solid in &raised {
-        body = body.union(solid);
+    // labels go on last, so each one stands on what the cuts leave under it
+    // the bin's real top: the stacking lip rises above the wall when it is present
+    let label_top_z = if spec.stacking_lip {
+        wall_top_z + shell::LIP_D0 + shell::LIP_D1 + shell::LIP_D2
+    } else {
+        wall_top_z
+    };
+    let (ix0, iy0, ix1, iy1) = interior_layout_rect(spec);
+    for label in &spec.labels {
+        if label.text.trim().is_empty() {
+            continue;
+        }
+        let (x, y) = (label.x_mm, label.y_mm);
+        // inside the walls the bin is solid except where it is cut, so read the height left
+        // under the anchor: the wall top, or the floor of a pocket
+        let surface = if x > ix0 && x < ix1 && y > iy0 && y < iy1 {
+            let at = layout_to_solid(Point { x, y }, outer_w, outer_h);
+            let column =
+                Manifold::cylinder(wall_top_z, 0.1, 0.1, 8).translate(Vec3::new(at.x, at.y, 0.0));
+            body.intersection(&column).bounding_box().max.z
+        } else {
+            label_top_z
+        };
+        if let Some(solid) = crate::text::label_at(label, surface, outer_w, outer_h) {
+            body = match label.mode {
+                crate::spec::LabelMode::Raised => body.union(&solid),
+                crate::spec::LabelMode::Engraved => body.difference(&solid),
+            };
+        }
     }
 
     let solid = body.translate(Vec3::new(0.0, 0.0, 0.0));
@@ -512,6 +509,19 @@ mod tests {
     }
 
     #[test]
+    fn a_chamfer_beside_the_wall_is_clipped_to_the_interior() {
+        // a pocket filling the whole interior has no room for a bevel on any side
+        let pocket = [rect_pocket(42.0, 21.0, 100.0, 60.0)];
+        let flat = build_bin(&spec_2x1(), &pocket).unwrap();
+        let spec = BinSpec {
+            cutout_chamfer: 4.0,
+            ..spec_2x1()
+        };
+        let bevelled = build_bin(&spec, &pocket).unwrap();
+        assert_close(bevelled.volume(), flat.volume(), 1e-6, "clipped bevel");
+    }
+
+    #[test]
     fn a_depth_override_cuts_to_that_depth() {
         let spec = spec_2x1();
         let shell = build_bin(&spec, &[]).unwrap();
@@ -540,14 +550,18 @@ mod tests {
             step_mm: 0.1,
             stations: vec![
                 ProfileStation {
-                    f: 0.0,
+                    f: 0.45,
                     thickness_mm: 20.0,
                 },
                 ProfileStation {
-                    f: 1.0,
+                    f: 0.55,
                     thickness_mm: 8.0,
                 },
             ],
+            cross: Vec::new(),
+            length: Vec::new(),
+            width: Vec::new(),
+            fillet: 0.0,
         });
         let bin = build_bin(&spec, &[pocket]).unwrap();
         // depth(u) = (t_max + t(u)) / 2 runs 20 -> 14, mean 17 mm over a 40 x 20 outline
@@ -558,6 +572,81 @@ mod tests {
             "profiled cut",
         );
         assert!(bin.is_watertight());
+    }
+
+    #[test]
+    fn hand_tuned_sections_shape_the_floor_with_sharp_and_smooth_joins() {
+        let knot = |at, rise, sharp| sporvaerk_core::Knot { at, rise, sharp };
+        let removed = |sharp: bool| {
+            let mut pocket = rect_pocket(42.0, 42.0, 40.0, 20.0);
+            pocket.profile = Some(DepthProfile {
+                axis_deg: 0.0,
+                t_max: 20.0,
+                step_mm: 0.1,
+                stations: vec![ProfileStation {
+                    f: 0.0,
+                    thickness_mm: 20.0,
+                }],
+                cross: Vec::new(),
+                length: vec![
+                    knot(0.0, 0.0, sharp),
+                    knot(0.4, 0.0, sharp),
+                    knot(0.6, 6.0, sharp),
+                    knot(1.0, 6.0, sharp),
+                ],
+                width: Vec::new(),
+                fillet: 0.0,
+            });
+            let spec = BinSpec {
+                grid_x: 2.0,
+                grid_y: 2.0,
+                height_units: 4.0,
+                magnets: false,
+                stacking_lip: false,
+                ..Default::default()
+            };
+            let cut = pocket::pocket_cutter(&pocket, &spec, 28.0, 25.0, 83.5, 83.5).unwrap();
+            assert!(cut.get_mesh_gl64(-1).is_watertight());
+            cut.volume()
+        };
+        // a ramp over the middle fifth, then 6 mm up over the last two fifths
+        let want = 40.0 * 20.0 * 20.0 - 20.0 * 6.0 * (4.0 + 16.0);
+        assert_close(removed(true), want, 40.0, "creased");
+        assert_close(removed(false), want, 40.0, "rounded");
+    }
+
+    #[test]
+    fn a_tall_profile_keeps_its_shape_below_the_cut_depth_and_curves_across() {
+        let spec = spec_2x1();
+        let shell = build_bin(&spec, &[]).unwrap();
+        let station = |f, thickness_mm| ProfileStation { f, thickness_mm };
+        let removed = |cross: Vec<f64>| {
+            let mut pocket = rect_pocket(42.0, 21.0, 40.0, 20.0);
+            // depths 40 and 34, twice as deep as the 20 mm cut
+            pocket.profile = Some(DepthProfile {
+                axis_deg: 0.0,
+                t_max: 40.0,
+                step_mm: 0.1,
+                stations: vec![station(0.45, 40.0), station(0.55, 28.0)],
+                cross,
+                length: Vec::new(),
+                width: Vec::new(),
+                fillet: 0.0,
+            });
+            let bin = build_bin(&spec, &[pocket]).unwrap();
+            assert!(bin.is_watertight());
+            shell.volume() - bin.volume()
+        };
+        // the 6 mm step survives the cap: half at 20, half at 14
+        assert_close(removed(Vec::new()), 40.0 * 20.0 * 17.0, 0.05, "shifted");
+        // the outer eighths rise by 0.2 of the 20 mm width and ease down to the flat middle:
+        // 2 mm on average, to the mesh's fineness
+        assert_close(
+            removed(vec![0.2, 0.0, 0.0, 0.2]),
+            40.0 * 20.0 * 15.0,
+            10.0,
+            "curved across",
+        );
     }
 
     #[test]
@@ -1152,6 +1241,7 @@ mod cut_tests {
             corner_radius: None,
             depth_override: None,
             pinned_to: None,
+            group: None,
         }
     }
 
@@ -1303,6 +1393,7 @@ mod cut_tests {
                 corner_radius: None,
                 depth_override: None,
                 pinned_to: None,
+                group: None,
             }],
         };
         let sp = spec();
@@ -1485,6 +1576,7 @@ mod chamfer_tests {
             corner_radius: None,
             depth_override: None,
             pinned_to: None,
+            group: None,
         }];
         let base = build_bin(&spec(0.0), &[p.clone()]).unwrap().volume();
         for chamfer in [0.8, 2.0] {
@@ -1511,6 +1603,7 @@ mod chamfer_tests {
             corner_radius: None,
             depth_override: None,
             pinned_to: None,
+            group: None,
         }];
         let base = build_bin(&spec(0.0), &[p.clone()]).unwrap().volume();
         let bevel = base - build_bin(&spec(0.8), &[p.clone()]).unwrap().volume();
@@ -1560,6 +1653,7 @@ mod channel_tests {
             corner_radius: None,
             depth_override: None,
             pinned_to: None,
+            group: None,
         }
     }
 
@@ -1597,6 +1691,29 @@ mod channel_tests {
         assert!(clipped.is_watertight());
         // and it stayed a valid solid: the clip does not cut through the shell
         assert_eq!(clipped.status(), "NoError");
+    }
+
+    #[test]
+    fn a_tool_cut_near_the_wall_is_clipped_like_a_bin_channel() {
+        let mut cut = channel(CutShape::Cylinder, 5.0);
+        cut.x = 2.0;
+        let mut pocket = Pocket {
+            points: vec![
+                Point { x: 21.0, y: 10.0 },
+                Point { x: 63.0, y: 10.0 },
+                Point { x: 63.0, y: 32.0 },
+                Point { x: 21.0, y: 32.0 },
+            ],
+            holes: Vec::new(),
+            depth_override: None,
+            profile: None,
+            finger_holes: vec![cut.clone()],
+        };
+        let tool_cut = build_bin(&spec(vec![]), std::slice::from_ref(&pocket)).unwrap();
+        pocket.finger_holes.clear();
+        let bin_cut = build_bin(&spec(vec![cut]), &[pocket]).unwrap();
+        assert!((tool_cut.volume() - bin_cut.volume()).abs() < 1e-6);
+        assert!(tool_cut.is_watertight());
     }
 
     #[test]

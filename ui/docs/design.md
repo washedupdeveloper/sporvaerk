@@ -13,11 +13,9 @@ an endpoint rather than the UI growing a second implementation.
 ```
 App.svelte              the shell: header (brand, ← Back, Home · Trace · Bin stops), the trace view
                          or the bin view (BinStep owns its settings drawer)
-  HomeStep.svelte        the photo uploader, the tool library (per-card name rename and trash)
-                         and the trash panel
+  HomeStep.svelte        the photo uploader, the tool library (per-card name rename, selection for a new bin/tray/foam sheet, saved bins), New bin and the trash panel
   TraceStep.svelte       the trace workbench: canvas over the photo/result, inspector sections Scale/Trace/Outline
-  BinStep.svelte         the bin view: collapsible Bin settings drawer (Tools/Dimensions/Cutout/
-                         Base/Board/Tool groups) beside the 2D layout plane and the 3D view
+  BinStep.svelte         the bin view: collapsible Bin settings drawer (shared Tools checkboxes + active-tool selection, Dimensions/Cutout/Base/Board/Tool groups) beside the 2D layout plane and the 3D view
   SliderField.svelte     one numeric parameter: a range slider beside its typed field and unit
   LayoutPlane.svelte     the 2D plane: grid, placed pockets, drag and quarter-turn handles
   BinViewer.svelte       the 3D view of a generated STL (Threlte + three's STLLoader); its
@@ -27,6 +25,7 @@ lib/nav.ts              pure view navigation: the trail (pushTrail, backFrom), t
 lib/zoom.ts             pure zoom/pan and content-box pointer mapping
 lib/layout.ts           pure 2D layout geometry: grid/inset/placements headers, placed points, turns, clamp, drag
 lib/layoutState.ts      the board's transitions: add/remove/upsert a placement, seed, fit vs keep, snap, nudge, the stored-board snapshot and equality
+lib/binTools.ts         shared bin tool selection (binnable tools, ticked vs active rows, checkbox/row/remove transitions) and explicit Home/Trace bin-entry descriptors
 lib/edit.ts             pure outline point edits (move, add on an edge, delete, vertex hit test, edge midpoints, press target: vertex before edge, cursor per target)
 lib/history.ts          undo/redo ring history
 lib/shortcuts.ts        the point editor's key table and matcher

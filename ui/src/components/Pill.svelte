@@ -25,6 +25,10 @@
     z-index: 5;
     display: flex;
     align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    width: max-content;
+    max-width: calc(100% - 0.6rem);
     gap: 0.1rem;
     padding: 0.25rem 0.3rem;
     border: 1px solid var(--line-2);

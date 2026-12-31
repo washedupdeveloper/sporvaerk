@@ -1,22 +1,24 @@
 /* sporvaerk design tokens — the app's one palette and type scale.
  *
- * Values follow the dark theme the owner liked in the reference app: an ink base, a raised
- * panel, a glass edge, one blue accent. Components read the variables below and never a
+ * Workshop palette: warm graphite or paper (data-theme="light"), a raised panel, a glass
+ * edge, one safety-orange accent. Components read the variables below and never a
  * literal colour, so a theme change edits this block only. */
 :root {
-  --bg: #0c0e12;
-  --panel: #161a22;
-  --elevated: #1c2230;
-  --inset: #0f1218;
-  --line: #1e2530;
-  --line-2: #2a3344;
-  --text: #e8eaed;
-  --muted: #9aa5b5;
-  --dim: #5a6577;
-  --accent: #3b9ece;
-  --accent-hover: #2d8bbd;
-  --accent-muted: #0d2a3a;
-  --danger: #ff8a80;
+  --bg: #111214;
+  --panel: #191b1f;
+  --elevated: #22252b;
+  --inset: #141518;
+  --line: #2e323a;
+  --line-2: #3a3f48;
+  --text: #edeef0;
+  --muted: #9ba1ab;
+  --dim: #6b717c;
+  --accent: #ff8a3d;
+  --accent-hover: #f0782a;
+  --accent-muted: rgba(255, 138, 61, 0.16);
+  /* Text on an accent fill. */
+  --accent-ink: #1c0f04;
+  --danger: #ff6b6b;
   /* Outline point-editor nodes: neutral slate for existing vertices (never competing with the
      photo), green for a point that can be created (Edit mode's midpoint dots), red for one
      that can be removed. The two signal colours appear nowhere else on the canvas. */
@@ -46,6 +48,27 @@
     Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   font-size: 13px;
   line-height: 1.45;
+}
+
+:root[data-theme='light'] {
+  --bg: #f4f2ee;
+  --panel: #ffffff;
+  --elevated: #f0ede7;
+  --inset: #ebe8e1;
+  --line: #dcd7cd;
+  --line-2: #c9c3b6;
+  --text: #1c1d20;
+  --muted: #63666d;
+  --dim: #8a8c92;
+  --accent: #c2560c;
+  --accent-hover: #a94a0a;
+  --accent-muted: rgba(194, 86, 12, 0.12);
+  --accent-ink: #ffffff;
+  --danger: #c02b2b;
+  --glass: rgba(0, 0, 0, 0.035);
+  --glass-b: rgba(0, 0, 0, 0.09);
+  --glass-hover: rgba(0, 0, 0, 0.06);
+  color-scheme: light;
 }
 
 * {
@@ -117,4 +140,27 @@ label {
 
 a {
   color: var(--accent);
+}
+
+/* Every "Advanced" fold, in the theme's orange so it is found, with the arrows the section
+   headers use. */
+details > summary.advanced {
+  color: var(--accent);
+  cursor: pointer;
+  list-style: none;
+}
+details > summary.advanced::-webkit-details-marker {
+  display: none;
+}
+details > summary.advanced::before {
+  content: '▸';
+  margin-right: 0.4rem;
+}
+details[open] > summary.advanced::before {
+  content: '▾';
+}
+
+progress {
+  width: 100%;
+  accent-color: var(--accent);
 }
