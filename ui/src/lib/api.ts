@@ -328,6 +328,8 @@ export interface RingsResult {
   placements: Placement[];
   pockets: PocketRing[];
   channels: Cut[];
+  /** The labels as the API clamped them (the wall keep-out rule). */
+  labels?: Label[];
 }
 
 /** The same layout the STL answer cuts, reported as rings: the plane draws these, so a

@@ -870,6 +870,7 @@ fn rings_answer(
             .collect::<Vec<_>>(),
         "pockets": pockets_json,
         "channels": spec.channels,
+        "labels": spec.labels,
     })
 }
 
@@ -1365,6 +1366,23 @@ async fn layout_bin(
             shifted
         })
         .collect();
+    // labels obey the same wall keep-out as channels: the anchor plus the text's
+    // half-extents stays inside the margin rule
+    let label_w = grid_x * sporvaerk_geom::shell::GF_GRID - 0.5;
+    let label_h = grid_y * sporvaerk_geom::shell::GF_GRID - 0.5;
+    let labels: Vec<sporvaerk_geom::spec::Label> = body
+        .labels
+        .iter()
+        .map(|l| {
+            let (hw, hh) = sporvaerk_geom::text::label_extents(l, label_w, label_h);
+            let (lo_x, hi_x, lo_y, hi_y) =
+                sporvaerk_core::channel_centre_bounds(hw, hh, grid_x, grid_y, margin);
+            let mut shifted = l.clone();
+            shifted.x_mm = sporvaerk_core::clamp_channel_centre(l.x_mm, lo_x, hi_x);
+            shifted.y_mm = sporvaerk_core::clamp_channel_centre(l.y_mm, lo_y, hi_y);
+            shifted
+        })
+        .collect();
     let spec = BinSpec {
         grid_x,
         grid_y,
@@ -1375,7 +1393,7 @@ async fn layout_bin(
         cutout_chamfer: body.cutout_chamfer,
         margin_mm: body.margin_mm,
         channels,
-        labels: body.labels.clone(),
+        labels,
         ..BinSpec::default()
     };
     if q.wants_rings() {
@@ -3352,6 +3370,61 @@ mod tests {
             v["channels"][0]["pinned_to"].is_null(),
             "{}",
             v["channels"][0]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_label_keeps_the_wall_keep_out_like_a_channel() {
+        let app = app();
+        let a = create_outlined(&app, "a", 40.0, 20.0).await;
+        let label = serde_json::json!({
+            "text": "WERAWERA", "x_mm": 2.0, "y_mm": 1.0, "rotation_deg": 0.0,
+            "size_mm": 4.0, "depth_mm": 0.6, "family": "sans", "mode": "raised"
+        });
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/bins/layout?rings=1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "grid_x": 2.0, "grid_y": 1.0, "stacking_lip": false,
+                            "margin_mm": 5.0, "padding": 5.0, "clearance": 1.0,
+                            "placements": [{"tool_id": a, "x_mm": 42.0, "y_mm": 21.0, "rotation_deg": 0.0}],
+                            "labels": [label]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let lx = v["labels"][0]["x_mm"].as_f64().unwrap();
+        let ly = v["labels"][0]["y_mm"].as_f64().unwrap();
+        let l = sporvaerk_geom::spec::Label {
+            text: "WERAWERA".into(),
+            x_mm: 2.0,
+            y_mm: 1.0,
+            rotation_deg: 0.0,
+            size_mm: 4.0,
+            depth_mm: 0.6,
+            family: sporvaerk_geom::spec::LabelFamily::Sans,
+            mode: sporvaerk_geom::spec::LabelMode::Raised,
+        };
+        let (hw, hh) = sporvaerk_geom::text::label_extents(&l, 83.5, 41.5);
+        // the channel rule: inset (5) + clearance (1) + padding (5) = 11 from the wall
+        assert!(
+            (lx - (11.0 + hw)).abs() < 0.01,
+            "x clamped to {lx}, hw {hw}"
+        );
+        assert!(
+            (ly - (11.0 + hh)).abs() < 0.01,
+            "y clamped to {ly}, hh {hh}"
         );
     }
 

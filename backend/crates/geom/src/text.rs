@@ -173,6 +173,25 @@ pub fn label_rings(label: &Label, outer_w: f64, outer_h: f64) -> Vec<Vec<Vec2>> 
         .collect()
 }
 
+/// The label's half-extents in the layout frame: the rotated text's bounding box, the same
+/// quantity a channel's `half_extents` gives the keep-out rule.
+pub fn label_extents(label: &Label, outer_w: f64, outer_h: f64) -> (f64, f64) {
+    let rings = label_rings(label, outer_w, outer_h);
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for r in &rings {
+        for p in r {
+            min_x = min_x.min(p.x);
+            max_x = max_x.max(p.x);
+            min_y = min_y.min(p.y);
+            max_y = max_y.max(p.y);
+        }
+    }
+    if rings.is_empty() {
+        return (0.0, 0.0);
+    }
+    ((max_x - min_x) / 2.0, (max_y - min_y) / 2.0)
+}
+
 /// The label's text extruded `depth` mm up from z = 0, or None when there is nothing to cut.
 pub fn label_solid(rings: &[Vec<Vec2>], depth: f64) -> Option<Manifold> {
     if rings.is_empty() || depth <= 0.0 {
@@ -263,6 +282,22 @@ mod tests {
             (r - plain - area * 1.0).abs() < area * 0.35,
             "raised delta {} vs area {area}",
             r - plain
+        );
+    }
+
+    #[test]
+    fn a_label_reports_its_half_extents_and_turns_them() {
+        let l = label(LabelMode::Raised);
+        let (hw, hh) = label_extents(&l, 41.5, 41.5);
+        assert!(hw > hh && hw > 0.5 && hh > 0.3, "extents {hw} {hh}");
+        let turned = Label {
+            rotation_deg: 90.0,
+            ..l.clone()
+        };
+        let (tw, th) = label_extents(&turned, 41.5, 41.5);
+        assert!(
+            (tw - hh).abs() < 0.05 && (th - hw).abs() < 0.05,
+            "turned {tw} {th} vs {hw} {hh}"
         );
     }
 }

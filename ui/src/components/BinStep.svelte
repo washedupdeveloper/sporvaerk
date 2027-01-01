@@ -223,6 +223,7 @@
       );
       // the API clamps a channel's centre into the wall keep-out: adopt where it cut
       if (answer.channels.length === channels.length) channels = answer.channels;
+      if (answer.labels && answer.labels.length === labels.length) labels = answer.labels;
       const g = parseGrid(res.grid);
       if (g) grid = g;
       // adopt where the API actually cut: after a fit the group has been re-centred
