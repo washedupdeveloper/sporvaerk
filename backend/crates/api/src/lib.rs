@@ -3551,7 +3551,7 @@ mod tests {
         };
         let label = |mode: &str| {
             serde_json::json!([{
-                "text": "AB", "x_mm": 42.0, "y_mm": 1.05, "rotation_deg": 0.0,
+                "text": "AB", "x_mm": 2.0, "y_mm": 1.05, "rotation_deg": 0.0,
                 "size_mm": 1.4, "depth_mm": 1.0, "family": "sans", "mode": mode
             }])
         };

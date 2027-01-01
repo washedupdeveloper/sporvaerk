@@ -364,6 +364,49 @@ mod tests {
     }
 }
 
+/// Move `cur` clear of `ring` while staying inside `bounds`: the line-of-centres move
+/// `separate` gives, or — when that would leave the keep-out — the shortest of the four axis
+/// moves that clears the ring's bounds. None when nothing inside `bounds` clears it.
+fn nudge(
+    ring: &CrossSection,
+    cur: &CrossSection,
+    bounds: (f64, f64, f64, f64),
+) -> Option<(f64, f64)> {
+    let (lo_x, lo_y, hi_x, hi_y) = bounds;
+    let inside = |c: &CrossSection| {
+        let b = c.bounds();
+        b.min.x >= lo_x - 1e-9
+            && b.max.x <= hi_x + 1e-9
+            && b.min.y >= lo_y - 1e-9
+            && b.max.y <= hi_y + 1e-9
+    };
+    if let Some((dx, dy)) = separate(ring, cur)
+        && inside(&cur.translate(Vec2::new(dx, dy)))
+    {
+        return Some((dx, dy));
+    }
+    let rb = ring.bounds();
+    let cb = cur.bounds();
+    let cands = [
+        (rb.min.x - cb.max.x, 0.0),
+        (rb.max.x - cb.min.x, 0.0),
+        (0.0, rb.min.y - cb.max.y),
+        (0.0, rb.max.y - cb.min.y),
+    ];
+    let mut best: Option<(f64, f64, f64)> = None;
+    for (dx, dy) in cands {
+        let moved = cur.translate(Vec2::new(dx, dy));
+        if !inside(&moved) || overlaps(ring, &moved) {
+            continue;
+        }
+        let d = dx.abs() + dy.abs();
+        if best.map(|b| d < b.2).unwrap_or(true) {
+            best = Some((dx, dy, d));
+        }
+    }
+    best.map(|(dx, dy, _)| (dx, dy))
+}
+
 /// The shifts that keep each label clear of every pocket's margin ring (the pockets are the
 /// anchors, the label gives way — the same rule `tool_margin_shifts` applies between tools)
 /// while each label's footprint box stays inside its own keep-out `bounds`. Uses the same
@@ -412,10 +455,16 @@ pub fn label_shifts(
             }
             for ring in &rings {
                 let cur = base[j].translate(Vec2::new(shifts[j].0, shifts[j].1));
-                if let Some((dx, dy)) = separate(ring, &cur) {
-                    shifts[j].0 += dx;
-                    shifts[j].1 += dy;
-                    moved = true;
+                if !overlaps(ring, &cur) {
+                    continue;
+                }
+                match nudge(ring, &cur, (lo_x, lo_y, hi_x, hi_y)) {
+                    Some((dx, dy)) => {
+                        shifts[j].0 += dx;
+                        shifts[j].1 += dy;
+                        moved = true;
+                    }
+                    None => return None,
                 }
             }
         }
@@ -485,5 +534,19 @@ mod label_tests {
         let boxes = vec![(40.0, 45.0, 60.0, 55.0)];
         let bounds = vec![(10.0, 10.0, 190.0, 190.0)];
         assert!(label_shifts(&boxes, &bounds, &pockets, 5.0).is_none());
+    }
+    #[test]
+    fn a_label_pinned_to_the_wall_gives_way_along_the_other_axis() {
+        let pockets = vec![rect(50.0, 50.0, 40.0, 40.0)];
+        // the label grazes the margin ring at the left edge of its keep-out box
+        let boxes = vec![(10.0, 45.0, 28.0, 55.0)];
+        let bounds = vec![(10.0, 10.0, 90.0, 90.0)];
+        let shifts = label_shifts(&boxes, &bounds, &pockets, 5.0).unwrap();
+        let (dx, dy) = shifts[0];
+        assert!(dx.abs() < 1e-9, "moved through the wall: dx {dx}");
+        assert!(dy.abs() > 20.0, "not pushed along y: {dy}");
+        let (x0, y0, x1, y1) = boxes[0];
+        assert!(x0 + dx >= 10.0 - 1e-9 && x1 + dx <= 90.0 + 1e-9);
+        assert!(y0 + dy >= 10.0 - 1e-9 && y1 + dy <= 90.0 + 1e-9);
     }
 }

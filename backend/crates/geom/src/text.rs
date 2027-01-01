@@ -300,4 +300,69 @@ mod tests {
             "turned {tw} {th} vs {hw} {hh}"
         );
     }
+    #[test]
+    fn a_label_inside_the_interior_stands_on_the_wall_top() {
+        let base = BinSpec {
+            grid_x: 1.0,
+            grid_y: 1.0,
+            height_units: 2.0,
+            stacking_lip: true,
+            ..BinSpec::default()
+        };
+        let plain = crate::build_bin(&base, &[]).unwrap().volume();
+        let l = Label {
+            text: "AB".into(),
+            x_mm: 21.0,
+            y_mm: 21.0,
+            rotation_deg: 0.0,
+            size_mm: 1.4,
+            depth_mm: 1.0,
+            family: LabelFamily::Sans,
+            mode: LabelMode::Raised,
+        };
+        let spec = BinSpec {
+            labels: vec![l.clone()],
+            ..base.clone()
+        };
+        let r = crate::build_bin(&spec, &[]).unwrap().volume();
+        let area = CrossSection::new(label_rings(&l, 41.5, 41.5)).area();
+        assert!(
+            (r - plain - area * 1.0).abs() < area * 0.35,
+            "raised delta {} vs area {area}",
+            r - plain
+        );
+    }
+
+    #[test]
+    fn a_label_on_the_rim_of_a_lipped_bin_stands_on_the_lip_top() {
+        let base = BinSpec {
+            grid_x: 1.0,
+            grid_y: 1.0,
+            height_units: 2.0,
+            stacking_lip: true,
+            ..BinSpec::default()
+        };
+        let plain = crate::build_bin(&base, &[]).unwrap().volume();
+        let l = Label {
+            text: "AB".into(),
+            x_mm: 21.0,
+            y_mm: 1.05,
+            rotation_deg: 0.0,
+            size_mm: 1.4,
+            depth_mm: 1.0,
+            family: LabelFamily::Sans,
+            mode: LabelMode::Raised,
+        };
+        let spec = BinSpec {
+            labels: vec![l.clone()],
+            ..base.clone()
+        };
+        let r = crate::build_bin(&spec, &[]).unwrap().volume();
+        let area = CrossSection::new(label_rings(&l, 41.5, 41.5)).area();
+        assert!(
+            (r - plain - area * 1.0).abs() < area * 0.35,
+            "lip-top delta {} vs area {area}",
+            r - plain
+        );
+    }
 }

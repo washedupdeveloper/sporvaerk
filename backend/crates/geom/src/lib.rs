@@ -171,12 +171,13 @@ pub fn build_bin(spec: &BinSpec, pockets: &[Pocket]) -> Result<Bin, GeomError> {
         if label.text.trim().is_empty() {
             continue;
         }
-        // the surface a label sits on: the rim (or the lip top) on the rim band, the tray
-        // floor when its anchor is inside the interior — a lipped bin's rim is too narrow
+        // the surface a label sits on: the bin is a solid block, so the interior's top face
+        // is the wall top; the rim band carries the stacking lip, so there the top is the lip
+        // top. The keep-out clamp keeps every anchor inside the interior rect.
         let (ix0, iy0, ix1, iy1) = interior_layout_rect(spec);
         let label_surface =
             if label.x_mm > ix0 && label.x_mm < ix1 && label.y_mm > iy0 && label.y_mm < iy1 {
-                (label_top_z - spec.cutout_depth).max(shell::GF_BASE_HEIGHT)
+                wall_top_z
             } else {
                 label_top_z
             };
