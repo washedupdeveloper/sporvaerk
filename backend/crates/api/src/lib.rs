@@ -1370,7 +1370,7 @@ async fn layout_bin(
     // half-extents stays inside the margin rule
     let label_w = grid_x * sporvaerk_geom::shell::GF_GRID - 0.5;
     let label_h = grid_y * sporvaerk_geom::shell::GF_GRID - 0.5;
-    let labels: Vec<sporvaerk_geom::spec::Label> = body
+    let mut labels: Vec<sporvaerk_geom::spec::Label> = body
         .labels
         .iter()
         .map(|l| {
@@ -1383,6 +1383,38 @@ async fn layout_bin(
             shifted
         })
         .collect();
+    // labels keep the tool margin too: the pockets are the anchors and a label that would
+    // touch a pocket's margin ring gives way, the same rule tool_margin_shifts applies
+    // between two tools, with the same 3 mm... (the ring is the pocket grown by padding / 2)
+    if !pockets.is_empty() && !labels.is_empty() {
+        let boxes: Vec<(f64, f64, f64, f64)> = labels
+            .iter()
+            .map(|l| {
+                let (hw, hh) = sporvaerk_geom::text::label_extents(l, label_w, label_h);
+                (l.x_mm - hw, l.y_mm - hh, l.x_mm + hw, l.y_mm + hh)
+            })
+            .collect();
+        let bounds: Vec<(f64, f64, f64, f64)> = labels
+            .iter()
+            .map(|l| {
+                let _ = l;
+                (margin, margin, label_w - margin, label_h - margin)
+            })
+            .collect();
+        match sporvaerk_geom::margin::label_shifts(&boxes, &bounds, &pockets, body.padding) {
+            Some(shifts) => {
+                for (l, (dx, dy)) in labels.iter_mut().zip(shifts.iter()) {
+                    l.x_mm += dx;
+                    l.y_mm += dy;
+                }
+            }
+            None => {
+                return Err(ApiError::Conflict(
+                    "a label cannot keep the tool margin in this bin".into(),
+                ));
+            }
+        }
+    }
     let spec = BinSpec {
         grid_x,
         grid_y,
@@ -3374,6 +3406,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_label_keeps_the_tool_margin() {
+        let app = app();
+        let a = create_outlined(&app, "a", 40.0, 20.0).await;
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/bins/layout?rings=1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "grid_x": 3.0, "grid_y": 2.0, "stacking_lip": false,
+                            "margin_mm": 5.0, "padding": 5.0, "clearance": 1.0,
+                            "placements": [{"tool_id": a, "x_mm": 63.0, "y_mm": 42.0, "rotation_deg": 0.0}],
+                            "labels": [{
+                                "text": "AB", "x_mm": 63.0, "y_mm": 42.0, "rotation_deg": 0.0,
+                                "size_mm": 4.0, "depth_mm": 0.6, "family": "sans", "mode": "raised"
+                            }]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let lx = v["labels"][0]["x_mm"].as_f64().unwrap();
+        let ly = v["labels"][0]["y_mm"].as_f64().unwrap();
+        // the label sat on the pocket; the pocket is the anchor, so the label moved away
+        assert!(
+            lx != 63.0 || ly != 42.0,
+            "the label did not give way: {lx} {ly}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_label_that_cannot_keep_the_tool_margin_is_refused() {
+        let app = app();
+        let a = create_outlined(&app, "a", 40.0, 20.0).await;
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/bins/layout?rings=1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "grid_x": 2.0, "grid_y": 1.0, "stacking_lip": false,
+                            "margin_mm": 5.0, "padding": 5.0, "clearance": 1.0,
+                            "placements": [{"tool_id": a, "x_mm": 42.0, "y_mm": 21.0, "rotation_deg": 0.0}],
+                            "labels": [{
+                                "text": "A VERY LONG LABEL", "x_mm": 42.0, "y_mm": 21.0, "rotation_deg": 0.0,
+                                "size_mm": 30.0, "depth_mm": 0.6, "family": "sans", "mode": "raised"
+                            }]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
     async fn a_label_keeps_the_wall_keep_out_like_a_channel() {
         let app = app();
         let a = create_outlined(&app, "a", 40.0, 20.0).await;
@@ -3388,9 +3487,9 @@ mod tests {
                     .header("content-type", "application/json")
                     .body(Body::from(
                         serde_json::json!({
-                            "grid_x": 2.0, "grid_y": 1.0, "stacking_lip": false,
+                            "grid_x": 4.0, "grid_y": 2.0, "stacking_lip": false,
                             "margin_mm": 5.0, "padding": 5.0, "clearance": 1.0,
-                            "placements": [{"tool_id": a, "x_mm": 42.0, "y_mm": 21.0, "rotation_deg": 0.0}],
+                            "placements": [{"tool_id": a, "x_mm": 126.0, "y_mm": 42.0, "rotation_deg": 0.0}],
                             "labels": [label]
                         })
                         .to_string(),
@@ -3416,7 +3515,7 @@ mod tests {
             family: sporvaerk_geom::spec::LabelFamily::Sans,
             mode: sporvaerk_geom::spec::LabelMode::Raised,
         };
-        let (hw, hh) = sporvaerk_geom::text::label_extents(&l, 83.5, 41.5);
+        let (hw, hh) = sporvaerk_geom::text::label_extents(&l, 167.5, 83.5);
         // the channel rule: inset (5) + clearance (1) + padding (5) = 11 from the wall
         assert!(
             (lx - (11.0 + hw)).abs() < 0.01,

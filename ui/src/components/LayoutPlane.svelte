@@ -16,6 +16,7 @@
     alignLines,
     alignSnap,
     ringAt,
+    pointInRing,
     ringsOverlap,
     snapAngleTo,
     type AlignLine,
@@ -496,6 +497,11 @@
       y += snap.dy;
       guides = snap.guides;
     }
+    // the tool margin: a label stops at another tool's band, like a dragged tool does
+    const blocked = items.some(
+      (it) => it.margin.length >= 3 && pointInRing({ x, y }, it.margin),
+    );
+    if (blocked) return;
     alignGuides = guides;
     labelPreview = { ...d.startLabel, x_mm: x, y_mm: y };
   }

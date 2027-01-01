@@ -363,3 +363,127 @@ mod tests {
         );
     }
 }
+
+/// The shifts that keep each label clear of every pocket's margin ring (the pockets are the
+/// anchors, the label gives way — the same rule `tool_margin_shifts` applies between tools)
+/// while each label's footprint box stays inside its own keep-out `bounds`. Uses the same
+/// `separate` and `axis_push` moves. Returns None when they cannot be settled in 32 passes.
+///
+/// `boxes` are the footprint boxes (min_x, min_y, max_x, max_y); `bounds` are the allowed
+/// boxes (lo_x, lo_y, hi_x, hi_y) each footprint must stay inside.
+pub fn label_shifts(
+    boxes: &[(f64, f64, f64, f64)],
+    bounds: &[(f64, f64, f64, f64)],
+    pockets: &[Pocket],
+    padding: f64,
+) -> Option<Vec<(f64, f64)>> {
+    if boxes.is_empty() {
+        return Some(Vec::new());
+    }
+    let half = padding.max(0.0) / 2.0;
+    let rings: Vec<CrossSection> = pockets
+        .iter()
+        .map(|p| margin_footprint(&p.points, half))
+        .collect::<Option<Vec<_>>>()?;
+    let base: Vec<CrossSection> = boxes
+        .iter()
+        .map(|(x0, y0, x1, y1)| {
+            CrossSection::new(vec![vec![
+                Vec2::new(*x0, *y0),
+                Vec2::new(*x1, *y0),
+                Vec2::new(*x1, *y1),
+                Vec2::new(*x0, *y1),
+            ]])
+        })
+        .collect();
+    let mut shifts = vec![(0.0_f64, 0.0_f64); base.len()];
+    for _pass in 0..32 {
+        let mut moved = false;
+        for j in 0..base.len() {
+            let cur = base[j].translate(Vec2::new(shifts[j].0, shifts[j].1));
+            let b = cur.bounds();
+            let (lo_x, lo_y, hi_x, hi_y) = bounds[j];
+            let dx = axis_push(lo_x, hi_x, b.min.x, b.max.x);
+            let dy = axis_push(lo_y, hi_y, b.min.y, b.max.y);
+            if dx.abs() > 1e-9 || dy.abs() > 1e-9 {
+                shifts[j].0 += dx;
+                shifts[j].1 += dy;
+                moved = true;
+            }
+            for ring in &rings {
+                let cur = base[j].translate(Vec2::new(shifts[j].0, shifts[j].1));
+                if let Some((dx, dy)) = separate(ring, &cur) {
+                    shifts[j].0 += dx;
+                    shifts[j].1 += dy;
+                    moved = true;
+                }
+            }
+        }
+        if !moved {
+            return Some(shifts);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    fn rect(cx: f64, cy: f64, w: f64, h: f64) -> Pocket {
+        Pocket {
+            points: vec![
+                Point {
+                    x: cx - w / 2.0,
+                    y: cy - h / 2.0,
+                },
+                Point {
+                    x: cx + w / 2.0,
+                    y: cy - h / 2.0,
+                },
+                Point {
+                    x: cx + w / 2.0,
+                    y: cy + h / 2.0,
+                },
+                Point {
+                    x: cx - w / 2.0,
+                    y: cy + h / 2.0,
+                },
+            ],
+            holes: Vec::new(),
+            depth_override: None,
+            profile: None,
+            finger_holes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_label_is_pushed_out_of_a_pocket_margin() {
+        let pockets = vec![rect(50.0, 50.0, 40.0, 40.0)];
+        // label box 20 x 10 sitting on the pocket's centre; its keep-out is the 10..190 box
+        let boxes = vec![(40.0, 45.0, 60.0, 55.0)];
+        let bounds = vec![(10.0, 10.0, 190.0, 190.0)];
+        let shifts = label_shifts(&boxes, &bounds, &pockets, 5.0).unwrap();
+        let (dx, dy) = shifts[0];
+        assert!(dx.abs() > 20.0 || dy.abs() > 20.0, "not pushed: {dx} {dy}");
+        // the moved label no longer overlaps the pocket's margin ring
+        let half = 2.5;
+        let ring = margin_footprint(&pockets[0].points, half).unwrap();
+        let moved = CrossSection::new(vec![vec![
+            Vec2::new(boxes[0].0 + dx, boxes[0].1 + dy),
+            Vec2::new(boxes[0].2 + dx, boxes[0].1 + dy),
+            Vec2::new(boxes[0].2 + dx, boxes[0].3 + dy),
+            Vec2::new(boxes[0].0 + dx, boxes[0].3 + dy),
+        ]]);
+        assert!(!overlaps(&ring, &moved));
+    }
+
+    #[test]
+    fn a_label_that_cannot_keep_the_margin_gives_up() {
+        // the pocket margin ring fills the whole keep-out: no place for the label
+        let pockets = vec![rect(100.0, 100.0, 180.0, 180.0)];
+        let boxes = vec![(40.0, 45.0, 60.0, 55.0)];
+        let bounds = vec![(10.0, 10.0, 190.0, 190.0)];
+        assert!(label_shifts(&boxes, &bounds, &pockets, 5.0).is_none());
+    }
+}
